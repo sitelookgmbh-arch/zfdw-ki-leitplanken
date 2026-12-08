@@ -87,7 +87,9 @@ if [ "$modus" = hook ]; then
   # Pfadangaben selbst stagt. GIT_VOR deckt globale Optionen vor dem
   # Unterbefehl ab, auch solche mit Wert (`git -C <pfad> add`, `git -c k=v add`).
   # Lieber eine Option zu viel als Wert lesen als einen git-Aufruf uebersehen.
-  GIT_VOR='(^|[;&|]|\s)git\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
+  # GIT_PROG: git auch mit Pfadpraefix (/usr/bin/git, ./git, ../bin/git).
+  GIT_PROG='([^[:space:];&|]*/)?git'
+  GIT_VOR='(^|[;&|]|\s)'"$GIT_PROG"'\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
   # Expansionen werden nie ausgefuehrt. Sie koennen auch den Unterbefehl
   # liefern; deshalb unabhaengig vom woertlichen git-Muster breit messen.
   substitution=0
@@ -223,8 +225,35 @@ kontext_fehler() {
   exit 2
 }
 
+# normalisiere_git — macht aus tok einen Aufruf mit tok[0]=git, wenn der
+# Programmname git ist: auch mit Pfadpraefix (/usr/bin/git, ./git) und nach
+# vorangestelltem command, exec oder env (dort auch VAR=wert). Optionen dieser
+# Vorsaetze (env -i, command -p) liest er nicht; dann bleibt tok unveraendert,
+# und der Befehl laeuft wie bisher ueber die breite Messung bzw. die Sperre.
+normalisiere_git() {
+  local vorsatz=1
+  while [ "${#tok[@]}" -gt 0 ] && [ "$vorsatz" -eq 1 ]; do
+    case "${tok[0]}" in
+      command | exec) tok=("${tok[@]:1}") ;;
+      env)
+        tok=("${tok[@]:1}")
+        while [ "${#tok[@]}" -gt 0 ]; do
+          case "${tok[0]}" in
+            [A-Za-z_]*=*) tok=("${tok[@]:1}") ;;
+            *) break ;;
+          esac
+        done ;;
+      *) vorsatz=0 ;;
+    esac
+  done
+  case "${tok[0]:-}" in
+    git | */git) tok[0]=git; return 0 ;;
+  esac
+  return 1
+}
+
 if [ "$modus" = hook ]; then
-  if [ "$substitution" -eq 0 ] && zerlege "$befehl" && [ "${tok[0]:-}" = git ]; then
+  if [ "$substitution" -eq 0 ] && zerlege "$befehl" && normalisiere_git; then
     # Kontextoptionen in Reihenfolge lesen; niemals die Eingabe ausfuehren.
     kontext=()
     hat_kontext=0
@@ -278,7 +307,7 @@ if [ "$modus" = hook ]; then
     # Nur unlesbare Git-Kontextoptionen sperren; Shell-Verhalten bleibt gleich.
     # Optionen anderer Programme und Argumente nach dem Unterbefehl zaehlen
     # nicht. Nur globale Optionen mit bekanntem Pflichtwert verbrauchen ein Wort.
-    GIT_KONTEXT_VOR='(^|[;&|]|\s)git\s+(((-c|--config-env|--namespace|--super-prefix)\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|]+)|-[^[:space:];&|]*)\s+)*'
+    GIT_KONTEXT_VOR='(^|[;&|]|\s)'"$GIT_PROG"'\s+(((-c|--config-env|--namespace|--super-prefix)\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|]+)|-[^[:space:];&|]*)\s+)*'
     if printf '%s' "$befehl" | grep -qE -- "${GIT_KONTEXT_VOR}(-C|--git-dir|--work-tree)([=[:space:]]|$)"; then
       kontext_fehler
     fi

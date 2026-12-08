@@ -92,6 +92,13 @@ schützt er gar nichts mehr.
   `--git-dir` und `--work-tree` werden getrennt oder mit `=` unterstützt; relative Werte
   löst Git nach allen `-C` auf. Unbekannte globale Optionen neben Kontextoptionen (auch `-c`), fehlende Ziele,
   Ziele ohne Arbeitsbaum und nicht auflösbare Kontexte blockieren mit Exit 2 und Begründung.
+  Wer `-c key=wert` zusammen mit `-C` braucht, wiederholt den Aufruf ohne `-c`.
+- **Git mit Pfadpräfix und Vorsatz:** Als Git gilt jedes Programm namens `git`, auch mit
+  absolutem oder relativem Pfad (`/usr/bin/git`, `./git`) und nach `command`, `exec` oder
+  `env` (dort auch mit `VAR=wert`). Danach gilt dieselbe Kontextauflösung wie für `git`.
+  Optionen dieser Vorsätze (`env -i`, `command -p`) liest er nicht; solche Aufrufe misst er
+  breit bzw. sperrt sie bei Kontextoptionen. Shell-Aliase, Funktionen und `eval` erkennt er
+  nicht.
 - **Expansionen werden nicht ausgewertet.** Sobald `$` oder Backticks im Befehl stehen,
   misst er breit mit `-A`, auch ohne wörtlich erkennbares `git add`. Das erfasst unquotierte
   Substitutionen mit Leerzeichen und variable Unterbefehle, kann aber auch harmlose Befehle

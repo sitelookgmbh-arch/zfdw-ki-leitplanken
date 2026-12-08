@@ -82,6 +82,15 @@ mutante "git -C relativ zum Hook statt cwd" '{sub(/ziel="\$befehl_ort\/\$\{tok\[
 #     git -C sub -C .. add . erfasst den Stamm, gemessen wuerde nur sub/).
 mutante "mehrere -C: nur das erste zaehlt" '{sub(/tok=\(git "\$\{tok\[@\]:3\}"\)/, "tok=(git \"${tok[@]:3}\"); while [ \"${tok[1]:-}\" = -C ]; do tok=(git \"${tok[@]:3}\"); done")} {print}'
 
+# 15. Git mit Pfadpraefix (/usr/bin/git, ./git) wird im Vorfilter uebersehen —
+#     Stand bis 95f11da (Befund 1 der Gegenpruefung vom 07.12.2026).
+mutante "git mit Pfadpraefix uebersehen" '/^  GIT_PROG=/{print "  GIT_PROG=git"; next} {print}'
+# 16. Vorfilter erkennt den Pfad, die Zerlegung aber nicht: Kontext wird nicht
+#     aufgeloest, sondern pauschal gesperrt (Fehlalarm bei harmlosem Ziel).
+mutante "Pfadpraefix nicht normalisiert" '{sub(/git \| \*\/git\) tok\[0\]=git/, "git) tok[0]=git")} {print}'
+# 17. Vorsaetze command/exec/env werden nicht abgestreift.
+mutante "Vorsatz env nicht abgestreift" '{sub(/command \| exec\) tok=/, "command | exec | env-nie) tok=")} /^      env\)$/{sub(/env\)/, "env-nie)")} {print}'
+
 # Expansionserkennung entfernen: wieder nur der alte Vorfilter.
 mutante "Substitution im Vorfilter uebersehen" '/case "\$befehl" in .*substitution=1/{next} {print}'
 # Breite Messung wieder im Prozessverzeichnis.

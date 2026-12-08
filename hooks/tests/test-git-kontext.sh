@@ -35,6 +35,19 @@ if [ "${NUR_ROTPROBE:-0}" = 1 ]; then
   echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
   [ "$fehl" -eq 0 ]; exit $?
 fi
+# Git mit Pfadpraefix und Vorsatz. Der Guard fuehrt nichts aus; der Link ist nur
+# Fixture fuer ./git, damit der Aufruf auch in echt ein Git waere.
+ln -s "$(command -v git)" "$platz/ziel/git"
+probe 'absoluter Pfad .env' 2 "$platz/ziel" '/usr/bin/git add .env'
+probe 'relativer Pfad .env' 2 "$platz/ziel" './git add .env'
+probe 'absoluter Pfad mit -C .env' 2 "$platz/start" "/usr/bin/git -C '$platz/ziel' add .env"
+probe 'absoluter Pfad mit -C harmlos' 0 "$platz/start" "/usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'env mit Zuweisung und Pfad -C' 2 "$platz/start" "env LC_ALL=C /usr/bin/git -C '$platz/ziel' add .env"
+probe 'env mit Zuweisung und Pfad -C harmlos' 0 "$platz/start" "env LC_ALL=C /usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'command und exec' 2 "$platz/ziel" 'command ./git add .env'
+probe 'exec mit Pfad -C harmlos' 0 "$platz/start" "exec /usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'absoluter Pfad status' 0 "$platz/ziel" '/usr/bin/git status'
+probe 'anderes Programm auf git' 0 "$platz/ziel" '/usr/bin/legit add .env'
 probe 'make mit -C' 0 "$platz/start" 'make -C "$X"'
 probe 'tar mit -C' 0 "$platz/start" 'tar -C "$d" -xf x'
 probe 'grep mit -C' 0 "$platz/start" 'grep -C 3 "$m" f'
