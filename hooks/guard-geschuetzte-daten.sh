@@ -87,8 +87,9 @@ if [ "$modus" = hook ]; then
   # Pfadangaben selbst stagt. GIT_VOR deckt globale Optionen vor dem
   # Unterbefehl ab, auch solche mit Wert (`git -C <pfad> add`, `git -c k=v add`).
   # Lieber eine Option zu viel als Wert lesen als einen git-Aufruf uebersehen.
-  # GIT_PROG: git auch mit Pfadpraefix (/usr/bin/git, ./git, ../bin/git).
-  GIT_PROG='([^[:space:];&|]*/)?git'
+  # GIT_PROG: git auch mit Pfadpraefix (/usr/bin/git, ./git, ../bin/git) und in
+  # Anfuehrungszeichen ("/usr/bin/git", './git'); die Zerlegung liest sie dann.
+  GIT_PROG='([^[:space:];&|]*/)?["'"'"']?git["'"'"']?'
   GIT_VOR='(^|[;&|]|\s)'"$GIT_PROG"'\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
   # Expansionen werden nie ausgefuehrt. Sie koennen auch den Unterbefehl
   # liefern; deshalb unabhaengig vom woertlichen git-Muster breit messen.
@@ -227,14 +228,15 @@ kontext_fehler() {
 
 # normalisiere_git — macht aus tok einen Aufruf mit tok[0]=git, wenn der
 # Programmname git ist: auch mit Pfadpraefix (/usr/bin/git, ./git) und nach
-# vorangestelltem command, exec oder env (dort auch VAR=wert). Optionen dieser
-# Vorsaetze (env -i, command -p) liest er nicht; dann bleibt tok unveraendert,
-# und der Befehl laeuft wie bisher ueber die breite Messung bzw. die Sperre.
+# vorangestelltem command, exec, env oder VAR=wert. Optionen dieser Vorsaetze
+# (env -i, command -p) liest er nicht; dann bleibt tok unveraendert, und der
+# Befehl laeuft wie bisher ueber die breite Messung bzw. die Sperre.
+# GIT_*-Zuweisungen sind hier schon gesperrt (siehe GIT_ENV_VOR).
 normalisiere_git() {
   local vorsatz=1
   while [ "${#tok[@]}" -gt 0 ] && [ "$vorsatz" -eq 1 ]; do
     case "${tok[0]}" in
-      command | exec) tok=("${tok[@]:1}") ;;
+      command | exec | [A-Za-z_]*=*) tok=("${tok[@]:1}") ;;
       env)
         tok=("${tok[@]:1}")
         while [ "${#tok[@]}" -gt 0 ]; do
@@ -253,6 +255,14 @@ normalisiere_git() {
 }
 
 if [ "$modus" = hook ]; then
+  # GIT_DIR, GIT_WORK_TREE & Co. als Zuweisung vor einem Git-Aufruf (mit oder
+  # ohne env, auch zwischen anderen Zuweisungen) verlegen den Zielkontext.
+  # Nicht aufloesen, sondern sperren (fail-closed).
+  WERT='("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|"'"'"'])*'
+  GIT_ENV_VOR='(^|[;&|]|\s)GIT_[A-Za-z0-9_]*='"$WERT"'\s+(([A-Za-z_][A-Za-z0-9_]*='"$WERT"'|-\S*)\s+)*'"$GIT_PROG"'(\s|$)'
+  if printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_VOR"; then
+    kontext_fehler
+  fi
   if [ "$substitution" -eq 0 ] && zerlege "$befehl" && normalisiere_git; then
     # Kontextoptionen in Reihenfolge lesen; niemals die Eingabe ausfuehren.
     kontext=()

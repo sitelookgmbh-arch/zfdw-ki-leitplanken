@@ -95,7 +95,12 @@ schützt er gar nichts mehr.
   Wer `-c key=wert` zusammen mit `-C` braucht, wiederholt den Aufruf ohne `-c`.
 - **Git mit Pfadpräfix und Vorsatz:** Als Git gilt jedes Programm namens `git`, auch mit
   absolutem oder relativem Pfad (`/usr/bin/git`, `./git`) und nach `command`, `exec` oder
-  `env` (dort auch mit `VAR=wert`). Danach gilt dieselbe Kontextauflösung wie für `git`.
+  `env` (dort auch mit `VAR=wert`), auch in Anführungszeichen (`"/usr/bin/git"`, `'./git'`).
+  Danach gilt dieselbe Kontextauflösung wie für `git`. Steht vor dem Git-Aufruf eine Zuweisung
+  an eine Variable `GIT_*` (`GIT_DIR=… git add`, `env GIT_WORK_TREE=… git commit`), sperrt er
+  mit Exit 2, ohne sie aufzulösen. Das trifft auch eine solche Zeichenfolge im Text einer
+  Commit-Nachricht; dann die Nachricht umformulieren. Exportierte Variablen aus früheren
+  Befehlen sieht er nicht.
   Optionen dieser Vorsätze (`env -i`, `command -p`) liest er nicht; solche Aufrufe misst er
   breit bzw. sperrt sie bei Kontextoptionen. Shell-Aliase, Funktionen und `eval` erkennt er
   nicht.

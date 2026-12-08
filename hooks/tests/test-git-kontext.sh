@@ -48,6 +48,16 @@ probe 'command und exec' 2 "$platz/ziel" 'command ./git add .env'
 probe 'exec mit Pfad -C harmlos' 0 "$platz/start" "exec /usr/bin/git -C '$platz/ziel' add start.dat"
 probe 'absoluter Pfad status' 0 "$platz/ziel" '/usr/bin/git status'
 probe 'anderes Programm auf git' 0 "$platz/ziel" '/usr/bin/legit add .env'
+# Fixrunde 2: Git-Pfad in Anfuehrungszeichen und GIT_*-Zuweisungen (fail-closed).
+probe 'Pfad in doppelten Anfuehrungszeichen' 2 "$platz/ziel" '"/usr/bin/git" add .env'
+probe 'Pfad in einfachen Anfuehrungszeichen' 2 "$platz/ziel" "'./git' add .env"
+probe 'quotierter Pfad mit -C harmlos' 0 "$platz/start" "\"/usr/bin/git\" -C '$platz/ziel' add start.dat"
+probe 'quotierter Pfad status' 0 "$platz/ziel" '"/usr/bin/git" status'
+probe 'env GIT_DIR und GIT_WORK_TREE' 2 "$platz/start" "env GIT_DIR='$platz/ziel/.git' GIT_WORK_TREE='$platz/ziel' /usr/bin/git add .env"
+probe 'GIT_DIR ohne env' 2 "$platz/start" "GIT_DIR='$platz/ziel/.git' git add .env"
+probe 'GIT_DIR nach anderer Zuweisung' 2 "$platz/start" "X=1 GIT_WORK_TREE='$platz/ziel' git add start.dat"
+probe 'Zuweisung ohne GIT_ status' 0 "$platz/ziel" 'X=1 git status'
+probe 'Zuweisung ohne GIT_ mit -C harmlos' 0 "$platz/start" "X=1 git -C '$platz/ziel' add start.dat"
 probe 'make mit -C' 0 "$platz/start" 'make -C "$X"'
 probe 'tar mit -C' 0 "$platz/start" 'tar -C "$d" -xf x'
 probe 'grep mit -C' 0 "$platz/start" 'grep -C 3 "$m" f'

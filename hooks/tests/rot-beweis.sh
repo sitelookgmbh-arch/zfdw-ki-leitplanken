@@ -91,6 +91,11 @@ mutante "Pfadpraefix nicht normalisiert" '{sub(/git \| \*\/git\) tok\[0\]=git/, 
 # 17. Vorsaetze command/exec/env werden nicht abgestreift.
 mutante "Vorsatz env nicht abgestreift" '{sub(/command \| exec\) tok=/, "command | exec | env-nie) tok=")} /^      env\)$/{sub(/env\)/, "env-nie)")} {print}'
 
+# 18. Git-Pfad in Anfuehrungszeichen wird im Vorfilter uebersehen (Stand 0906c6d).
+mutante "quotierter Git-Pfad uebersehen" '/^  GIT_PROG=/{gsub(/\["[^]]*\]\?/, "")} {print}'
+# 19. GIT_*-Zuweisungen vor git werden nicht gesperrt (Messung im falschen Repo).
+mutante "GIT_*-Zuweisung nicht gesperrt" '/grep -qE -- "\$GIT_ENV_VOR"/{print "  if false; then"; next} {print}'
+
 # Expansionserkennung entfernen: wieder nur der alte Vorfilter.
 mutante "Substitution im Vorfilter uebersehen" '/case "\$befehl" in .*substitution=1/{next} {print}'
 # Breite Messung wieder im Prozessverzeichnis.
