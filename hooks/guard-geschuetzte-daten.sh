@@ -231,7 +231,7 @@ kontext_fehler() {
 # vorangestelltem command, exec, env oder VAR=wert. Optionen dieser Vorsaetze
 # (env -i, command -p) liest er nicht; dann bleibt tok unveraendert, und der
 # Befehl laeuft wie bisher ueber die breite Messung bzw. die Sperre.
-# GIT_*-Zuweisungen sind hier schon gesperrt (siehe GIT_ENV_VOR).
+# GIT_*-Zuweisungen sind hier schon gesperrt (siehe Pruefung davor).
 normalisiere_git() {
   local vorsatz=1
   while [ "${#tok[@]}" -gt 0 ] && [ "$vorsatz" -eq 1 ]; do
@@ -255,15 +255,34 @@ normalisiere_git() {
 }
 
 if [ "$modus" = hook ]; then
-  # GIT_DIR, GIT_WORK_TREE & Co. als Zuweisung vor einem Git-Aufruf (mit oder
-  # ohne env, auch zwischen anderen Zuweisungen) verlegen den Zielkontext.
-  # Nicht aufloesen, sondern sperren (fail-closed).
-  WERT='("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|"'"'"'])*'
-  GIT_ENV_VOR='(^|[;&|]|\s)GIT_[A-Za-z0-9_]*='"$WERT"'\s+(([A-Za-z_][A-Za-z0-9_]*='"$WERT"'|-\S*)\s+)*'"$GIT_PROG"'(\s|$)'
-  if printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_VOR"; then
-    kontext_fehler
+  # GIT_DIR, GIT_WORK_TREE & Co. verlegen den Zielkontext, ob als Zuweisung vor
+  # git (mit oder ohne env/command, quotiert oder nicht) oder als Zuweisung bzw.
+  # Export irgendwo in derselben Zeile. Nicht aufloesen, sondern sperren
+  # (fail-closed). Grenze: Was frueher in der Sitzung exportiert wurde, sieht der
+  # Guard nicht. Erfasst wird jede GIT_*-Variable, nicht nur eine feste Liste.
+  einfach=0
+  if [ "$substitution" -eq 0 ] && zerlege "$befehl"; then einfach=1; fi
+  if [ "$einfach" -eq 1 ]; then
+    # Einfacher Befehl: Woerter bis zum Git-Programm sind Vorsaetze; dort zaehlt
+    # jede GIT_*-Zuweisung. Argumente danach (z. B. eine Commit-Nachricht) nicht.
+    for wort in "${tok[@]}"; do
+      case "$wort" in
+        git | */git) break ;;
+        GIT_[A-Za-z0-9_]*=*) kontext_fehler ;;
+      esac
+    done
+  else
+    # Kette, Substitution oder unlesbar: jede GIT_*-Zuweisung und jeder Export
+    # eines GIT_*-Namens in der Zeile sperrt. Fehlalarm bei solchen Texten in
+    # einer Commit-Nachricht innerhalb einer Kette wird in Kauf genommen.
+    GIT_ENV_ZEILE='(^|[[:space:];&|(`"'"'"'])GIT_[A-Za-z0-9_]*\+?='
+    GIT_ENV_EXPORT='(^|[;&|(]|[[:space:]])(export|declare|typeset|local|readonly)([[:space:]]+[^;&|]*)?[[:space:]]GIT_[A-Za-z0-9_]*'
+    if printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_ZEILE" ||
+        printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_EXPORT"; then
+      kontext_fehler
+    fi
   fi
-  if [ "$substitution" -eq 0 ] && zerlege "$befehl" && normalisiere_git; then
+  if [ "$einfach" -eq 1 ] && normalisiere_git; then
     # Kontextoptionen in Reihenfolge lesen; niemals die Eingabe ausfuehren.
     kontext=()
     hat_kontext=0

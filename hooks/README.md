@@ -96,11 +96,14 @@ schützt er gar nichts mehr.
 - **Git mit Pfadpräfix und Vorsatz:** Als Git gilt jedes Programm namens `git`, auch mit
   absolutem oder relativem Pfad (`/usr/bin/git`, `./git`) und nach `command`, `exec` oder
   `env` (dort auch mit `VAR=wert`), auch in Anführungszeichen (`"/usr/bin/git"`, `'./git'`).
-  Danach gilt dieselbe Kontextauflösung wie für `git`. Steht vor dem Git-Aufruf eine Zuweisung
-  an eine Variable `GIT_*` (`GIT_DIR=… git add`, `env GIT_WORK_TREE=… git commit`), sperrt er
-  mit Exit 2, ohne sie aufzulösen. Das trifft auch eine solche Zeichenfolge im Text einer
-  Commit-Nachricht; dann die Nachricht umformulieren. Exportierte Variablen aus früheren
-  Befehlen sieht er nicht.
+  Danach gilt dieselbe Kontextauflösung wie für `git`.
+- **`GIT_*`-Variablen in derselben Zeile:** Bei `git add`/`git commit` sperrt der Guard mit Exit 2, ohne Werte aufzulösen, wenn eine Variable `GIT_*` den Zielkontext verlegen könnte:
+  - als Zuweisung vor dem Git-Aufruf, auch quotiert, nach `env`, `env -i`, `command` oder mit `+=` (`GIT_DIR=… git add`, `env "GIT_WORK_TREE=…" git commit`);
+  - in einer Kette, Substitution oder sonst nicht zerlegbaren Zeile zusätzlich jede Zuweisung oder jeder Export eines `GIT_*`-Namens irgendwo in der Zeile (`export GIT_DIR=…; git add`, `GIT_DIR=…; export GIT_DIR && git add`, `declare -x`/`typeset -x`, `export GIT_DIR` ohne Wert).
+  - Erfasst wird jede Variable `GIT_*`, nicht nur `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` & Co.
+  - In einem einfachen Befehl zählen nur Wörter vor dem Git-Programm; Text in einer Commit-Nachricht (`git commit -m "… GIT_DIR=x …"`) sperrt dort nicht mehr. Innerhalb einer Kette sperrt er weiterhin; dann die Nachricht umformulieren oder den Befehl einzeln ausführen.
+  - `GIT_DIR=… git status` und andere Unterbefehle bleiben erlaubt.
+  - **Grenze:** Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden, sieht der Guard nicht; nur die eigene Befehlszeile ist sichtbar.
   Optionen dieser Vorsätze (`env -i`, `command -p`) liest er nicht; solche Aufrufe misst er
   breit bzw. sperrt sie bei Kontextoptionen. Shell-Aliase, Funktionen und `eval` erkennt er
   nicht.

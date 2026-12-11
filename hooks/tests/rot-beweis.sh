@@ -67,7 +67,7 @@ mutante ".codex-Musterdatei uebersehen" '{sub(/ \.codex\/geschuetzte-pfade/, "")
 mutante "gezieltes add misst mit -A" '/add --dry-run \$\{mess_optionen/{print "    roh=$(git add -A --dry-run 2>/dev/null); rc=$?"; next} {print}'
 # 9. Fail-closed beim Parsen entfernt: was sich nicht zerlegen laesst, wird
 #    durchgelassen statt breit gemessen ($(…), Ketten).
-mutante "unlesbarer Befehl durchgelassen" '/if .*zerlege "\$befehl" && /{print "  zerlege \"$befehl\" || exit 0; if [ \"${tok[0]:-}\" = git ]; then"; next} {print}'
+mutante "unlesbarer Befehl durchgelassen" '/zerlege "\$befehl"; then einfach=1; fi$/{print "  zerlege \"$befehl\" || exit 0; einfach=1"; next} {print}'
 # 10. Globale Optionen mit Wert (git -C <pfad> add) werden uebersprungen —
 #     altes Erkennungsmuster.
 mutante "git -C <pfad> add nicht erkannt" '/^  GIT_VOR=/{print; print "  GIT_VOR=\"(^|[;&|]|\\\\s)git\\\\s+(-[^ ]+\\\\s+)*\""; next} {print}'
@@ -94,7 +94,12 @@ mutante "Vorsatz env nicht abgestreift" '{sub(/command \| exec\) tok=/, "command
 # 18. Git-Pfad in Anfuehrungszeichen wird im Vorfilter uebersehen (Stand 0906c6d).
 mutante "quotierter Git-Pfad uebersehen" '/^  GIT_PROG=/{gsub(/\["[^]]*\]\?/, "")} {print}'
 # 19. GIT_*-Zuweisungen vor git werden nicht gesperrt (Messung im falschen Repo).
-mutante "GIT_*-Zuweisung nicht gesperrt" '/grep -qE -- "\$GIT_ENV_VOR"/{print "  if false; then"; next} {print}'
+mutante "GIT_*-Vorsatz nicht gesperrt" '{sub(/GIT_\[A-Za-z0-9_\]\*=\*\) kontext_fehler ;;/, "GIT_NIE=*) ;;")} {print}'
+# 20. GIT_*-Zuweisung oder -Export in einer Kette wird nicht gesperrt (Stand 9e8ca17).
+mutante "GIT_*-Export in Kette nicht gesperrt" '/grep -qE -- "\$GIT_ENV_EXPORT"; then/{print; getline; sub(/kontext_fehler/, ":")} {print}'
+# 21. Auch einfache Befehle laufen ueber die Zeilenpruefung: Fehlalarm bei einer
+#     Commit-Nachricht mit GIT_DIR-Text (Befund 3 der Gegenpruefung 4).
+mutante "Commit-Nachricht als Zuweisung gelesen" '/^  if \[ "\$einfach" -eq 1 \]; then$/{print "  if false; then"; next} {print}'
 
 # Expansionserkennung entfernen: wieder nur der alte Vorfilter.
 mutante "Substitution im Vorfilter uebersehen" '/case "\$befehl" in .*substitution=1/{next} {print}'

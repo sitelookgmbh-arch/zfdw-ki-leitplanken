@@ -57,6 +57,22 @@ probe 'env GIT_DIR und GIT_WORK_TREE' 2 "$platz/start" "env GIT_DIR='$platz/ziel
 probe 'GIT_DIR ohne env' 2 "$platz/start" "GIT_DIR='$platz/ziel/.git' git add .env"
 probe 'GIT_DIR nach anderer Zuweisung' 2 "$platz/start" "X=1 GIT_WORK_TREE='$platz/ziel' git add start.dat"
 probe 'Zuweisung ohne GIT_ status' 0 "$platz/ziel" 'X=1 git status'
+# Folgeauftrag guard-git-env-ueberall: GIT_*-Zuweisungen und -Exporte ueberall in der Zeile.
+B="$platz/ziel"
+probe 'env mit quotierten GIT_-Zuweisungen' 2 "$platz/start" "env \"GIT_DIR=$B/.git\" \"GIT_WORK_TREE=$B\" git add .env"
+probe 'export mit Semikolon' 2 "$platz/start" "export GIT_DIR=$B/.git GIT_WORK_TREE=$B; git add .env"
+probe 'export mit &&' 2 "$platz/start" "export GIT_DIR=$B/.git GIT_WORK_TREE=$B && git add .env"
+probe 'Zuweisung, dann export' 2 "$platz/start" "GIT_DIR=$B/.git; export GIT_DIR; git add .env"
+probe 'declare -x' 2 "$platz/start" "declare -x GIT_DIR=$B/.git; git add .env"
+probe 'typeset -x' 2 "$platz/start" "typeset -x GIT_WORK_TREE=$B; git add .env"
+probe 'export ohne Zuweisung' 2 "$platz/start" 'export GIT_DIR; git add .env'
+probe 'GIT_DIR vor command' 2 "$platz/start" "GIT_DIR=$B/.git command git add .env"
+probe 'GIT_DIR vor env' 2 "$platz/start" "GIT_DIR=$B/.git env git add .env"
+probe 'env -i mit GIT_DIR' 2 "$platz/start" "env -i GIT_DIR=$B/.git git add .env"
+probe 'GIT_DIR mit +=' 2 "$platz/start" "GIT_DIR+=x git add .env"
+probe 'Commit-Nachricht mit GIT_DIR-Text' 0 "$platz/start" 'git commit -m "Beispiel GIT_DIR=x git add"'
+probe 'GIT_DIR vor git status' 0 "$platz/start" "GIT_DIR=$B/.git git status"
+probe 'GIT_DIR ohne Zuweisung in Kette' 0 "$platz/start" 'echo GIT_DIR && git add start.dat'
 probe 'Zuweisung ohne GIT_ mit -C harmlos' 0 "$platz/start" "X=1 git -C '$platz/ziel' add start.dat"
 probe 'make mit -C' 0 "$platz/start" 'make -C "$X"'
 probe 'tar mit -C' 0 "$platz/start" 'tar -C "$d" -xf x'
