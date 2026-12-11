@@ -90,14 +90,24 @@ if [ "$modus" = hook ]; then
   # GIT_PROG: git auch mit Pfadpraefix (/usr/bin/git, ./git, ../bin/git) und in
   # Anfuehrungszeichen ("/usr/bin/git", './git'); die Zerlegung liest sie dann.
   GIT_PROG='([^[:space:];&|]*/)?["'"'"']?git["'"'"']?'
-  GIT_VOR='(^|[;&|]|\s)'"$GIT_PROG"'\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
+  # Git auch direkt nach Klammer, Block, Negation oder Backtick ("(git add", "{ git add").
+  GIT_VOR='(^|[;&|(){}!`]|\s)'"$GIT_PROG"'\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
+  # Zeilenfortsetzungen (Backslash + Zeilenende) verbinden die Shell-Woerter; vor jeder
+  # Erkennung entfernen. Die entquotete Kopie (ohne " ' \) erkennt zusammengesetzte
+  # Schreibweisen wie g"i"t oder "GIT_DI""R=…" (fail-closed, nur fuer Erkennung).
+  befehl_zeile="${befehl//\\$'\n'/}"
+  befehl_entq=$(printf '%s' "$befehl_zeile" | tr -d "\"'\\\\")
   # Expansionen werden nie ausgefuehrt. Sie koennen auch den Unterbefehl
   # liefern; deshalb unabhaengig vom woertlichen git-Muster breit messen.
+  # Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
   substitution=0
-  case "$befehl" in *['$`']*) substitution=1 ;; esac
+  ohne_einfache=$(printf '%s' "$befehl_zeile" | sed "s/'[^']*'//g")
+  case "$ohne_einfache" in *['$`']*) substitution=1 ;; esac
   [ "$substitution" -eq 1 ] \
-    || printf '%s' "$befehl" | grep -qE "${GIT_VOR}add(\s|$)" \
-    || printf '%s' "$befehl" | grep -qE "${GIT_VOR}commit(\s|$)" \
+    || printf '%s' "$befehl_zeile" | grep -qE "${GIT_VOR}add(\s|$)" \
+    || printf '%s' "$befehl_zeile" | grep -qE "${GIT_VOR}commit(\s|$)" \
+    || printf '%s' "$befehl_entq" | grep -qE "${GIT_VOR}add(\s|$)" \
+    || printf '%s' "$befehl_entq" | grep -qE "${GIT_VOR}commit(\s|$)" \
     || exit 0
   case "$mess_ort" in
     /*) [ -d "$mess_ort" ] || { echo "BLOCKIERT — cwd ist kein vorhandenes Verzeichnis." >&2; exit 2; } ;;
@@ -261,26 +271,47 @@ if [ "$modus" = hook ]; then
   # (fail-closed). Grenze: Was frueher in der Sitzung exportiert wurde, sieht der
   # Guard nicht. Erfasst wird jede GIT_*-Variable, nicht nur eine feste Liste.
   einfach=0
-  if [ "$substitution" -eq 0 ] && zerlege "$befehl"; then einfach=1; fi
+  if [ "$substitution" -eq 0 ] && [ "$befehl_zeile" = "$befehl" ] && zerlege "$befehl"; then einfach=1; fi
   if [ "$einfach" -eq 1 ]; then
-    # Einfacher Befehl: Woerter bis zum Git-Programm sind Vorsaetze; dort zaehlt
-    # jede GIT_*-Zuweisung. Argumente danach (z. B. eine Commit-Nachricht) nicht.
+    # Einfacher Befehl: Woerter vor dem LETZTEN Wort, das ein Git-Programm ist, gelten
+    # als Vorsaetze; dort sperrt jede GIT_*-Zuweisung. So zaehlt ein Optionswert namens
+    # git (env -u git, sudo -u git) nicht als Ende. Eine Commit-Nachricht ist ein Wort
+    # und kein Git-Programm. env -S/--split-string baut eine neue Zeile: sperren.
+    letztes=-1; i=0
     for wort in "${tok[@]}"; do
+      case "$wort" in git | */git) letztes=$i ;; esac
+      i=$((i + 1))
+    done
+    i=0
+    for wort in "${tok[@]}"; do
+      [ "$i" -lt "$letztes" ] || break
       case "$wort" in
-        git | */git) break ;;
         GIT_[A-Za-z0-9_]*=*) kontext_fehler ;;
       esac
+      i=$((i + 1))
     done
+    if [ "${tok[0]:-}" = env ]; then
+      for wort in "${tok[@]:1}"; do
+        case "$wort" in
+          -S* | --split-string*) kontext_fehler ;;
+          -*) ;;
+          *) break ;;
+        esac
+      done
+    fi
   else
     # Kette, Substitution oder unlesbar: jede GIT_*-Zuweisung und jeder Export
     # eines GIT_*-Namens in der Zeile sperrt. Fehlalarm bei solchen Texten in
     # einer Commit-Nachricht innerhalb einer Kette wird in Kauf genommen.
     GIT_ENV_ZEILE='(^|[[:space:];&|(`"'"'"'])GIT_[A-Za-z0-9_]*\+?='
     GIT_ENV_EXPORT='(^|[;&|(]|[[:space:]])(export|declare|typeset|local|readonly)([[:space:]]+[^;&|]*)?[[:space:]]GIT_[A-Za-z0-9_]*'
-    if printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_ZEILE" ||
-        printf '%s' "$befehl" | grep -qE -- "$GIT_ENV_EXPORT"; then
-      kontext_fehler
-    fi
+    # Pruefung auf der Zeile ohne Fortsetzungen und auf der entquoteten Kopie (B1).
+    for zeile in "$befehl_zeile" "$befehl_entq"; do
+      if printf '%s' "$zeile" | grep -qE -- "$GIT_ENV_ZEILE" ||
+          printf '%s' "$zeile" | grep -qE -- "$GIT_ENV_EXPORT"; then
+        kontext_fehler
+      fi
+    done
   fi
   if [ "$einfach" -eq 1 ] && normalisiere_git; then
     # Kontextoptionen in Reihenfolge lesen; niemals die Eingabe ausfuehren.

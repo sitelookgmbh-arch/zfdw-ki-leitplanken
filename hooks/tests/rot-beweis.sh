@@ -91,8 +91,9 @@ mutante "Pfadpraefix nicht normalisiert" '{sub(/git \| \*\/git\) tok\[0\]=git/, 
 # 17. Vorsaetze command/exec/env werden nicht abgestreift.
 mutante "Vorsatz env nicht abgestreift" '{sub(/command \| exec\) tok=/, "command | exec | env-nie) tok=")} /^      env\)$/{sub(/env\)/, "env-nie)")} {print}'
 
-# 18. Git-Pfad in Anfuehrungszeichen wird im Vorfilter uebersehen (Stand 0906c6d).
-mutante "quotierter Git-Pfad uebersehen" '/^  GIT_PROG=/{gsub(/\["[^]]*\]\?/, "")} {print}'
+# 18. Git-Pfad in Anfuehrungszeichen wird im Vorfilter uebersehen (Stand 0906c6d);
+#     seit #26 auch ohne die Erkennung auf der entquoteten Kopie.
+mutante "quotierter Git-Pfad uebersehen" '/^  GIT_PROG=/{gsub(/\["[^]]*\]\?/, "")} /befehl_entq" \| grep -qE "\$\{GIT_VOR\}/{next} {print}'
 # 19. GIT_*-Zuweisungen vor git werden nicht gesperrt (Messung im falschen Repo).
 mutante "GIT_*-Vorsatz nicht gesperrt" '{sub(/GIT_\[A-Za-z0-9_\]\*=\*\) kontext_fehler ;;/, "GIT_NIE=*) ;;")} {print}'
 # 20. GIT_*-Zuweisung oder -Export in einer Kette wird nicht gesperrt (Stand 9e8ca17).
@@ -101,8 +102,19 @@ mutante "GIT_*-Export in Kette nicht gesperrt" '/grep -qE -- "\$GIT_ENV_EXPORT";
 #     Commit-Nachricht mit GIT_DIR-Text (Befund 3 der Gegenpruefung 4).
 mutante "Commit-Nachricht als Zuweisung gelesen" '/^  if \[ "\$einfach" -eq 1 \]; then$/{print "  if false; then"; next} {print}'
 
+# 22. Entquotete Kopie entfernt: "GIT_DI""R=…" und g"i"t werden nicht erkannt (B1, #26).
+mutante "Entquotung entfernt" '/^  befehl_entq=/{print "  befehl_entq=\"$befehl_zeile\""; next} {print}'
+# 23. Erstes statt letztes Git-Wort: env -u git beendet die Vorsatzsuche (B2, #26).
+mutante "Optionswert git beendet Suche" '{sub(/git \| \*\/git\) letztes=\$i ;;/, "git | */git) [ \"$letztes\" -ge 0 ] || letztes=$i ;;")} {print}'
+# 24. Vorfilter ohne Klammer/Block vor git: "(git add" endet mit Exit 0 (B3, #26).
+mutante "Vorfilter ohne Klammer" '/^  GIT_VOR=/{sub(/\[;&\|\(\)\{\}!`\]/, "[;\\&|]")} {print}'
+# 25. Zeilenfortsetzung nicht entfernt: git \<Zeilenende>add wird uebersehen.
+mutante "Zeilenfortsetzung nicht entfernt" '/^  befehl_zeile=/{print "  befehl_zeile=\"$befehl\""; next} {print}'
+# 26. $ in einfachen Quotes zaehlt wieder als Substitution (Fehlalarm B4, #26).
+mutante "Dollar in einfachen Quotes als Substitution" '/^  ohne_einfache=/{print "  ohne_einfache=\"$befehl_zeile\""; next} {print}'
+
 # Expansionserkennung entfernen: wieder nur der alte Vorfilter.
-mutante "Substitution im Vorfilter uebersehen" '/case "\$befehl" in .*substitution=1/{next} {print}'
+mutante "Substitution im Vorfilter uebersehen" '/case "\$ohne_einfache" in .*substitution=1/{next} {print}'
 # Breite Messung wieder im Prozessverzeichnis.
 mutante "breite Messung ignoriert cwd" '/cd "\$mess_ort" \|\|/{print "  :"; next} {print}'
 

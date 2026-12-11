@@ -98,12 +98,23 @@ schützt er gar nichts mehr.
   `env` (dort auch mit `VAR=wert`), auch in Anführungszeichen (`"/usr/bin/git"`, `'./git'`).
   Danach gilt dieselbe Kontextauflösung wie für `git`.
 - **`GIT_*`-Variablen in derselben Zeile:** Bei `git add`/`git commit` sperrt der Guard mit Exit 2, ohne Werte aufzulösen, wenn eine Variable `GIT_*` den Zielkontext verlegen könnte:
-  - als Zuweisung vor dem Git-Aufruf, auch quotiert, nach `env`, `env -i`, `command` oder mit `+=` (`GIT_DIR=… git add`, `env "GIT_WORK_TREE=…" git commit`);
-  - in einer Kette, Substitution oder sonst nicht zerlegbaren Zeile zusätzlich jede Zuweisung oder jeder Export eines `GIT_*`-Namens irgendwo in der Zeile (`export GIT_DIR=…; git add`, `GIT_DIR=…; export GIT_DIR && git add`, `declare -x`/`typeset -x`, `export GIT_DIR` ohne Wert).
+  - **Einfacher Befehl:** Jede Zuweisung `GIT_*=…` vor dem **letzten** Wort, das ein Git-Programm ist, sperrt. Das gilt auch quotiert, zusammengesetzt (`"GIT_DI""R=…"`), nach `env`, `env -i`, `env -u git`, `command`, `sudo -u git` und mit `+=`. `env -S`/`--split-string` sperrt immer.
+  - **Kette, Substitution, Zeilenfortsetzung oder sonst nicht zerlegbare Zeile:** Zusätzlich sperrt jede Zuweisung oder jeder Export eines `GIT_*`-Namens irgendwo in der Zeile (`export`, `declare -x`, `typeset -x`, `export GIT_DIR` ohne Wert). Geprüft wird auf der Zeile **und** auf einer entquoteten Kopie ohne `"`, `'` und `\`.
+  - **Vorfilter:** Git wird auch direkt nach `(`, `{`, `!` oder einem Backtick erkannt, nach entfernten Zeilenfortsetzungen (`\` + Zeilenende) und in zusammengesetzter Schreibweise (`g"i"t`).
   - Erfasst wird jede Variable `GIT_*`, nicht nur `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` & Co.
-  - In einem einfachen Befehl zählen nur Wörter vor dem Git-Programm; Text in einer Commit-Nachricht (`git commit -m "… GIT_DIR=x …"`) sperrt dort nicht mehr. Innerhalb einer Kette sperrt er weiterhin; dann die Nachricht umformulieren oder den Befehl einzeln ausführen.
-  - `GIT_DIR=… git status` und andere Unterbefehle bleiben erlaubt.
-  - **Grenze:** Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden, sieht der Guard nicht; nur die eigene Befehlszeile ist sichtbar.
+  - `GIT_DIR=… git status` und andere Unterbefehle bleiben erlaubt. Ein `$` in einfachen Anführungszeichen gilt nicht als Substitution.
+  - **Verbleibende Fehlalarme (fail-closed, bewusst in Kauf genommen):**
+    - `GIT_*=` in einer Commit-Nachricht, sobald die Zeile **kein einfacher Befehl** ist (Kette, Kommentar, Zeilenfortsetzung, `$`/Backtick außerhalb einfacher Quotes). In einem einfachen Befehl (`git commit -m '… GIT_DIR=x …'`) sperrt er nicht.
+    - Kommentare (`git add README.md # GIT_DIR=x`).
+    - Dateinamen mit `GIT_*=` in Ketten (`true && git commit -F 'GIT_DIR=x'`).
+    - Ausweg: die Nachricht umformulieren oder den Befehl einzeln ausführen.
+  - **Grenzen, nicht erkennbar:**
+    - Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden.
+    - Shell-Aliase, Funktionen und `eval`.
+    - `source`/`.` eines Skripts.
+    - `bash -c`/`sh -c` mit einer Zeichenkette.
+    - `xargs`, Here-Strings und Here-Documents, die einen Befehl erst erzeugen.
+    - Sichtbar ist nur die eigene Befehlszeile, so wie sie im Werkzeug-Aufruf steht.
   Optionen dieser Vorsätze (`env -i`, `command -p`) liest er nicht; solche Aufrufe misst er
   breit bzw. sperrt sie bei Kontextoptionen. Shell-Aliase, Funktionen und `eval` erkennt er
   nicht.

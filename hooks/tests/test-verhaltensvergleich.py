@@ -28,7 +28,10 @@ if printf '%s' "$input" | jq -r '.tool_input.command // empty' | /usr/bin/grep -
 else
   art=Vergleich
 fi
-printf '%s %s %s\\n' "$art" "$alt" "$neu" >> "$VERGLEICH_LOG"
+jq -cn --arg art "$art" --arg alt "$alt" --arg neu "$neu" \\
+  --arg befehl "$(printf '%s' "$input" | jq -r '.tool_input.command // empty')" \\
+  '[$art, $alt, $neu, $befehl]' >> "$VERGLEICH_LOG" 2>/dev/null \\
+  || printf '["%s","%s","%s","?"]\\n' "$art" "$alt" "$neu" >> "$VERGLEICH_LOG"  # ohne jq im PATH
 # Die Verdrahtungsprobe erwartet neben dem Exitcode eine Ausgabe.
 echo "BLOCKIERT Vergleich: $art" >&2
 exit "$neu"
@@ -57,10 +60,18 @@ exit "$neu"
         for command in commands:
             subprocess.run([str(wrapper)], input=json.dumps({'cwd': str(repo), 'tool_input': {'command': command}}),
                            text=True, env=env, capture_output=True)
-    rows = [line.split() for line in log.read_text().splitlines()]
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
     compared = [row for row in rows if row[0] == 'Vergleich']
-    failures = [row for row in compared if row[1] != row[2]]
-    print(f'{len(compared)} Exitcode-Vergleiche ohne Kontextoption, {len(failures)} Abweichungen; '
+    # Gewollte Abweichungen seit #26 (Befehl, alt, neu) mit Grund; jede muss auftreten.
+    erwartet = {
+        ("grep -rn 'TODO$' --exclude-dir=.git .", '2', '0'),  # $ in einfachen Quotes ist woertlich, kein git
+        ("git commit -m 'Preis 5$'", '2', '0'),                # dito; commit ohne -a/Pfade stagt nichts
+        ('(git add .env)', '0', '2'),                          # git direkt nach "(" wird erkannt (B3)
+    }
+    gesehen = {(row[3], row[1], row[2]) for row in compared if row[1] != row[2]}
+    failures = sorted(gesehen - erwartet) + [('fehlt', *e) for e in sorted(erwartet - gesehen)]
+    print(f'{len(compared)} Exitcode-Vergleiche ohne Kontextoption, {len(gesehen)} Abweichungen '
+          f'({len(gesehen & erwartet)} erwartet), {len(failures)} unerwartet; '
           f'{len(rows) - len(compared)} Kontextaufrufe separat geprüft.')
     if failures:
         print(failures)

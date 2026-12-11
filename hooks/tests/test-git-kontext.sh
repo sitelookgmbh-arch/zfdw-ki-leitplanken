@@ -73,6 +73,19 @@ probe 'GIT_DIR mit +=' 2 "$platz/start" "GIT_DIR+=x git add .env"
 probe 'Commit-Nachricht mit GIT_DIR-Text' 0 "$platz/start" 'git commit -m "Beispiel GIT_DIR=x git add"'
 probe 'GIT_DIR vor git status' 0 "$platz/start" "GIT_DIR=$B/.git git status"
 probe 'GIT_DIR ohne Zuweisung in Kette' 0 "$platz/start" 'echo GIT_DIR && git add start.dat'
+# Fixrunde 1 zu #26 (Codex-Gegenpruefung B1-B4).
+probe 'B1 zusammengesetztes Quoting' 2 "$platz/start" "export \"GIT_DI\"\"R=$B/.git\" \"GIT_WORK_\"\"TREE=$B\"; git add .env"
+probe 'B2 env -u git' 2 "$platz/start" "env -u git GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env"
+probe 'B2 sudo -u git' 2 "$platz/start" "sudo -u git GIT_DIR=$B/.git git add .env"
+probe 'B2 env -S' 2 "$platz/start" "env -S 'GIT_DIR=$B/.git git add .env'"
+probe 'B3 Klammer direkt vor git' 2 "$platz/start" "export GIT_DIR=$B/.git GIT_WORK_TREE=$B;(git add .env)"
+probe 'B3 Block direkt vor git' 2 "$platz/start" "export GIT_DIR=$B/.git; { git add .env; }"
+probe 'B3 Zeilenfortsetzung' 2 "$platz/start" "GIT_DIR=$B/.git git \\
+add .env"
+probe 'zusammengesetzter Programmname' 2 "$platz/start" "GIT_DIR=$B/.git g\"i\"t add .env"
+probe 'B4 Dollar in einfachen Quotes' 0 "$platz/start" "git commit -m 'Preis \$5; Beispiel GIT_DIR=x git add'"
+probe 'Gegenprobe git status' 0 "$platz/start" 'git status'
+probe 'Gegenprobe echo GIT_DIR' 0 "$platz/start" 'echo GIT_DIR'
 probe 'Zuweisung ohne GIT_ mit -C harmlos' 0 "$platz/start" "X=1 git -C '$platz/ziel' add start.dat"
 probe 'make mit -C' 0 "$platz/start" 'make -C "$X"'
 probe 'tar mit -C' 0 "$platz/start" 'tar -C "$d" -xf x'
