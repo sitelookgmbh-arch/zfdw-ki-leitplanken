@@ -12,9 +12,10 @@
 # Positivliste (fail-closed): Gemessen wird nur die einfache Form
 #   git [-C <pfad>] add|commit …
 # ohne Vorsatz, ohne Quoting im Programmwort; $, Backtick, Backslash und ! nur in
-# einfachen Anfuehrungszeichen, in JEDEM Wort, auch in der Commit-Nachricht. Eine
-# mehrzeilige Nachricht geht nur ueber git commit -F - <<'WORT' … WORT: Der Text
-# erreicht git ueber stdin und wird nie zu Argumenten. Eine Zeile mit add/commit besteht nur aus
+# einfachen Anfuehrungszeichen, in JEDEM Wort, auch in der Commit-Nachricht. Fuer eine
+# mehrzeilige Nachricht ist git commit -F - <<'WORT' … WORT der empfohlene Weg: Der Text
+# erreicht git ueber stdin und wird nie zu Argumenten (ganz in einfachen Anfuehrungszeichen
+# geht sie auch: -m 'Titel<LF>Text'). Eine Zeile mit add/commit besteht nur aus
 # solchen Abschnitten, verbunden mit &&, ; oder Zeilenumbruch — kein anderer
 # Befehl davor oder danach, kein &, | oder ||. Jede andere Zeile, die git und
 # add/commit nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist

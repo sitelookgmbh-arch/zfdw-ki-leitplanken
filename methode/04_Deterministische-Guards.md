@@ -78,6 +78,15 @@ vor dem Befehl, git pre-commit-Hook vor dem Commit (greift bei jedem, ist aber m
 umgehbar), serverseitige Prüfung vor dem entfernten Repo (Secret-Scanner in CI, Branch-Schutz).
 Wer mit einem Guard wirbt, nennt, welche Stufe er abdeckt.
 
+| Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
+|---|---|---|---|---|
+| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
+| **2 pre-commit** (Guard `--staged` + Secret-Scanner) | jeden lokalen Commit: geschützte Pfade und Inhaltsmuster | Commits ohne installierten Hook; Inhalte ohne bekanntes Muster | `--no-verify` | Schicht 3 |
+| **3 Server** (Scanner als Pflicht-Check, Push Protection, Branch-Schutz) | neue Commits vor dem Merge, egal wie lokal entstanden | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
+
+Die Vorlagen dazu, die Belege je Zelle und die Quellen stehen in
+[hooks/README.md — Drei Schichten](../hooks/README.md#drei-schichten).
+
 **Präzise messen, aber nie auf Kosten des Schutzes.** Ein Guard, der `git add notiz.md` blockt, weil
 daneben eine unverfolgte `.env` liegt, misst den falschen Befehl. Gezielt messen darf er nur, was er
 sicher lesen kann; alles andere (Ketten, `$(…)`, Variablen, Platzhalter) misst er so breit wie

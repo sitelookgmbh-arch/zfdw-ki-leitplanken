@@ -1,0 +1,94 @@
+# gitleaks-Konfiguration fuer Schicht 2 (pre-commit) und Schicht 3 (CI).
+# Einbau: als .gitleaks.toml in die Repo-Wurzel kopieren. gitleaks liest sie dort selbst;
+# pre-commit.vorlage und ci-secret-scan.yml.vorlage geben sie zusaetzlich ausdruecklich an.
+#
+# Zwei Teile:
+#   1. Die Standardregeln von gitleaks (Inhaltsmuster: Tokens, Schluessel, ...).
+#   2. Pfadregeln: eine Regel je Muster aus geschuetzte-pfade.vorlage. Die Standardregeln
+#      sehen keine Pfade (eine .env mit harmlosem Inhalt faellt ihnen nicht auf); diese
+#      Regeln schon. Sie SPIEGELN die Muster des Guards, sie lesen sie nicht. Wer
+#      .claude/geschuetzte-pfade aendert, aendert auch hier und laesst den Abgleichtest
+#      laufen (hooks/tests/test-werkzeuge.sh, Teil A).
+#
+# Uebersetzung Glob -> Regex: Der Guard prueft jedes Muster gegen den vollen Pfad UND den
+# Dateinamen (bash-Glob, * trifft auch /). Jede Regel deckt beides ab. Die Zeile
+# "# Muster: ..." ueber jeder Regel nennt das gespiegelte Glob; der Abgleichtest liest sie.
+
+title = "leitplanken: Standardregeln plus geschuetzte Pfade"
+
+[extend]
+useDefault = true
+
+# Muster: *.env
+[[rules]]
+id = "geschuetzter-pfad-stern-env"
+description = "Geschuetzte Datei (Muster *.env)"
+path = '''\.env$'''
+
+# Muster: .env
+[[rules]]
+id = "geschuetzter-pfad-env"
+description = "Geschuetzte Datei (Muster .env)"
+path = '''(^|/)\.env$'''
+
+# Muster: .env.*
+[[rules]]
+id = "geschuetzter-pfad-env-punkt"
+description = "Geschuetzte Datei (Muster .env.*)"
+path = '''^\.env\.|(^|/)\.env\.[^/]*$'''
+
+# Muster: *.pem
+[[rules]]
+id = "geschuetzter-pfad-pem"
+description = "Geschuetzte Datei (Muster *.pem)"
+path = '''\.pem$'''
+
+# Muster: *.key
+[[rules]]
+id = "geschuetzter-pfad-key"
+description = "Geschuetzte Datei (Muster *.key)"
+path = '''\.key$'''
+
+# Muster: *.p12
+[[rules]]
+id = "geschuetzter-pfad-p12"
+description = "Geschuetzte Datei (Muster *.p12)"
+path = '''\.p12$'''
+
+# Muster: *.pfx
+[[rules]]
+id = "geschuetzter-pfad-pfx"
+description = "Geschuetzte Datei (Muster *.pfx)"
+path = '''\.pfx$'''
+
+# Muster: id_rsa*
+[[rules]]
+id = "geschuetzter-pfad-id-rsa"
+description = "Geschuetzte Datei (Muster id_rsa*)"
+path = '''^id_rsa|(^|/)id_rsa[^/]*$'''
+
+# Muster: *secrets*
+[[rules]]
+id = "geschuetzter-pfad-secrets"
+description = "Geschuetzte Datei (Muster *secrets*)"
+path = '''secrets'''
+
+# Muster: *credentials*
+[[rules]]
+id = "geschuetzter-pfad-credentials"
+description = "Geschuetzte Datei (Muster *credentials*)"
+path = '''credentials'''
+
+# Muster: .herkunft-begriffe
+[[rules]]
+id = "geschuetzter-pfad-herkunft-begriffe"
+description = "Geschuetzte Datei (Muster .herkunft-begriffe)"
+path = '''(^|/)\.herkunft-begriffe$'''
+
+# Projektspezifisch ergaenzen, wie in geschuetzte-pfade.vorlage, z. B. fuer shared/data/*:
+#
+# # Muster: shared/data/*
+# [[rules]]
+# id = "geschuetzter-pfad-shared-data"
+# description = "Geschuetzte Datei (Muster shared/data/*)"
+# path = '''^shared/data/'''

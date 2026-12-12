@@ -1,0 +1,7 @@
+Added
+- **Drei Schichten gegen eingecheckte Geheimnisse:** Werkzeug-Guard (unverändert), pre-commit mit Guard `--staged` plus Secret-Scanner gitleaks (`hooks/pre-commit.vorlage`), Server-Schicht als CI-Vorlage `hooks/ci-secret-scan.yml.vorlage` (Check `secret-scan`) mit Anleitung für Push Protection und Branch-Schutz. Tabelle „fängt / fängt nicht / Umgehung / Gegenmittel“ in `README.md`, `hooks/README.md` und Methode 04.
+- **Scanner-Konfiguration** `hooks/gitleaks.toml.vorlage` (als `.gitleaks.toml`): Standardregeln plus je eine Pfadregel pro Muster aus `geschuetzte-pfade.vorlage`, weil die Standardregeln keine Pfade sehen. Ein Abgleichtest prüft, dass Guard und gitleaks dieselben Pfade treffen.
+- **Fail-closed:** Fehlt gitleaks, blockiert der pre-commit; Ausweg nur ausdrücklich mit `LEITPLANKEN_SCANNER=optional` und Warnung.
+- **CI ohne gitleaks-action:** Das Binary wird geladen und gegen einen fest eingetragenen SHA-256 geprüft; ein Selbsttest mit einem zur Laufzeit erfundenen Schlüssel und einer `.env` muss vor dem Scan anschlagen.
+- **Selbstanwendung:** `.gitleaks.toml` (Vorgabemuster des Guards) und `.github/workflows/secret-scan.yml` (Vorlage plus Job `scanner-tests` mit `hooks/tests/test-werkzeuge.sh` und `hooks/tests/rot-beweis-scanner.sh`).
+- **Klare Meldung im flachen Klon:** Rot-Beweis und Verhaltensvergleich brechen ab, wenn die Historie bis `e983bd6` fehlt, und nennen den Ausweg (`git fetch --unshallow`), statt mit einem Python-Traceback zu enden.

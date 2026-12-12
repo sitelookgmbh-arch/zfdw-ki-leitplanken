@@ -11,6 +11,13 @@ import tempfile
 # VERGLEICH_ROOT: fuer Mutanten dieser Datei im Rot-Beweis (Kopie ausserhalb des Repos).
 root = Path(os.environ.get('VERGLEICH_ROOT') or Path(__file__).resolve().parents[2])
 new = Path(os.environ.get('GUARD', root / 'hooks/guard-geschuetzte-daten.sh')).resolve()
+# N-1: Der Ausgangsstand e983bd6 kommt per git show. Im flachen Klon fehlt er; dann
+# verstaendlich abbrechen statt mit einem Traceback.
+if subprocess.run(['git', 'cat-file', '-e', 'e983bd6^{commit}'], cwd=root,
+                  capture_output=True).returncode != 0:
+    raise SystemExit('Abbruch: Der Verhaltensvergleich braucht die Git-Historie bis e983bd6. '
+                     'Flacher Klon? Historie nachladen: git fetch --unshallow '
+                     '(CI: actions/checkout mit fetch-depth: 0).')
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     old = tmp / 'alt.sh'

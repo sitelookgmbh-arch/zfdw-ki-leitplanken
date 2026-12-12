@@ -1,20 +1,71 @@
 #!/usr/bin/env bash
-# git pre-commit-Hook: derselbe Guard, aber gegen den Index statt gegen einen Befehl.
+# git pre-commit-Hook: Schicht 2 von drei (hooks/README.md, "Drei Schichten").
+#
+#   1. Derselbe Guard, aber gegen den Index statt gegen einen Befehl (--staged):
+#      Pfade nach geschuetzte-pfade.
+#   2. Ein Secret-Scanner gegen den Index: Inhalte (Tokens, Schluessel) und die
+#      Pfadregeln aus .gitleaks.toml (hooks/gitleaks.toml.vorlage).
 #
 # Greift bei jedem Commit — egal ob Mensch, Claude Code, Codex, Cursor oder Copilot
-# committet. Einbau: nach .git/hooks/pre-commit kopieren, ausfuehrbar machen.
-# Sucht den Guard dort, wo die Einbauanleitungen ihn ablegen.
+# committet. Einbau: nach .git/hooks/pre-commit kopieren, ausfuehrbar machen; dazu
+# .gitleaks.toml in die Repo-Wurzel. Sucht den Guard dort, wo die Einbauanleitungen ihn
+# ablegen.
 #
-# Umgehbar mit `git commit --no-verify` — deshalb ersetzt er den PreToolUse-Hook
-# nicht, sondern ergaenzt ihn: Der eine greift vor dem Befehl, der andere davor,
-# dass etwas Geschichte wird.
+# Umgehbar mit `git commit --no-verify` — deshalb gibt es Schicht 3 (CI-Scan als
+# Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
+#
+# Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Bewusst
+# ohne Scanner committen nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit …
+# Dann laeuft der Guard trotzdem, und eine laute Warnung steht auf stderr.
 
+set -u
 wurzel=$(git rev-parse --show-toplevel) || exit 1
-for guard in .claude/hooks .codex/hooks .githooks; do
-  if [ -x "$wurzel/$guard/guard-geschuetzte-daten.sh" ]; then
-    exec "$wurzel/$guard/guard-geschuetzte-daten.sh" --staged
+
+# --- 1. Guard (--staged) ------------------------------------------------------
+guard=""
+for ort in .claude/hooks .codex/hooks .githooks; do
+  if [ -x "$wurzel/$ort/guard-geschuetzte-daten.sh" ]; then
+    guard="$wurzel/$ort/guard-geschuetzte-daten.sh"; break
   fi
 done
-echo "pre-commit: guard-geschuetzte-daten.sh nicht gefunden — Commit blockiert." >&2
-echo "Erwartet unter .claude/hooks/, .codex/hooks/ oder .githooks/." >&2
-exit 1
+if [ -z "$guard" ]; then
+  echo "pre-commit: guard-geschuetzte-daten.sh nicht gefunden — Commit blockiert." >&2
+  echo "Erwartet unter .claude/hooks/, .codex/hooks/ oder .githooks/." >&2
+  exit 1
+fi
+"$guard" --staged || exit $?
+
+# --- 2. Secret-Scanner --------------------------------------------------------
+# Genau diese Funktion austauschen, wenn ein anderer Scanner eingesetzt wird. Hinweis:
+# Betterleaks (vom selben Team) hat ein eigenes Konfigurationsformat; eine Umstellung
+# braucht eine eigene Pruefung, auch der Pfadregeln.
+scanner_staged() {
+  local konfig=()
+  [ -f "$wurzel/.gitleaks.toml" ] && konfig=(--config "$wurzel/.gitleaks.toml")
+  gitleaks git --staged --redact --no-banner ${konfig[@]+"${konfig[@]}"} "$wurzel"
+}
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  if [ "${LEITPLANKEN_SCANNER:-}" = optional ]; then
+    {
+      echo "WARNUNG — pre-commit: gitleaks fehlt; Inhalte werden NICHT gescannt"
+      echo "(LEITPLANKEN_SCANNER=optional). Der Guard hat die Pfade geprueft."
+    } >&2
+    exit 0
+  fi
+  {
+    echo "BLOCKIERT — pre-commit: Secret-Scanner gitleaks fehlt."
+    echo "Ohne Scanner prueft dieser Hook keine Inhalte, ohne dass es auffaellt."
+    echo "Installieren: brew install gitleaks (macOS) oder Release-Binary von"
+    echo "https://github.com/gitleaks/gitleaks/releases, dann erneut committen."
+    echo "Bewusst ohne Scanner: LEITPLANKEN_SCANNER=optional git commit …"
+  } >&2
+  exit 1
+fi
+
+if ! scanner_staged; then
+  echo "BLOCKIERT — pre-commit: Der Secret-Scanner meldet Funde (oben, geschwaerzt) oder ist gescheitert." >&2
+  echo "Datei aus dem Index nehmen (git restore --staged <datei>) oder Inhalt bereinigen." >&2
+  exit 1
+fi
+exit 0

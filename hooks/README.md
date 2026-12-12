@@ -12,11 +12,15 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `stop-git-status.sh` | Stop | Zeigt am Ende jedes Schritts, was tatsächlich geändert wurde |
 | `settings.json.vorlage` | — | Verdrahtung beider Hooks für Claude Code |
 | `codex-hooks.json.vorlage` | — | Verdrahtung des Guards für Codex (`.codex/hooks.json`) |
-| `pre-commit.vorlage` | git pre-commit | Derselbe Guard mit `--staged`: prüft den Index, greift bei jedem, der committet |
+| `pre-commit.vorlage` | git pre-commit | Schicht 2: derselbe Guard mit `--staged` (Pfade im Index), danach gitleaks gegen den Index (Inhalte und Pfadregeln); greift bei jedem, der committet; ohne gitleaks blockiert er |
+| `gitleaks.toml.vorlage` | — | Scanner-Konfiguration (als `.gitleaks.toml`): Standardregeln plus je eine Pfadregel pro Muster aus `geschuetzte-pfade.vorlage` |
+| `ci-secret-scan.yml.vorlage` | GitHub Actions | Schicht 3: Secret-Scan der neuen Commits als Check `secret-scan`, gitleaks-Binary per SHA-256 gepinnt, Selbsttest vor dem Scan |
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
 | `tests/test-guard.sh` | — | 79 Fälle plus 246 Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
 | `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
 | `tests/rot-beweis.sh` | — | Rot-Beweis: absichtlich kaputte Guards (Anzahl gibt das Skript am Ende aus), die Suite muss jeden bemerken |
+| `tests/test-werkzeuge.sh` | — | Schichten 2 und 3: pre-commit echt (fail-closed, Ausweg, Guard zuerst, erfundener Schlüssel), Abgleich der Pfadregeln gegen die Glob-Logik des Guards, CI-Vorlage, Abbruch im flachen Klon; ohne gitleaks sichtbar „uebersprungen“ |
+| `tests/rot-beweis-scanner.sh` | — | Rot-Beweis für Vorlagen und Konfigurationen der Schichten 2 und 3 (braucht gitleaks; läuft im Workflow `secret-scan.yml`) |
 
 ## Einbau
 
@@ -30,7 +34,12 @@ chmod +x .claude/hooks/*.sh
 cp hooks/settings.json.vorlage .claude/settings.json
 cp hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade
 cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+cp hooks/gitleaks.toml.vorlage .gitleaks.toml          # Pfadregeln wie geschuetzte-pfade halten
+brew install gitleaks                                   # oder Release-Binary; ohne blockiert der pre-commit
+cp hooks/ci-secret-scan.yml.vorlage .github/workflows/secret-scan.yml   # Schicht 3, dann Pflicht-Check
 ```
+
+Die drei Schichten und was jede fängt: [Drei Schichten](#drei-schichten).
 
 **Die Vorlage ruft die Hooks über `"$CLAUDE_PROJECT_DIR"` auf, nicht über einen relativen Pfad.**
 Claude Code startet einen Hook im aktuellen Arbeitsverzeichnis der Sitzung — nach einem `cd sub`
@@ -50,7 +59,43 @@ decken Secrets ab, nicht deine Kundendaten.
 
 Danach die Suite laufen lassen: `hooks/tests/test-guard.sh` — und nach Änderungen an der Suite selbst `hooks/tests/rot-beweis.sh`.
 In diesem Repo laufen beide zusätzlich bei jedem PR und jedem Push auf `main` unter Linux
-(`.github/workflows/tests.yml`).
+(`.github/workflows/tests.yml`). Schicht 2 und 3 prüfen hier `hooks/tests/test-werkzeuge.sh` und
+`hooks/tests/rot-beweis-scanner.sh` im Workflow `.github/workflows/secret-scan.yml` (Job
+`scanner-tests`, mit gitleaks); der Job `secret-scan` dort ist die Vorlage, angewandt auf dieses Repo.
+
+## Drei Schichten
+
+Keine Schicht allein ist die Sicherung. Jede fängt etwas, das die vorige nicht sieht, und jede hat
+eine bekannte Umgehung, die die nächste abfängt. Belege: die Proben in `tests/test-werkzeuge.sh`,
+der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
+
+| Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
+|---|---|---|---|---|
+| **1 Werkzeug-Guard** (`PreToolUse`, `guard-geschuetzte-daten.sh`) | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden, gemessen per Trockenlauf | Befehle außerhalb des Assistenten-Werkzeugs; eine schon gestagte Datei bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Befehl im Terminal oder in einem Skript | Schicht 2 |
+| **2 pre-commit** (`pre-commit.vorlage`: Guard `--staged`, dann gitleaks) | jeden lokalen Commit: geschützte Pfade im Index und Inhaltsmuster wie Tokens und Schlüssel | Commits ohne installierten Hook; Inhalte, für die der Scanner kein Muster hat | `git commit --no-verify`; `LEITPLANKEN_SCANNER=optional` (nur der Scanner entfällt, mit Warnung; der Guard läuft) | Schicht 3 |
+| **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | neue Commits in Pull Requests und auf `main`, unabhängig davon, wie sie lokal entstanden sind (Pfade und Inhalte); Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
+
+- **Pfade in Schicht 2 und 3:** Die Standardregeln von gitleaks sehen keine Pfade; eine `.env` mit
+  harmlosem Inhalt fällt ihnen nicht auf (Probe). Deshalb spiegelt `.gitleaks.toml` die Muster aus
+  `geschuetzte-pfade` als Pfadregeln. Sie werden nicht gelesen, sondern gespiegelt: Wer die Muster
+  ändert, ändert beide Dateien. Der Abgleichtest (`tests/test-werkzeuge.sh`, Teil A) prüft für jedes
+  Muster und für Grenzfälle, dass Guard und gitleaks dieselben Pfade treffen.
+- **Fail-closed:** Fehlt gitleaks, blockiert der pre-commit (wie der Guard ohne `jq`). Der einzige
+  Ausweg ist ausdrücklich: `LEITPLANKEN_SCANNER=optional`; jeder andere Wert lockert nichts.
+- **Scanner austauschbar:** Der Aufruf steht in genau einer Funktion der Vorlage. gitleaks ist laut
+  README „feature complete“ und bekommt nur noch Sicherheits-Patches; Betterleaks (vom selben Team)
+  hat ein eigenes Konfigurationsformat, eine Umstellung braucht eine eigene Prüfung.
+- **Kein gitleaks-action:** Deren Lizenz ist seit v2 eine EULA, die Änderung und Weitergabe
+  einschränkt. Die CI-Vorlage lädt das Binary und prüft es gegen einen fest eingetragenen SHA-256 —
+  die `checksums.txt` desselben Releases schützt nicht gegen ein ausgetauschtes Release.
+- **Pflicht-Check:** Erst ein Eintrag im Branch-Schutz macht `secret-scan` zur Bedingung für den
+  Merge. Push Protection ist eine Repo-Einstellung; ob sie an ist, zeigt
+  `gh api repos/<owner>/<repo> --jq .security_and_analysis`.
+- Quellen: [gitleaks](https://github.com/gitleaks/gitleaks),
+  [gitleaks-action](https://github.com/gitleaks/gitleaks-action),
+  [Push Protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection),
+  [Branch-Schutz](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+  (gelesen 12.12.2026).
 
 ## Warum es Tests gibt
 
@@ -75,11 +120,12 @@ schützt er gar nichts mehr.
   zusammen.
 - **Deshalb ist er eine Schicht, nicht die Sicherung.** Der pre-commit-Hook schließt einen Teil der
   Lücke, weil er bei jedem Commit greift, egal wer ihn auslöst — und ist wie jeder lokale Hook mit
-  `git commit --no-verify` umgehbar. Was garantiert nicht ins entfernte Repo gelangen darf, braucht
-  die Schicht darüber auf dem Server: Secret-Scanning mit Push-Schutz, ein Secret-Scanner in CI
-  (z. B. gitleaks) als verpflichtender Statuscheck und Branch-Schutz, der ohne diese Prüfung nicht
-  mergen lässt. Auch alle Schichten zusammen sind keine Sperre gegen jeden Datenabfluss: Was nicht
-  über `git add`/`git commit` läuft, sehen sie nicht (siehe oben).
+  `git commit --no-verify` umgehbar. Was nicht ins entfernte Repo gelangen soll, braucht die
+  Schicht darüber auf dem Server: Push Protection, der CI-Check `secret-scan` als Pflicht-Check und
+  Branch-Schutz, der ohne diese Prüfung nicht mergen lässt (Vorlagen und Tabelle:
+  [Drei Schichten](#drei-schichten)). Auch alle Schichten zusammen sind keine Sperre gegen jeden
+  Datenabfluss: Was nicht über `git add`/`git commit` und einen Push läuft, sehen sie nicht
+  (siehe oben).
 - Der Guard prüft, was ein Befehl **bewirken** würde — nicht, was jemand meint. Gegen eine falsche
   fachliche Entscheidung hilft er nicht.
 - **Positivliste: gemessen wird nur die einfache Form.** Eine Zeile, die `git` und `add`
