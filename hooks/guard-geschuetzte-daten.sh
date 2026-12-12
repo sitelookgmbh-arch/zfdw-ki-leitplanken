@@ -218,7 +218,8 @@ positivliste_sperre() {
     echo "command, cd …), ohne Quoting im Programmnamen, ohne \$, Backtick oder Klammern"
     echo "ausserhalb der Commit-Nachricht (-m/-F). In einer Zeile mit add/commit steht kein"
     echo "anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
-    echo "Kein Wort mit fuehrendem = (zsh ersetzt =name durch einen Programmpfad)."
+    echo "Pfade (auch bei -C) nur aus A-Z a-z 0-9 . _ / + @ , - und den Globs * ? [ ],"
+    echo "oder ganz in EINEM Paar einfacher Anfuehrungszeichen: git add 'a=b.md'."
     echo "Bitte git add/git commit als eigenen Aufruf ohne vorgeschaltete Befehle ausfuehren."
     echo "Einfache Form: git add <pfad>"
     echo "Verzeichnis per git -C <pfad>. Text, der git add/commit nur nennt, bitte in eine"
@@ -235,7 +236,8 @@ positivliste_sperre() {
 #   w = nur unquotierte sichere Zeichen   q = Anfuehrungszeichen
 #   g = unquotierter Glob (* ? [ ])       s = ( ) { } \ ` $ in Anfuehrungszeichen
 #   d = $name in doppelten Anfuehrungszeichen
-#   e = unquotiertes = am Wortanfang (zsh EQUALS: =name wird zum Programmpfad)
+# Zu jedem Wort steht zusaetzlich seine Rohform (roh_t), so wie es in der Zeile steht.
+# Pfadwoerter prueft pfad_zeichen_ok auf dieser Rohform (Zeichen-Positivliste).
 #   h = Commit-Nachricht "$(cat <<'EOF' … EOF )" (Begrenzer quotiert, Text woertlich)
 # Alles andere — $ und Backtick ohne Quotes, $( ${ und Backtick in "…", $'…',
 # Klammern, Bloecke, Backslash, andere Umleitungen — ist nicht lesbar.
@@ -249,16 +251,16 @@ merk_dazu() { case "$merk" in *"$1"*) ;; *) merk="$merk$1" ;; esac; }
 wort_beginnen() { if [ "$begonnen" -eq 0 ]; then begonnen=1; merk=""; fi; }
 wort_ende() {
   if [ "$begonnen" -eq 1 ]; then
-    tok+=("$wort"); art+=("${merk:-w}"); wort=""; merk=""; begonnen=0
+    tok+=("$wort"); art+=("${merk:-w}"); roh_t+=("$roh"); wort=""; merk=""; roh=""; begonnen=0
   fi
 }
-op_dazu() { wort_ende; tok+=("$1"); art+=(op); }
+op_dazu() { wort_ende; tok+=("$1"); art+=(op); roh_t+=("$1"); }
 
 umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
   local r teil d
   for r in $UMLEITUNGEN; do
     case "$rest" in
-      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); rest="${rest#"$r"}"; return 0 ;;
+      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); roh_t+=("$r"); rest="${rest#"$r"}"; return 0 ;;
     esac
   done
   case "$rest" in
@@ -268,7 +270,7 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
       d="${teil%%\'*}"
       case "$d" in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 1 ;; esac
       case "$teil" in "$d'"*) ;; *) return 1 ;; esac
-      hd="$d"; tok+=("<<$d"); art+=(hd); rest="${teil#"$d'"}"; return 0 ;;
+      hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); rest="${teil#"$d'"}"; return 0 ;;
   esac
   return 1
 }
@@ -290,9 +292,12 @@ heredoc_cat() { # "$(cat <<'D' … D )" als Ganzes; Text bis zur ersten Zeile D
 
 zerlege_zeile() {
   local zeile_rest="$1" lauf
-  rest="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""
-  tok=(); art=()
+  rest="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""; roh=""; mark="$rest"
+  tok=(); art=(); roh_t=()
   while [ -n "$rest" ]; do
+    # Was seit dem letzten Durchlauf verbraucht wurde, gehoert zur Rohform des Wortes.
+    if [ "$begonnen" -eq 1 ]; then roh="$roh${mark:0:$((${#mark} - ${#rest}))}"; fi
+    mark="$rest"
     case "$rest" in
       [' '$'\t']*) wort_ende; rest="${rest:1}" ;;
       $'\n'*)
@@ -316,14 +321,15 @@ zerlege_zeile() {
       '#'*)
         if [ "$begonnen" -eq 1 ]; then
           # Mitten im Wort ist # kein Kommentar (bash), unter zsh mit EXTENDED_GLOB
-          # aber ein Musterzeichen (.e#nv trifft .env): wie ein Glob breit messen.
-          merk_dazu g; wort="$wort#"; rest="${rest:1}"
+          # aber ein Musterzeichen (.e#nv trifft .env). Teil des Wortes; in Pfadwoertern
+          # sperrt die Zeichen-Positivliste.
+          wort="$wort#"; rest="${rest:1}"
         else
           rest="${rest#"${rest%%$'\n'*}"}"   # Kommentar bis Zeilenende
         fi ;;
       [0-9]*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
-        lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
+        lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
         wort_beginnen; wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
       '<'* | '>'*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
@@ -354,14 +360,10 @@ zerlege_zeile() {
             *) return 1 ;;   # Backtick oder kein schliessendes "
           esac
         done ;;
-      '='*)
-        # Fuehrendes = ersetzt zsh (EQUALS, Standard an) durch den Pfad des gleichnamigen
-        # Programms: =.env kann zu ./.env werden. Mitten im Wort (a=b.md) bleibt es woertlich.
-        [ "$begonnen" -eq 1 ] || { wort_beginnen; merk_dazu e; }
-        lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
-        wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
-      [A-Za-z._/@+,=:%-]*)
-        lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
+      [A-Za-z._/@+,=:%~^!-]*)
+        # Auch = ~ ^ ! : % sind hier Wortzeichen; ob ein Wort als PFAD taugt, entscheidet
+        # allein pfad_zeichen_ok (Zeichen-Positivliste auf der Rohform).
+        lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
         wort_beginnen; wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
       ['*?']* | '['* | ']'*)
         wort_beginnen; merk_dazu g; wort="$wort${rest:0:1}"; rest="${rest:1}" ;;
@@ -369,6 +371,7 @@ zerlege_zeile() {
     esac
   done
   [ -z "$hd" ] || return 1
+  if [ "$begonnen" -eq 1 ]; then roh="$roh$mark"; fi
   wort_ende
   return 0
 }
@@ -386,8 +389,8 @@ OHNE_STAGE=" status diff log show rev-parse ls-files fetch remote branch tag des
 FILTER=" head tail grep wc cat sort uniq cut "
 STAGE_OPS=" && ; NL "
 
-literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_, kein =…
-  case "${f[$1]}" in *d* | *h* | *s* | *e*) return 1 ;; esac
+literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_
+  case "${f[$1]}" in *d* | *h* | *s*) return 1 ;; esac
   case "${w[$1]}" in *GIT_*) return 1 ;; esac
   return 0
 }
@@ -404,7 +407,27 @@ gezielt_messbar() {
   return 0
 }
 
-pfad_dazu() { # Wort j als Pfad
+# Zeichen-Positivliste fuer Pfadwoerter (add/commit-Pfade und -C), auf der Rohform:
+#   unquotiert nur A-Z a-z 0-9 . _ / + @ , - und die Globs * ? [ ] (breit gemessen), oder
+#   ganz in EINEM Paar einfacher Quotes, innen nur druckbares ASCII ohne ' (woertlich).
+# Alles andere sperrt: = ~ ^ # ! { } $ : % Backslash, doppelte Quotes, Quote-Verkettung
+# (""=x, a"b"), Nicht-ASCII, Steuerzeichen. So entfaellt die Frage, welche Expansion
+# bash oder zsh an welcher Stelle anwendet (=name, ~, extendedglob, Brace …).
+PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?-'
+pfad_zeichen_ok() {
+  local r="${rw[$1]}" innen
+  case "$r" in
+    "'"*"'")
+      innen="${r:1:$((${#r} - 2))}"
+      case "$innen" in *"'"*) return 1 ;; esac
+      [ -z "$(printf '%s' "$innen" | LC_ALL=C tr -d ' -~')" ] ;;
+    '' | *[!$PFAD_ZEICHEN]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+pfad_dazu() { # Wort j als Pfad; Rueckgabe 1 = Zeichen ausserhalb der Positivliste
+  pfad_zeichen_ok "$1" || return 1
   case "${f[$1]}" in *g*) breit=1 ;; esac
   gezielt_messbar "${w[$1]}" || breit=1
   mess_pfade+=("${w[$1]}")
@@ -438,7 +461,7 @@ lies_add() { # ab Wort j; setzt a_messart, mess_optionen, mess_pfade
           continue ;;
       esac
     fi
-    pfad_dazu "$j"
+    pfad_dazu "$j" || return 1
   done
   if [ "$alle" -eq 1 ] || [ "$breit" -eq 1 ] || [ "${#mess_pfade[@]}" -eq 0 ]; then
     if [ "$nur_verfolgt" -eq 1 ] && [ "$alle" -eq 0 ]; then a_messart=breit_u; else a_messart=breit_A; fi
@@ -458,7 +481,7 @@ lies_commit() { # ab Wort j; Nachricht, Datei, Autor und Vorlage-Commit sind Dat
     # Datenargument: wird nicht entquotet und nicht ausgewertet.
     if [ "$wert" -eq 1 ]; then wert=0; continue; fi
     if [ "$wert" -eq 2 ]; then wert=0; literal_ok "$j" || return 1; continue; fi
-    if [ "$nach_dd" -eq 1 ]; then literal_ok "$j" || return 1; pfad_dazu "$j"; continue; fi
+    if [ "$nach_dd" -eq 1 ]; then literal_ok "$j" || return 1; pfad_dazu "$j" || return 1; continue; fi
     a="${w[$j]}"
     case "$a" in
       --message=* | --file=* | --author=* | --reuse-message=* | --reedit-message=*) continue ;;
@@ -490,9 +513,11 @@ lies_commit() { # ab Wort j; Nachricht, Datei, Autor und Vorlage-Commit sind Dat
         --branch | --porcelain | --long | --null | --status | --no-status | --reset-author | \
         --no-post-rewrite | --only | --include | --no-gpg-sign | --gpg-sign | --untracked-files) ;;
       -*) return 1 ;;   # --pathspec-from-file und Unbekanntes: nicht messbar
-      *) pfad_dazu "$j" ;;
+      *) pfad_dazu "$j" || return 1 ;;
     esac
   done
+  # Option ohne Wert am Ende (git commit -m): nicht lesbar.
+  [ "$wert" -eq 0 ] || return 1
   # commit stagt nur bereits Verfolgtes: mit -a alles, mit Pfaden diese Pfade.
   if [ "$alle" -eq 1 ] || [ "$breit" -eq 1 ]; then a_messart=breit_u
   elif [ "${#mess_pfade[@]}" -gt 0 ]; then mess_optionen+=(-u); a_messart=gezielt
@@ -505,14 +530,14 @@ lies_commit() { # ab Wort j; Nachricht, Datei, Autor und Vorlage-Commit sind Dat
 # Setzt a_unter (Unterbefehl, "" leer, "|filter"), a_ort, a_messart.
 abschnitt_lesen() {
   local s=$1 e=$2 pipe=$3 i j ziel heredoc=0 umleitung=0
-  w=(); f=(); mess_optionen=(); mess_pfade=()
+  w=(); f=(); rw=(); mess_optionen=(); mess_pfade=()
   a_unter=""; a_ort="$befehl_ort"; a_messart=keine; mit_c=0
   for ((i = s; i < e; i++)); do
     case "${art[$i]}" in
       r) umleitung=1; continue ;;
       hd) heredoc=1; continue ;;
     esac
-    w+=("${tok[$i]}"); f+=("${art[$i]}")
+    w+=("${tok[$i]}"); f+=("${art[$i]}"); rw+=("${roh_t[$i]}")
   done
   n=${#w[@]}
   if [ "$n" -eq 0 ]; then
@@ -533,8 +558,8 @@ abschnitt_lesen() {
     case "${w[$j]}" in
       -C)
         [ "${f[$j]}" = w ] && [ $((j + 1)) -lt "$n" ] || return 1
-        case "${f[$((j + 1))]}" in w | q) ;; *) return 1 ;; esac
-        literal_ok $((j + 1)) || return 1
+        [ "${f[$((j + 1))]}" != op ] || return 1
+        literal_ok $((j + 1)) && pfad_zeichen_ok $((j + 1)) || return 1
         # Nacheinander, relativ physisch vom vorherigen Ort; leeres -C aendert nichts.
         ziel="${w[$((j + 1))]}"
         case "$ziel" in

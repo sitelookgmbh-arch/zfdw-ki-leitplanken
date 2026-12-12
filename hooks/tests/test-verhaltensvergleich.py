@@ -63,7 +63,10 @@ exit "$neu"
                 'git log -1 --output=.env; git add .env', 'git add a.md & git add b.md',
                 'git add notes#1.md',
                 # Mini-Fixrunde 4 (#26): fuehrendes = (zsh EQUALS), Abschnitt nur aus Umleitung.
-                'git add =.env', 'git add a=b.md', 'git add a.md; >/dev/null']
+                'git add =.env', 'git add a=b.md', 'git add a.md; >/dev/null',
+                # Fixrunde 5 (#26): Zeichen-Positivliste fuer Pfadwoerter.
+                'git add ""=.env', 'git add "a.md"', "git add 'a=b.md'", 'git add :/',
+                'git commit -m']
     for protected in (False, True):
         if protected:
             (repo / '.env').touch()
@@ -104,6 +107,18 @@ exit "$neu"
         ('git add =.env', '', '0', '2'): 1,
         # P28: Ein Abschnitt nur aus einer Umleitung ist kein leerer Abschnitt (zsh NULLCMD).
         ('git add a.md; >/dev/null', '', '0', '2'): 1,
+        # Fixrunde 5 (#26): Zeichen-Positivliste fuer Pfadwoerter. Sperrt die Quote-
+        # Verkettung (""=.env wird unter zsh zu ./.env) und bewusst auch harmlose Formen.
+        ('git add ""=.env', '', '0', '2'): 1,
+        # Bewusste Fehlalarme, Ausweg jeweils einfache Quotes ('a=b.md', 'notes#1.md', 'a.md'):
+        ('git add a=b.md', '', '0', '2'): 1,
+        ('git add notes#1.md', '', '0', '2'): 1,
+        ('git add "a.md"', '', '0', '2'): 1,
+        # Pathspec-Magie mit : ist nicht mehr zugelassen (bisher breit gemessen).
+        ('git add :/', '', '0', '2'): 1,
+        # Option ohne Wert am Zeilenende: nicht lesbar.
+        ('git commit -m', '', '0', '2'): 1,
+        ('git commit -m', '?? .env,', '0', '2'): 1,
     })
     gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
     failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]

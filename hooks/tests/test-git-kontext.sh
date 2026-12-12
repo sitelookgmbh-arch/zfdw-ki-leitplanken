@@ -190,30 +190,62 @@ probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -
 # tatsaechlich aus, aber nur, wenn der Guard ihn freigibt, und prueft danach den Index.
 # So wird der Pfad sichtbar, den Codex nur simulieren konnte: Guard 0, danach .env gestagt.
 F="$platz/frisch"
-# Vollstaendig isoliert (N2, Fixrunde 4): keine globale oder System-Konfiguration, keine
-# Vorlagen (sonst kopiert init.templateDir z. B. einen globalen pre-commit nach .git/hooks).
-# ALLE Aufrufe der Fixture laufen ueber iso: init, add, reset, commit, Guard, Index-Abfrage.
+# Isoliert ist die GIT-Seite (N2, Fixrunde 4/5): keine globale oder System-Konfiguration,
+# keine Vorlagen (sonst kopiert init.templateDir z. B. einen globalen pre-commit nach
+# .git/hooks), damit keine Hooks. Die uebrige Umgebung (PATH, HOME, Locale) erbt iso.
+# Alle git-Aufrufe der Fixture laufen ueber iso: init, add, reset, commit, Guard, Index-Abfrage.
 ISOLIERT="GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR= GIT_AUTHOR_NAME=Probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_NAME=Probe GIT_COMMITTER_EMAIL=probe@example.invalid"
 iso() { env $ISOLIERT "$@"; }
-iso git init -q --template= "$F"
-printf '.env\n' > "$F/.geschuetzte-pfade"
-printf 'Liesmich\n' > "$F/README.md"
-mkdir -p "$F/sub"; touch "$F/a.md" "$F/b.md" "$F/sub/datei" "$F/notes#1.md"
-iso git -C "$F" add README.md .geschuetzte-pfade || { echo "FEHL Fixture: add"; fehl=$((fehl+1)); }
-iso git -C "$F" commit -q -m Start || { echo "FEHL Fixture: commit"; fehl=$((fehl+1)); }
-# Isolation belegen: keine Hooks, Konfiguration nur aus dem Fixture-Repo selbst.
-if [ -n "$(ls -A "$F/.git/hooks" 2>/dev/null)" ] \
-   || iso git -C "$F" config --show-origin --list | grep -v '^file:\.git/config' | grep -q .; then
-  echo "FEHL Fixture nicht isoliert"; fehl=$((fehl+1))
-else echo "ok Fixture isoliert: keine Hooks, nur lokale Konfiguration"; fi
+fixture_fehl() { echo "FEHL Fixture: $1"; fehl=$((fehl+1)); }
+iso git init -q --template= "$F" || fixture_fehl init
+printf '.env\n' > "$F/.geschuetzte-pfade" || fixture_fehl Musterdatei
+printf 'Liesmich\n' > "$F/README.md" || fixture_fehl README
+mkdir -p "$F/sub" && touch "$F/a.md" "$F/b.md" "$F/sub/datei" "$F/notes#1.md" "$F/a b.md" \
+  "$F/a=b.md" && mkdir -p "$F/src" && touch "$F/src/a-b_c.md" || fixture_fehl Dateien
+iso git -C "$F" add README.md .geschuetzte-pfade || fixture_fehl add
+iso git -C "$F" commit -q -m Start || fixture_fehl commit
+# isolation_grund REPO — leer, wenn REPO keine Hooks hat und jede Konfigurationszeile
+# exakt aus file:.git/config stammt. Jeder Abfrage- oder Listing-Fehler ist ein Grund (F1).
+isolation_grund() {
+  local repo="$1" hooks liste
+  if [ -e "$repo/.git/hooks" ]; then
+    hooks=$(ls -A "$repo/.git/hooks" 2>&1) || { echo "Hook-Listing scheiterte"; return; }
+    [ -z "$hooks" ] || { echo "Hooks vorhanden"; return; }
+  fi
+  liste=$(iso git -C "$repo" config --show-origin --list 2>&1) \
+    || { echo "Konfigurationsabfrage scheiterte"; return; }
+  [ -n "$liste" ] || { echo "Konfigurationsabfrage leer"; return; }
+  printf '%s\n' "$liste" | awk -F'\t' '$1 != "file:.git/config" { fremd = 1 } END { exit fremd }' \
+    || echo "Herkunft nicht exakt file:.git/config"
+}
+grund=$(isolation_grund "$F")
+if [ -z "$grund" ]; then echo "ok Fixture isoliert: keine Hooks, nur lokale Konfiguration"
+else echo "FEHL Fixture nicht isoliert: $grund"; fehl=$((fehl+1)); fi
+# Gegenproben zu F1: Abfragefehler, Listing-Fehler und eine Herkunft, die nur mit
+# file:.git/config BEGINNT, muessen jeweils einen Grund liefern (kein falsches Gruen).
+grund=$(isolation_grund "$platz/gibt-es-nicht")
+[ -n "$grund" ] && echo "ok F1 Abfragefehler erkannt: $grund" \
+  || { echo "FEHL F1 Abfragefehler als isoliert gemeldet"; fehl=$((fehl+1)); }
+mkdir -p "$platz/kaputt/.git/hooks" && chmod 000 "$platz/kaputt/.git/hooks"
+grund=$(isolation_grund "$platz/kaputt")
+chmod 755 "$platz/kaputt/.git/hooks"
+[ -n "$grund" ] && echo "ok F1 Listing-Fehler erkannt: $grund" \
+  || { echo "FEHL F1 Listing-Fehler als isoliert gemeldet"; fehl=$((fehl+1)); }
+G="$platz/zusatz"
+iso git init -q --template= "$G" && printf '[x]\n\ty = 1\n' > "$G/.git/config.extra" \
+  && iso git -C "$G" config include.path config.extra || fixture_fehl Zusatz-Repo
+grund=$(isolation_grund "$G")
+[ -n "$grund" ] && echo "ok F1 Herkunft config.extra erkannt: $grund" \
+  || { echo "FEHL F1 Herkunft config.extra als isoliert gemeldet"; fehl=$((fehl+1)); }
 # echt_probe NAME SOLL BEFEHL [DATEI…] — DATEI… wird vor dem Guard angelegt.
 # Gibt der Guard frei, laeuft BEFEHL echt; sein Exitcode muss 0 sein (N3), ebenso der
 # der Index-Abfrage. Danach darf .env nicht im Index liegen.
 echt_probe() {
   local name="$1" soll="$2" befehl="$3" code lauf index rc_index grund=""
   shift 3
-  rm -f "$F/.env"; iso git -C "$F" reset -q || grund="$grund, reset scheiterte"
-  [ "$#" -eq 0 ] || (cd "$F" && touch "$@")
+  rm -f "$F/.env" || grund="$grund, rm scheiterte"
+  iso git -C "$F" reset -q || grund="$grund, reset scheiterte"
+  [ "$#" -eq 0 ] || (cd "$F" && touch "$@") || grund="$grund, touch scheiterte"
   jq -n --arg cwd "$F" --arg command "$befehl" '{cwd:$cwd,tool_input:{command:$command}}' |
     iso "$GUARD" >/dev/null 2>"$platz/meldung"
   code=$?
@@ -255,24 +287,84 @@ echt_probe 'AK2 git -C sub add datei' 0 'git -C sub add datei'
 echt_probe 'AK2 git status allein' 0 'git status'
 echt_probe 'AK2 git log --output allein (keine add/commit-Zeile)' 0 'git log -1 --output=x'
 rm -f "$F/x"
-# Mittel #: mitten im Wort kein Kommentar. Unter zsh mit EXTENDED_GLOB ist # aber ein
-# Musterzeichen (.e#nv trifft .env) — deshalb breit gemessen wie ein Glob.
-echt_probe '# im Dateinamen' 0 'git add notes#1.md'
-# Liegt die Datei .e#nv woertlich vor, waere eine gezielte Messung "gruen" (bash stagt
-# nur sie); zsh mit EXTENDED_GLOB stagte .env. Die breite Messung sieht .env.
-echt_probe '# im Wort breit gemessen (zsh: .e#nv trifft .env)' 2 'git add .e#nv' .e#nv .env
+# --- Fixrunde 5: Zeichen-Positivliste fuer Pfadwoerter (add/commit-Pfade und -C) ---
+# Zulaessig: unquotiert nur A-Z a-z 0-9 . _ / + @ , - und Globs * ? [ ] (breit gemessen),
+# oder ganz in EINEM Paar einfacher Quotes mit druckbarem ASCII (woertlich).
+# AK1, Exit 2 (darunter die bewussten Fehlalarme a=b.md und notes#1.md):
+echt_probe 'F5 ""=.env (Quote-Verkettung vor =)' 2 'git add ""=.env'
+echt_probe "F5 ''=git" 2 "git add ''=git"
+echt_probe 'F5 a"b" (Quote-Verkettung)' 2 'git add a"b"'
+echt_probe 'F5 a=b.md (bewusster Fehlalarm)' 2 'git add a=b.md'
+echt_probe 'F5 notes#1.md (bewusster Fehlalarm)' 2 'git add notes#1.md'
+echt_probe 'F5 ~/x' 2 'git add ~/x'
+echt_probe 'F5 {a,b}.md' 2 'git add {a,b}.md'
+echt_probe "F5 \$'a'" 2 "git add \$'a'"
+echt_probe 'F5 -C ""=x' 2 'git -C ""=x add a.md'
+echt_probe 'F5 doppelte Quotes im Pfad (bewusster Fehlalarm)' 2 'git add "a.md"'
+echt_probe 'F5 Backslash im Pfad' 2 'git add \=x.md'
+echt_probe 'F5 Doppelpunkt (Pathspec-Magie)' 2 'git add :/'
+echt_probe 'F5 -f ""=.env (ignorierte .env, . im PATH)' 2 'git add -f ""=.env'
+echt_probe 'F5 commit -m ohne Wert' 2 'git commit -m'
+echt_probe 'F5 Meldung nennt Zeichenliste und Ausweg' 2 'git add a=b.md'
+grep -q "ganz in EINEM Paar einfacher Anfuehrungszeichen" "$platz/meldung" \
+  || { echo "FEHL Meldung ohne Zeichenliste"; fehl=$((fehl+1)); }
+# AK1, Exit 0 (laufen echt):
+echt_probe "F5 'a=b.md'" 0 "git add 'a=b.md'"
+echt_probe "F5 'notes#1.md'" 0 "git add 'notes#1.md'"
+echt_probe "F5 'a b.md'" 0 "git add 'a b.md'"
+echt_probe 'F5 src/a-b_c.md' 0 'git add src/a-b_c.md'
+echt_probe "F5 '*.md' (woertlich, Pathspec)" 0 "git add '*.md'"
+echt_probe 'F5 *.md (breit)' 0 'git add *.md'
+echt_probe "F5 -C 'sub'" 0 "git -C 'sub' add datei"
+echt_probe 'F5 = in der Nachricht ist Daten' 0 'git commit -q --allow-empty -m =x'
+# Liegt die Datei .e#nv woertlich vor, stagte bash nur sie, zsh mit EXTENDED_GLOB .env.
+echt_probe '# im Wort sperrt (zsh: .e#nv trifft .env)' 2 'git add .e#nv' .e#nv .env
 rm -f "$F/.env" "$F/.e#nv"
-# Mini-Fixrunde 4 (Codex @ed711bf N1, P28).
-# zsh ersetzt ein Wort mit fuehrendem = (EQUALS, Standard an) durch einen Programmpfad:
-# =.env wird mit . im PATH zu ./.env. Ziel ist ein anderer Pfad als gemessen: sperren.
+# Frueher (Mini-Fixrunde 4) einzeln geschlossen, jetzt von der Zeichenliste erfasst.
 echt_probe 'N1 git add =.env' 2 'git add =.env'
-echt_probe 'N1 git add =git' 2 'git add =git'
 echt_probe 'N1 commit -- =.env' 2 'git commit -m x -- =.env'
 echt_probe 'N1 git -C =x' 2 'git -C =sub add datei'
-echt_probe 'N1 Meldung nennt =' 2 'git add =.env'
-grep -q 'fuehrendem =' "$platz/meldung" || { echo "FEHL Meldung ohne Hinweis auf ="; fehl=$((fehl+1)); }
-echt_probe 'N1 = mitten im Wort bleibt woertlich' 0 'git add a=b.md' a=b.md
-echt_probe 'N1 = in der Nachricht ist Daten' 0 'git commit -q --allow-empty -m =x'
+
+# --- Expansionsinventar (Soll 2): je Expansionsart eine Probe in einem add-Pfadwort ---
+# Quelle je Zeile: Man-Page und Abschnitt (zshexpn(1), zshmisc(1), bash(1)).
+# zshexpn HISTORY EXPANSION · bash HISTORY EXPANSION
+echt_probe 'Inventar History !' 2 'git add !x'
+# zshmisc ALIASING (alias -g) · bash ALIASES: GRENZE, nicht erkennbar. Ein globales
+# zsh-Alias ersetzt jedes unquotierte Wort; der Guard kennt die Aliase der Sitzung nicht.
+echt_probe 'Inventar Alias (Grenze: unquotiertes Wort passiert)' 0 'git add a.md'
+# zshexpn PROCESS SUBSTITUTION · bash Process Substitution
+echt_probe 'Inventar Prozesssubstitution <()' 2 'git add <(cat a.md)'
+echt_probe 'Inventar Prozesssubstitution =() (zsh)' 2 'git add =(cat a.md)'
+# zshexpn PARAMETER EXPANSION · bash Parameter Expansion
+echt_probe 'Inventar Parameter $x' 2 'git add $x'
+echt_probe 'Inventar Parameter ${x}' 2 'git add ${x}'
+# zshexpn COMMAND SUBSTITUTION · bash Command Substitution
+echt_probe 'Inventar Command $()' 2 'git add $(echo a.md)'
+echt_probe 'Inventar Command Backtick' 2 'git add `echo a.md`'
+# zshexpn ARITHMETIC EXPANSION · bash Arithmetic Expansion
+echt_probe 'Inventar Arithmetik' 2 'git add $((1)).md'
+# zshexpn BRACE EXPANSION · bash Brace Expansion
+echt_probe 'Inventar Brace Liste' 2 'git add {a,b}.md'
+echt_probe 'Inventar Brace Folge' 2 'git add {1..3}.md'
+# zshexpn FILENAME EXPANSION (Tilde) · bash Tilde Expansion
+echt_probe 'Inventar Tilde ~' 2 'git add ~/a.md'
+echt_probe 'Inventar Tilde ~+' 2 'git add ~+/a.md'
+# zshexpn FILENAME EXPANSION (= expansion)
+echt_probe 'Inventar = am Wortanfang' 2 'git add =git'
+echt_probe 'Inventar = nach Quote-Verkettung' 2 "git add ''=git"
+# zshexpn FILENAME GENERATION · bash Pathname Expansion: zugelassen, breit gemessen
+echt_probe 'Inventar Glob * (breit)' 0 'git add *.md'
+# zshexpn FILENAME GENERATION, Glob Qualifiers
+echt_probe 'Inventar Glob-Qualifier (zsh)' 2 'git add *(.)'
+# zshexpn FILENAME GENERATION, extendedglob: ^ ~ #
+echt_probe 'Inventar extendedglob ^' 2 'git add ^a.md'
+echt_probe 'Inventar extendedglob ~' 2 'git add a~b.md'
+echt_probe 'Inventar extendedglob #' 2 'git add a#.md'
+# bash Pathname Expansion, extglob @( ) / zsh KSH_GLOB
+echt_probe 'Inventar extglob @()' 2 'git add @(a).md'
+# bash QUOTING: ANSI-C $'…' und Locale $"…"
+echt_probe "Inventar ANSI-C \$'…'" 2 "git add \$'a.md'"
+echt_probe 'Inventar Locale $"…"' 2 'git add $"a.md"'
 echt_probe 'P28 Abschnitt nur aus Umleitung' 2 'git add a.md; >/dev/null'
 echt_probe 'P28 Umleitung am add bleibt erlaubt' 0 'git add a.md 2>/dev/null'
 echt_probe 'kontext_fehler nennt den Ausweg' 2 'git -C fehlt add a.md'

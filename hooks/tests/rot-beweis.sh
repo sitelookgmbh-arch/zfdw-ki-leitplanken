@@ -77,6 +77,15 @@ EOF
 ersatz filterop <<'EOF'
 STAGE_OPS=" && ; NL | "
 EOF
+ersatz zeichen_gleich <<'EOF'
+PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?=-'
+EOF
+ersatz zeichen_tilde <<'EOF'
+PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?~-'
+EOF
+ersatz verkettung <<'EOF'
+  local r="${rw[$1]}" innen; r="${r//\"/}"
+EOF
 
 echo "Mutanten gegen die Suite:"
 # 1. Der Guard laesst alles durch (z. B. versehentlich auskommentiert).
@@ -120,10 +129,13 @@ mutante "Vorgaenger vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] 
 mutante "& in add-Zeile zugelassen" "$(ersetze '^STAGE_OPS=' undop)"
 # 17b. Filter hinter einer Pipe vor add zugelassen (sort -o .env — Codex F2 @94ef6ed).
 mutante "Filter vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' filterabschnitt | sed 's/ {print}$//') $(ersetze '^STAGE_OPS=' filterop)"
-# 17c. # mitten im Wort gezielt gemessen: unter zsh mit EXTENDED_GLOB trifft .e#nv die .env.
-mutante "# im Wort gezielt gemessen" '{sub(/merk_dazu g; wort="\$wort#"/, "wort=\"$wort#\"")} {print}'
-# 17d. Fuehrendes = gilt als sicher: zsh macht aus =.env einen Programmpfad (Codex N1 @ed711bf).
-mutante "fuehrendes = als sicher" '{sub(/\{ wort_beginnen; merk_dazu e; \}/, "{ wort_beginnen; }")} {print}'
+# 17c. Fixrunde 5: Zeichen-Positivliste um = erweitert (zsh EQUALS, a=b.md, ""=.env).
+mutante "Zeichenliste um = erweitert" "$(ersetze '^PFAD_ZEICHEN=' zeichen_gleich)"
+# 17d. Zeichen-Positivliste um ~ erweitert (Tilde, extendedglob-Negation).
+mutante "Zeichenliste um ~ erweitert" "$(ersetze '^PFAD_ZEICHEN=' zeichen_tilde)"
+# 17f. Quote-Verkettung zugelassen: doppelte Quotes werden vor der Pruefung entfernt
+#      (a"b", "a.md" — Codex N1-Variante @e99605c).
+mutante "Quote-Verkettung zugelassen" "$(ersetze 'local r="[$][{]rw' verkettung)"
 # 17e. Ein Abschnitt nur aus einer Umleitung gilt als leer (Codex P28 @ed711bf).
 mutante "Umleitungsabschnitt als leer" '{sub(/r\) umleitung=1; continue ;;/, "r) continue ;;")} {print}'
 # 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
