@@ -101,23 +101,39 @@ schützt er gar nichts mehr.
     Schalter (`-a -q -v -s -n -e -i -o -z -p`, `--amend`, `--no-edit`, `--allow-empty` …).
     Unbekannte Optionen, `--pathspec-from-file`, `-c key=wert`, `--git-dir`,
     `--work-tree`, `--namespace` und `--no-pager` sperren.
-  - **Reihenfolge:** Vor dem letzten `add`/`commit` der Zeile sind nur lesende git-Befehle
-    erlaubt (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `fetch`, `remote`,
-    `branch`, `tag`, `describe`, `shortlog`); danach zusätzlich `push`, `pull`, `checkout`,
-    `switch`, `merge`, `rebase`, `stash`, `restore`, `reset`. Hinter einer Pipe dürfen
-    `head`, `tail`, `grep`, `wc`, `cat`, `sort`, `uniq`, `cut` stehen. Erlaubte Umleitungen:
-    `2>&1`, `>&2`, `1>&2` und nach `/dev/null`. Kommentare (`# …`) werden überlesen.
+  - **Zeilen mit `add`/`commit`:** Sie bestehen nur aus `add`/`commit`-Abschnitten, verbunden
+    mit `&&`, `;` oder Zeilenumbruch. Jeder andere Abschnitt in derselben Zeile sperrt, auch
+    ein lesender (`git status`, `git log`, `true`, ein Filter), ebenso jedes `&`, `|` und `||`.
+    Grund: Gemessen wird vor der ganzen Zeile, und ein lesender Befehl kann vorher schreiben
+    (`git log --output=.env; git add .env`, `… | sort -o .env; git add .env`); bei `&` und `|`
+    gibt es keine Reihenfolge. Ausweg: `git add`/`git commit` als eigenen Aufruf ohne
+    vorgeschaltete Befehle ausführen.
+  - **Zeilen ohne `add`/`commit`,** die `git` und das Wort `add`/`commit` nur als Argument
+    nennen (`git log --grep commit`), lesen sich weiter mit den git-Befehlen `status`, `diff`,
+    `log`, `show`, `rev-parse`, `ls-files`, `fetch`, `remote`, `branch`, `tag`, `describe`,
+    `shortlog`, `push`, `pull`, `checkout`, `switch`, `merge`, `rebase`, `stash`, `restore`,
+    `reset` und den Filtern `head`, `tail`, `grep`, `wc`, `cat`, `sort`, `uniq`, `cut` hinter
+    einer Pipe. Sie messen nichts.
+  - **Umleitungen und Kommentare:** Erlaubt sind `2>&1`, `>&2`, `1>&2` und nach `/dev/null`.
+    `#` am Wortanfang beginnt einen Kommentar, der überlesen wird. Mitten im Wort
+    (`notes#1.md`) gehört `#` zum Wort und führt zur breiten Messung wie ein Glob, denn zsh
+    mit `EXTENDED_GLOB` liest es als Musterzeichen (`.e#nv` trifft `.env`).
   - **Alles andere sperrt mit Exit 2** und nennt die einfache Form als Ausweg. Ebenso jede
     Zeile mit `add`/`commit`, die nicht einfach ist und `$` oder einen Backtick außerhalb
     einfacher Anführungszeichen, `$'…'`, `GIT_`, `eval`, `env -S`/`--split-string` oder eine
     Klammer enthält, auch ohne sichtbares `git`.
   - **Warum so streng:** Der Nutzer des Hooks ist ein Assistent, der umformulieren kann.
     Jede Erweiterung eines Shell-Parsers um weitere Schreibweisen hat bisher neue Lücken
-    geöffnet; eine Positivliste schließt die Klasse, statt Fälle zu sammeln.
+    geöffnet. Die Positivliste begrenzt die zugelassenen Formen auf wenige; belegt ist sie
+    durch die Proben in `hooks/tests/test-git-kontext.sh` und den Rot-Beweis, nicht durch
+    einen Beweis, dass keine Umgehung mehr existiert.
 - **Bewusste Kosten (Fehlalarme):**
   - Vorsätze und Ketten mit anderen Programmen: `cd sub && git add x` (Ausweg:
     `git -C sub add x`), `npm test && git commit -am x`, `X=1 git add x`, `env …`, `command …`,
     `sudo …`, `/usr/bin/git add`, `git --no-pager commit`.
+  - Ketten mit lesenden Befehlen, Filtern oder `&`: `git status && git add x`,
+    `git add x 2>&1 | tail -3`, `git add a & git add b`, `git add x && git push`.
+    Ausweg: jeden Befehl als eigenen Aufruf.
   - Subshells und Blöcke: `(git add x)`, `{ git add x; }`.
   - Text, der `git` und `add`/`commit` nur **nennt**: `echo 'bitte git add'`,
     `grep -rn "git add" .`, `gh pr create --body "… git commit …"`. Ausweg: Text in eine Datei
@@ -144,7 +160,12 @@ schützt er gar nichts mehr.
   - Inhalte, die erst zur Laufzeit dekodiert werden (z. B. `base64 -d | sh`).
   - Sichtbar ist nur die eigene Befehlszeile, so wie sie im Werkzeug-Aufruf steht. Der
     Guard liest sie nach bash-Regeln; eine andere Shell kann einzelne Formen anders
-    auslegen.
+    auslegen (bekannt und abgefangen: `#` mitten im Wort unter zsh).
+  - Repo-Konfiguration mit Nebenwirkung (z. B. `core.fsmonitor`) prüft der Guard nicht.
+  - Groß-/Kleinschreibung und Unicode in Befehlen sind nur in den Locales der Testläufe
+    belegt (lokal `de_DE.UTF-8`, CI mit der Vorgabe des Linux-Runners).
+  - `git add -f` mit `.`, `-A` oder Glob misst breit einschließlich ignorierter Dateien; in
+    großen Arbeitsbäumen dauert die Messung entsprechend länger.
 - **Ohne `jq` blockt er.** Ohne geparste Kommandozeile prüft er nichts — und ein Guard, der auf einem
   frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner. Fail-closed ist
   hier die einzige vertretbare Richtung.
@@ -173,12 +194,15 @@ herumliegender, unverfolgter `.env` — und ebenso `git add notiz.md` neben ders
 
 **Gezielt messen heißt nicht raten.** Wörtliche Pfade werden im aufgelösten Befehlsort
 vermessen. Nach `-C` gilt auch `.` als gezielt messbar: `git -C sub add .` erfasst eine
-`.env` im Stamm nicht. Globs und Pathspec-Magie führen zur breiten Messung; unbekannte Add-Optionen
+`.env` im Stamm nicht. Globs, `#` mitten im Wort und Pathspec-Magie führen zur breiten Messung; unbekannte Add-Optionen
 sperren (Positivliste). Fehlt `cwd` oder ist
 es kein absolutes vorhandenes Verzeichnis, blockiert ein prüfpflichtiger Befehl mit Exit 2.
 `cwd` selbst darf außerhalb eines Repos liegen, wenn `-C` einen gültigen Arbeitsbaum bestimmt.
 
 Die gezielte Messung erfasst auch `git add -f` auf eine ignorierte Datei. Ein **leeres**
 Messergebnis bedeutet „nichts betroffen“; nur ein fehlgeschlagener Trockenlauf führt zur
-Statusmessung im selben Zielkontext. Die separaten Kontexttests führen kein echtes `git add`
-aus und prüfen nach jeder Probe, dass beide Indexe leer und keine Indexdateien entstanden sind.
+Statusmessung im selben Zielkontext. Die separaten Kontexttests führen in ihren beiden Repos
+kein echtes `git add` aus und prüfen nach jeder Probe, dass beide Indexe leer und keine
+Indexdateien entstanden sind. Nur eine eigene Fixture ohne `.env` führt Befehle echt aus,
+und zwar erst, nachdem der Guard sie freigegeben hat. So wird sichtbar, ob nach einem Exit 0
+eine `.env` im Index liegt.

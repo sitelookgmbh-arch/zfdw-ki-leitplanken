@@ -57,7 +57,11 @@ exit "$neu"
                 'echo x; git add "$f"', 'cd ../b && git add .env', '(git add .env)',
                 'x=$(git rev-parse HEAD)', 'pushd ../b && git add .env',
                 'make -C "$X"', 'tar -C "$d" -xf x', 'grep -C 3 "$m" f',
-                'git --unknown add .env', 'git -c core.worktree=../b add *.dat']
+                'git --unknown add .env', 'git -c core.worktree=../b add *.dat',
+                # Fixrunde 3 (#26): add/commit nur noch ohne andere Befehle, ohne & | ||.
+                'git status && git add a.md', 'git add a.md 2>&1 | tail -3',
+                'git log -1 --output=.env; git add .env', 'git add a.md & git add b.md',
+                'git add notes#1.md']
     for protected in (False, True):
         if protected:
             (repo / '.env').touch()
@@ -84,6 +88,15 @@ exit "$neu"
         ('echo x; git add "$f"', '', '0', '2'): 1,
         ('git --unknown add .env', '', '0', '2'): 1,
         ('git -c core.worktree=../b add *.dat', '', '0', '2'): 1,
+        # Fixrunde 3 (#26, Codex F1/F2 @94ef6ed): Gemessen wird vor der ganzen Zeile.
+        # Ein "lesender" Vorgaenger kann vorher schreiben (git log --output=.env).
+        ('git log -1 --output=.env; git add .env', '', '0', '2'): 1,
+        # Auch ein wirklich lesender Vorgaenger sperrt: keine Optionsliste je Befehl.
+        ('git status && git add a.md', '', '0', '2'): 1,
+        # Pipe in einer add-Zeile: Filter laufen gleichzeitig und koennen schreiben (sort -o).
+        ('git add a.md 2>&1 | tail -3', '', '0', '2'): 1,
+        # & ohne Ausfuehrungsreihenfolge, auch zwischen zwei add.
+        ('git add a.md & git add b.md', '', '0', '2'): 1,
     })
     gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
     failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]

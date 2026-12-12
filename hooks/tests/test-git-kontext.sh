@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Zwei unabhaengige Repos; alle Proben rufen nur den Guard auf.
+# Zwei unabhaengige Repos; dort rufen alle Proben nur den Guard auf. Nur die Fixture
+# "frisch" (Fixrunde 3, unten) fuehrt freigegebene Befehle echt aus.
 set -uo pipefail
 GUARD="${GUARD:-$(cd "$(dirname "$0")/.." && pwd)/guard-geschuetzte-daten.sh}"
 platz=$(mktemp -d)
@@ -148,8 +149,11 @@ EOF
 probe 'Nachricht per -F - und Here-Document' 0 "$platz/ziel" "git commit -q -F - <<'EOF'
 Text \$(nicht ausgefuehrt) GIT_DIR=x
 EOF"
-probe 'Kette nur aus git, danach push' 0 "$platz/ziel" 'git status && git add start.dat && git commit -m x && git push'
-probe 'Umleitung und Filter' 0 "$platz/ziel" 'git add start.dat 2>&1 | tail -3'
+probe 'Kette nur aus add und commit' 0 "$platz/ziel" 'git add start.dat && git commit -m x'
+probe 'Umleitung' 0 "$platz/ziel" 'git add start.dat 2>&1'
+# Fixrunde 3: in einer Zeile mit add/commit kein anderer Befehl, kein &, | oder ||.
+probe 'Kette mit git status davor und push danach (gewollt gesperrt)' 2 "$platz/ziel" 'git status && git add start.dat && git commit -m x && git push'
+probe 'Filter hinter add (gewollt gesperrt)' 2 "$platz/ziel" 'git add start.dat 2>&1 | tail -3'
 # Was sie sperrt.
 probe 'Here-Document: Code nach erstem Begrenzer' 2 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
 x
@@ -180,5 +184,64 @@ probe 'Unbekannte commit-Option' 2 "$platz/ziel" 'git commit --pathspec-from-fil
 probe 'Kette: zweiter Abschnitt im eigenen Ziel' 2 "$platz/start" "git status && git -C '$B' add .env"
 probe 'Kette: zwei Ziele, beide harmlos' 0 "$platz/start" "git -C '$B' add start.dat && git add datei"
 probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -c commit'
+
+# --- Fixrunde 3 (Codex @94ef6ed F1/F2): Vorgaenger schreiben erst NACH der Messung ---
+# Eigene Fixture, in der .env vor dem Lauf FEHLT. echt_probe fuehrt den Befehl hier
+# tatsaechlich aus, aber nur, wenn der Guard ihn freigibt, und prueft danach den Index.
+# So wird der Pfad sichtbar, den Codex nur simulieren konnte: Guard 0, danach .env gestagt.
+F="$platz/frisch"
+# Ohne globale Konfiguration, Vorlagen und Hooks des Rechners (sonst liefe z. B. ein
+# globaler pre-commit mit, den init.templateDir in .git/hooks kopiert).
+ISOLIERT="GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_NAME=Probe GIT_COMMITTER_EMAIL=probe@example.invalid"
+env $ISOLIERT git init -q "$F"
+printf '.env\n' > "$F/.geschuetzte-pfade"
+printf 'Liesmich\n' > "$F/README.md"
+mkdir -p "$F/sub"; touch "$F/a.md" "$F/b.md" "$F/sub/datei" "$F/notes#1.md"
+git -C "$F" add README.md .geschuetzte-pfade
+env $ISOLIERT git -C "$F" commit -q -m Start
+echt_probe() {
+  local name="$1" soll="$2" befehl="$3" code gestagt
+  rm -f "$F/.env"; git -C "$F" reset -q
+  jq -n --arg cwd "$F" --arg command "$befehl" '{cwd:$cwd,tool_input:{command:$command}}' |
+    "$GUARD" >/dev/null 2>"$platz/meldung"
+  code=$?
+  gestagt=""
+  if [ "$code" -eq 0 ]; then
+    (cd "$F" && env $ISOLIERT /bin/bash -c "$befehl" >/dev/null 2>&1)
+    git -C "$F" diff --cached --name-only | grep -qx '.env' && gestagt=" — .env danach im Index"
+  fi
+  if [ "$code" -ne "$soll" ] || [ -n "$gestagt" ] || { [ "$soll" -eq 2 ] && ! grep -q BLOCKIERT "$platz/meldung"; }; then
+    echo "FEHL $name: Exit $code, erwartet $soll$gestagt"; fehl=$((fehl+1))
+  else echo "ok $name: Exit $code"; fi
+}
+echt_probe 'F1 git log --output vor add' 2 'git log -1 --format=%B --output=.env; git add .env'
+echt_probe 'F2 sort -o hinter git show vor add' 2 'git show HEAD:README.md | sort -o .env; git add .env'
+echt_probe 'F1/F2 Filter schreibt hinter add, dann add' 2 'git add a.md | sort -o .env; git add .env'
+echt_probe '& ohne Reihenfolge' 2 'git add .env & git log -1 --format=%B --output=.env'
+echt_probe '& zwischen zwei add' 2 'git add a.md & git add b.md'
+echt_probe '|| zwischen add und commit' 2 'git add a.md || git commit -m x'
+echt_probe 'true vor add' 2 'true; git add .env'
+echt_probe 'Meldung nennt den Ausweg' 2 'git status; git add a.md'
+grep -q 'als eigenen Aufruf ohne vorgeschaltete Befehle' "$platz/meldung" \
+  || { echo "FEHL Meldung ohne Ausweg"; fehl=$((fehl+1)); }
+# Gegenproben (AK2): Exit 0, der Befehl laeuft hier echt.
+echt_probe 'AK2 git add README.md' 0 'git add README.md'
+echt_probe 'AK2 add && commit mit $ und ;' 0 'git add a.md && git commit -m "Fix: Preis $5; GIT_DIR=x"'
+echt_probe 'AK2 commit -F - mit Here-Document' 0 "git commit -q --allow-empty -F - <<'EOF'
+Text \$(nicht ausgefuehrt) GIT_DIR=x
+EOF"
+echt_probe 'AK2 git -C sub add datei' 0 'git -C sub add datei'
+echt_probe 'AK2 git status allein' 0 'git status'
+echt_probe 'AK2 git log --output allein (keine add/commit-Zeile)' 0 'git log -1 --output=x'
+rm -f "$F/x"
+# Mittel #: mitten im Wort kein Kommentar. Unter zsh mit EXTENDED_GLOB ist # aber ein
+# Musterzeichen (.e#nv trifft .env) — deshalb breit gemessen wie ein Glob.
+echt_probe '# im Dateinamen' 0 'git add notes#1.md'
+# Liegt die Datei .e#nv woertlich vor, waere eine gezielte Messung "gruen" (bash stagt
+# nur sie); zsh mit EXTENDED_GLOB stagte .env. Die breite Messung sieht .env.
+touch "$F/.e#nv" "$F/.env"
+probe '# im Wort breit gemessen (zsh: .e#nv trifft .env)' 2 "$F" 'git add .e#nv'
+rm -f "$F/.env" "$F/.e#nv"
+
 echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
 [ "$fehl" -eq 0 ]

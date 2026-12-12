@@ -65,6 +65,18 @@ ersatz vorsatz <<'EOF'
   n=${#w[@]}
   while [ "$n" -gt 0 ] && [ "${w[0]}" != git ]; do w=("${w[@]:1}"); f=("${f[@]:1}"); n=${#w[@]}; done
 EOF
+ersatz vorgaenger <<'EOF'
+      case "${abschn_u[$k]}" in add | commit | '' | '|filter' | git) ;; *) case "$OHNE_STAGE" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac ;; esac
+EOF
+ersatz filterabschnitt <<'EOF'
+      case "${abschn_u[$k]}" in add | commit | '' | '|filter') ;; *) return 1 ;; esac
+EOF
+ersatz undop <<'EOF'
+STAGE_OPS=" && ; NL & "
+EOF
+ersatz filterop <<'EOF'
+STAGE_OPS=" && ; NL | "
+EOF
 
 echo "Mutanten gegen die Suite:"
 # 1. Der Guard laesst alles durch (z. B. versehentlich auskommentiert).
@@ -101,8 +113,15 @@ mutante "mehrere -C: nur das erste zaehlt" '{sub(/a_ort="\$ziel"; mit_c=1/, "[ \
 mutante "Positivliste laesst Vorsatz durch" "$(ersetze '^  n=\$\{#w\[@\]\}$' vorsatz)"
 # 16. Ein anderes Programm als Filter hinter einer Pipe oder vor git zugelassen.
 mutante "Abschnitt ohne git zugelassen" '{sub(/\[ "\$pipe" -eq 1 \] && \[ "\$heredoc" -eq 0 \] && \[ "\$\{f\[0\]\}" = w \] \|\| return 1/, "a_unter=\"|filter\"; return 0")} {print}'
-# 17. Reihenfolge nicht geprueft: ein aendernder git-Befehl vor add gilt als lesend.
-mutante "aendernder git-Befehl vor add" '{sub(/case "\$NUR_LESEN" in/, "case \"$DANACH\" in")} {print}'
+# 17. Fixrunde 3: Ein "lesender" Vorgaenger vor add gilt wieder als harmlos
+#     (git log --output=.env; git add .env — Codex F1 @94ef6ed).
+mutante "Vorgaenger vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' vorgaenger)"
+# 17a. & in einer Zeile mit add/commit zugelassen (keine Ausfuehrungsreihenfolge).
+mutante "& in add-Zeile zugelassen" "$(ersetze '^STAGE_OPS=' undop)"
+# 17b. Filter hinter einer Pipe vor add zugelassen (sort -o .env — Codex F2 @94ef6ed).
+mutante "Filter vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' filterabschnitt | sed 's/ {print}$//') $(ersetze '^STAGE_OPS=' filterop)"
+# 17c. # mitten im Wort gezielt gemessen: unter zsh mit EXTENDED_GLOB trifft .e#nv die .env.
+mutante "# im Wort gezielt gemessen" '{sub(/merk_dazu g; wort="\$wort#"/, "wort=\"$wort#\"")} {print}'
 # 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
 mutante "Datenargument ausgewertet" '{sub(/if \[ "\$wert" -eq 1 \]; then wert=0; continue; fi/, "if [ \"$wert\" -eq 1 ]; then wert=0; literal_ok \"$j\" || return 1; continue; fi")} {print}'
 # 19. $( und ${ in doppelten Anfuehrungszeichen gelten als harmloses $.

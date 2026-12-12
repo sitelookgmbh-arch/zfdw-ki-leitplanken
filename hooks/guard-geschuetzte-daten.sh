@@ -12,8 +12,10 @@
 # Positivliste (fail-closed): Gemessen wird nur die einfache Form
 #   git [-C <pfad>] add|commit …
 # ohne Vorsatz, ohne Quoting im Programmwort, ohne Variablen und Substitutionen
-# ausserhalb der Commit-Nachricht. Jede andere Zeile, die git und add/commit
-# nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist
+# ausserhalb der Commit-Nachricht. Eine Zeile mit add/commit besteht nur aus
+# solchen Abschnitten, verbunden mit &&, ; oder Zeilenumbruch — kein anderer
+# Befehl davor oder danach, kein &, | oder ||. Jede andere Zeile, die git und
+# add/commit nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist
 # ein Assistent; er kann umformulieren. Jede Erweiterung eines Shell-Parsers
 # oeffnet dagegen neue Luecken.
 #
@@ -210,8 +212,10 @@ positivliste_sperre() {
     echo "BLOCKIERT — Befehl mit git add/commit ist kein einfacher git-Befehl."
     echo "Gemessen wird nur: git [-C <pfad>] add|commit … — ohne Vorsatz (VAR=…, env,"
     echo "command, cd …), ohne Quoting im Programmnamen, ohne \$, Backtick oder Klammern"
-    echo "ausserhalb der Commit-Nachricht (-m/-F)."
-    echo "Bitte als einfachen Befehl ohne Vorsatz ausfuehren: git add <pfad>"
+    echo "ausserhalb der Commit-Nachricht (-m/-F). In einer Zeile mit add/commit steht kein"
+    echo "anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
+    echo "Bitte git add/git commit als eigenen Aufruf ohne vorgeschaltete Befehle ausfuehren."
+    echo "Einfache Form: git add <pfad>"
     echo "Verzeichnis per git -C <pfad>. Text, der git add/commit nur nennt, bitte in eine"
     echo "Datei auslagern."
   } >&2
@@ -304,8 +308,13 @@ zerlege_zeile() {
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         op_dazu '&'; rest="${rest:1}" ;;
       '#'*)
-        [ "$begonnen" -eq 0 ] || return 1
-        rest="${rest#"${rest%%$'\n'*}"}" ;;   # Kommentar bis Zeilenende
+        if [ "$begonnen" -eq 1 ]; then
+          # Mitten im Wort ist # kein Kommentar (bash), unter zsh mit EXTENDED_GLOB
+          # aber ein Musterzeichen (.e#nv trifft .env): wie ein Glob breit messen.
+          merk_dazu g; wort="$wort#"; rest="${rest:1}"
+        else
+          rest="${rest#"${rest%%$'\n'*}"}"   # Kommentar bis Zeilenende
+        fi ;;
       [0-9]*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
@@ -353,12 +362,17 @@ zerlege_zeile() {
 }
 
 # --- Abschnitte (getrennt an ; && || | & Zeilenumbruch) ---------------------
-# Vor dem letzten add/commit der Zeile duerfen nur lesende git-Befehle stehen;
-# alles andere koennte Arbeitsbaum, Index oder Konfiguration vor der Messung
-# veraendern. Danach zusaetzlich die ueblichen Folgebefehle.
-NUR_LESEN=" status diff log show rev-parse ls-files fetch remote branch tag describe shortlog "
-DANACH="$NUR_LESEN push pull checkout switch merge rebase stash restore reset "
+# Gemessen wird vor der ganzen Zeile. Das stimmt nur, wenn ausser add/commit nichts
+# in der Zeile laeuft: Auch ein "lesender" Befehl kann vorher schreiben
+# (git log --output=.env, sort -o .env), und bei & oder | laufen Abschnitte
+# gleichzeitig. Deshalb besteht eine Zeile mit add/commit NUR aus add/commit-
+# Abschnitten, verbunden mit &&, ; oder Zeilenumbruch. Eine Optionsliste je
+# Lesebefehl waere die naechste Parser-Flaeche mit neuen Luecken.
+# Zeilen ohne add/commit messen nichts; dort gelten diese git-Befehle und Filter
+# hinter einer Pipe als lesbar (sonst sperrt die Relevanzpruefung git + add).
+OHNE_STAGE=" status diff log show rev-parse ls-files fetch remote branch tag describe shortlog push pull checkout switch merge rebase stash restore reset "
 FILTER=" head tail grep wc cat sort uniq cut "
+STAGE_OPS=" && ; NL "
 
 literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_
   case "${f[$1]}" in *d* | *h* | *s*) return 1 ;; esac
@@ -532,7 +546,7 @@ abschnitt_lesen() {
 
 # pruefe_zeile — 0, wenn die ganze Zeile aus erlaubten Abschnitten besteht.
 pruefe_zeile() {
-  local i k s=0 pipe=0 letzte=-1 anzahl=${#tok[@]}
+  local i k s=0 pipe=0 stage=0 anzahl=${#tok[@]}
   abschn_s=(); abschn_e=(); abschn_p=(); abschn_u=()
   for ((i = 0; i <= anzahl; i++)); do
     if [ "$i" -eq "$anzahl" ] || [ "${art[$i]}" = op ]; then
@@ -544,17 +558,22 @@ pruefe_zeile() {
   for ((k = 0; k < ${#abschn_s[@]}; k++)); do
     abschnitt_lesen "${abschn_s[$k]}" "${abschn_e[$k]}" "${abschn_p[$k]}" || return 1
     abschn_u+=("$a_unter")
-    case "$a_unter" in add | commit) letzte=$k ;; esac
+    case "$a_unter" in add | commit) stage=1 ;; esac
   done
+  if [ "$stage" -eq 1 ]; then
+    for ((i = 0; i < anzahl; i++)); do
+      [ "${art[$i]}" = op ] || continue
+      case "$STAGE_OPS" in *" ${tok[$i]} "*) ;; *) return 1 ;; esac
+    done
+    for ((k = 0; k < ${#abschn_u[@]}; k++)); do
+      case "${abschn_u[$k]}" in add | commit | '') ;; *) return 1 ;; esac
+    done
+    return 0
+  fi
   for ((k = 0; k < ${#abschn_u[@]}; k++)); do
     case "${abschn_u[$k]}" in
-      add | commit | '' | '|filter' | git) ;;
-      *)
-        if [ "$k" -lt "$letzte" ]; then
-          case "$NUR_LESEN" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac
-        else
-          case "$DANACH" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac
-        fi ;;
+      '' | '|filter' | git) ;;
+      *) case "$OHNE_STAGE" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac ;;
     esac
   done
   return 0
