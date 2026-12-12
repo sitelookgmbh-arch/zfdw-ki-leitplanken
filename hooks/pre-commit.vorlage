@@ -6,17 +6,20 @@
 #   2. Ein Secret-Scanner gegen den Index: Inhalte (Tokens, Schluessel) und die
 #      Pfadregeln aus .gitleaks.toml (hooks/gitleaks.toml.vorlage).
 #
-# Greift bei jedem Commit — egal ob Mensch, Claude Code, Codex, Cursor oder Copilot
-# committet. Einbau: nach .git/hooks/pre-commit kopieren, ausfuehrbar machen; dazu
-# .gitleaks.toml in die Repo-Wurzel. Sucht den Guard dort, wo die Einbauanleitungen ihn
-# ablegen.
+# Greift bei `git commit` — egal ob Mensch, Claude Code, Codex, Cursor oder Copilot
+# committet. Einen Merge, den Git ohne Konflikt selbst abschliesst, sieht dieser Hook nicht;
+# dafuer pre-merge-commit.vorlage mitinstallieren (ruft diesen Hook auf). Einbau: nach
+# .git/hooks/pre-commit kopieren, ausfuehrbar machen; dazu .gitleaks.toml in die
+# Repo-Wurzel. Sucht den Guard dort, wo die Einbauanleitungen ihn ablegen.
 #
-# Umgehbar mit `git commit --no-verify` — deshalb gibt es Schicht 3 (CI-Scan als
-# Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
+# Umgehbar mit `git commit --no-verify` bzw. `git merge --no-verify` — deshalb gibt es
+# Schicht 3 (CI-Scan als Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
 #
-# Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Bewusst
-# ohne Scanner committen nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit …
-# Dann laeuft der Guard trotzdem, und eine laute Warnung steht auf stderr.
+# Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Ebenso, wenn
+# .gitleaks.toml fehlt oder leer ist, und wenn die Kanarienprobe (erfundener Token ueber
+# stdin) mit der Konfiguration nicht anschlaegt. Bewusst ohne Scanner bzw. ohne Pfadregeln
+# nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit … Dann laeuft der Guard
+# trotzdem, und eine laute Warnung steht auf stderr.
 
 set -u
 wurzel=$(git rev-parse --show-toplevel) || exit 1
@@ -36,13 +39,21 @@ fi
 "$guard" --staged || exit $?
 
 # --- 2. Secret-Scanner --------------------------------------------------------
-# Genau diese Funktion austauschen, wenn ein anderer Scanner eingesetzt wird. Hinweis:
+# Genau diese Funktionen austauschen, wenn ein anderer Scanner eingesetzt wird. Hinweis:
 # Betterleaks (vom selben Team) hat ein eigenes Konfigurationsformat; eine Umstellung
 # braucht eine eigene Pruefung, auch der Pfadregeln.
+konfig=()
 scanner_staged() {
-  local konfig=()
-  [ -f "$wurzel/.gitleaks.toml" ] && konfig=(--config "$wurzel/.gitleaks.toml")
   gitleaks git --staged --redact --no-banner ${konfig[@]+"${konfig[@]}"} "$wurzel"
+}
+# Kanarienprobe (#28 B2): Ein zur Laufzeit erfundener Token ueber stdin MUSS mit derselben
+# Konfiguration erkannt werden. Sonst prueft der Scan nichts, ohne dass es auffaellt: leere
+# Konfiguration, abgeschaltete Standardregeln, defekter oder falscher Scanner.
+kanarie() {
+  local rc=0
+  printf 'token = "ghp_%s" # Kanarie, erfunden\n' "$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')" \
+    | gitleaks stdin --no-banner --redact ${konfig[@]+"${konfig[@]}"} >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 if ! command -v gitleaks >/dev/null 2>&1; then
@@ -59,6 +70,32 @@ if ! command -v gitleaks >/dev/null 2>&1; then
     echo "Installieren: brew install gitleaks (macOS) oder Release-Binary von"
     echo "https://github.com/gitleaks/gitleaks/releases, dann erneut committen."
     echo "Bewusst ohne Scanner: LEITPLANKEN_SCANNER=optional git commit …"
+  } >&2
+  exit 1
+fi
+
+# Konfiguration mit den Pfadregeln: fehlt sie oder ist sie leer, blockieren (#28 B2).
+if [ -s "$wurzel/.gitleaks.toml" ]; then
+  konfig=(--config "$wurzel/.gitleaks.toml")
+elif [ "${LEITPLANKEN_SCANNER:-}" = optional ]; then
+  {
+    echo "WARNUNG — pre-commit: .gitleaks.toml fehlt oder ist leer; nur die Standardregeln"
+    echo "von gitleaks laufen, die Pfadregeln nicht (LEITPLANKEN_SCANNER=optional)."
+  } >&2
+else
+  {
+    echo "BLOCKIERT — pre-commit: .gitleaks.toml fehlt oder ist leer."
+    echo "Vorlage: hooks/gitleaks.toml.vorlage nach .gitleaks.toml kopieren."
+    echo "Bewusst ohne Pfadregeln: LEITPLANKEN_SCANNER=optional git commit …"
+  } >&2
+  exit 1
+fi
+
+if ! kanarie; then
+  {
+    echo "BLOCKIERT — pre-commit: Kanarienprobe nicht erkannt. Ein erfundener Token blieb mit"
+    echo "dieser Konfiguration unentdeckt; der Scan waere wirkungslos (Standardregeln aus?"
+    echo "falsche Konfiguration? defekter Scanner?)."
   } >&2
   exit 1
 fi

@@ -11,8 +11,8 @@
 # Ohne gitleaks melden die Faelle, die ihn brauchen, sichtbar "uebersprungen"; mit
 # SCANNER_PFLICHT=1 (CI-Job scanner-tests) ist das ein FEHL.
 # Fuer hooks/tests/rot-beweis-scanner.sh sind die geprueften Dateien per Umgebung
-# ersetzbar: WZ_PRECOMMIT, WZ_TOML_VORLAGE, WZ_TOML_REPO, WZ_CI_VORLAGE, WZ_CI_WORKFLOW,
-# WZ_ROTBEWEIS, WZ_VERGLEICH, GUARD.
+# ersetzbar: WZ_PRECOMMIT, WZ_PREMERGE, WZ_TOML_VORLAGE, WZ_TOML_REPO, WZ_CI_VORLAGE,
+# WZ_CI_WORKFLOW, WZ_CI_SKRIPT, WZ_ROTBEWEIS, WZ_VERGLEICH, GUARD.
 #
 # Aufruf:  hooks/tests/test-werkzeuge.sh
 
@@ -21,6 +21,8 @@ hier=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$hier/../.." && pwd)
 GUARD="${GUARD:-$repo/hooks/guard-geschuetzte-daten.sh}"
 PRECOMMIT="${WZ_PRECOMMIT:-$repo/hooks/pre-commit.vorlage}"
+PREMERGE="${WZ_PREMERGE:-$repo/hooks/pre-merge-commit.vorlage}"
+CI_SKRIPT="${WZ_CI_SKRIPT:-$repo/hooks/ci-secret-scan.sh}"
 TOML_VORLAGE="${WZ_TOML_VORLAGE:-$repo/hooks/gitleaks.toml.vorlage}"
 TOML_REPO="${WZ_TOML_REPO:-$repo/.gitleaks.toml}"
 CI_VORLAGE="${WZ_CI_VORLAGE:-$repo/hooks/ci-secret-scan.yml.vorlage}"
@@ -98,6 +100,47 @@ if neues_repo; then
     rm -f "$R/konfig.txt"
     printf 'b\n' > "$R/b.md"; iso git -C "$R" add b.md
     commit_probe 'W4 harmlose Datei: Commit' 0 '' mit
+    # #28 B2: unwirksame Konfiguration. Die Arbeitsbaum-Datei zaehlt (wie beim echten Hook).
+    cp "$R/.gitleaks.toml" "$platz/toml.sicher"
+    : > "$R/.gitleaks.toml"
+    printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$R/konfig.txt"; iso git -C "$R" add konfig.txt
+    commit_probe 'W7 leere .gitleaks.toml: blockiert' blockiert '.gitleaks.toml fehlt oder ist leer' mit
+    printf '[extend]\nuseDefault = false\n' > "$R/.gitleaks.toml"
+    iso git -C "$R" add konfig.txt
+    commit_probe 'W8 Standardregeln aus: Kanarienprobe blockiert' blockiert 'Kanarienprobe nicht erkannt' mit
+    rm -f "$R/konfig.txt" "$R/.gitleaks.toml"
+    printf 'c\n' > "$R/c.md"; iso git -C "$R" add c.md
+    commit_probe 'W10 .gitleaks.toml fehlt: blockiert' blockiert '.gitleaks.toml fehlt oder ist leer' mit
+    printf 'c\n' > "$R/c.md"; iso git -C "$R" add c.md
+    commit_probe 'W9 .gitleaks.toml fehlt, optional: Commit mit Warnung' 0 'nur die Standardregeln' mit LEITPLANKEN_SCANNER=optional
+    cp "$platz/toml.sicher" "$R/.gitleaks.toml"
+    # #28 B6: automatischer Merge-Commit (kein Konflikt) laeuft ueber pre-merge-commit.
+    # Ein Seitenzweig bringt einen erfundenen Token (am Hook vorbei committet).
+    basis=$(iso git -C "$R" symbolic-ref --short HEAD)
+    iso git -C "$R" checkout -q -b seite && printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$R/seite.txt" \
+      && iso git -C "$R" add seite.txt && iso git -C "$R" commit -q --no-verify -m seite \
+      && iso git -C "$R" checkout -q "$basis" && printf 'd\n' > "$R/d.md" && iso git -C "$R" add d.md \
+      && iso git -C "$R" commit -q --no-verify -m basis2 || fehl 'W11 Fixture: Zweige nicht herstellbar'
+    vorher=$(iso git -C "$R" rev-parse HEAD)
+    (cd "$R" && env $ISOLIERT git merge --no-edit seite >/dev/null 2>"$platz/merge.err"); rc=$?
+    if [ "$rc" -eq 0 ] && [ "$(iso git -C "$R" rev-parse HEAD)" != "$vorher" ]; then
+      ok 'W11b ohne pre-merge-commit: automatischer Merge laeuft am pre-commit vorbei (Grund fuer die Vorlage)'
+    else fehl "W11b Fixture: Merge ohne pre-merge-commit lief nicht durch (Exit $rc)"; fi
+    iso git -C "$R" reset -q --hard "$vorher"
+    cp "$PREMERGE" "$R/.git/hooks/pre-merge-commit" && chmod +x "$R/.git/hooks/pre-merge-commit"
+    (cd "$R" && env $ISOLIERT git merge --no-edit seite >/dev/null 2>"$platz/merge.err"); rc=$?
+    if [ "$rc" -ne 0 ] && [ "$(iso git -C "$R" rev-parse HEAD)" = "$vorher" ] && grep -qF 'Secret-Scanner meldet Funde' "$platz/merge.err"; then
+      ok 'W11 automatischer Merge mit erfundenem Token: pre-merge-commit blockiert'
+    else fehl "W11 automatischer Merge: Exit $rc, erwartet blockiert durch pre-merge-commit"; fi
+    iso git -C "$R" merge --abort 2>/dev/null; iso git -C "$R" reset -q --hard "$vorher"
+    # W12 dokumentiert die Grenze (hooks/README.md, Schicht 2 "faengt nicht"): Cherry-Pick
+    # ohne Konflikt loest trotz beider Hooks keinen aus; das faengt erst Schicht 3. Wird
+    # dieser Fall eines Tages rot, ist die Doku-Aussage zu aendern, nicht der Test zu lockern.
+    (cd "$R" && env $ISOLIERT git cherry-pick seite >/dev/null 2>"$platz/pick.err"); rc=$?
+    if [ "$rc" -eq 0 ] && [ "$(iso git -C "$R" rev-parse HEAD)" != "$vorher" ]; then
+      ok 'W12 Grenze: Cherry-Pick ohne Konflikt laeuft an pre-commit und pre-merge-commit vorbei (Schicht 3)'
+    else fehl "W12 Grenze: Cherry-Pick Exit $rc — Hook greift jetzt, Doku in hooks/README.md anpassen"; fi
+    iso git -C "$R" cherry-pick --abort 2>/dev/null; iso git -C "$R" reset -q --hard "$vorher"
   fi
 else
   fehl 'W Fixture: Repo mit Hook nicht herstellbar'
@@ -175,16 +218,90 @@ if braucht_scanner 'A Abgleich Pfadregeln'; then
   abgleich 'A2 .gitleaks.toml gegen VORGABE_MUSTER des Guards' "$TOML_REPO"
 fi
 
-# --- Teil C: CI-Vorlage -------------------------------------------------------------
-if grep -qE '^      GITLEAKS_SHA256: "[0-9a-f]{64}"$' "$CI_VORLAGE" && grep -qF 'sha256sum -c -' "$CI_VORLAGE"; then
-  ok 'C1 CI-Vorlage: SHA-256 fest eingetragen und geprueft'
-else fehl 'C1 CI-Vorlage: SHA-256 fehlt oder wird nicht geprueft'; fi
+# --- Teil C: CI-Schicht (hooks/ci-secret-scan.sh, ausgefuehrt; #28 B1/B3/B4/B5) ----------
+# lauf_ci NAME SOLL(0|rot) MUSTER VERZ ARGS… — ruft das Skript in VERZ auf.
+lauf_ci() {
+  local name="$1" soll="$2" muster="$3" verz="$4" rc=0
+  shift 4
+  (cd "$verz" && bash "$CI_SKRIPT" "$@" </dev/null >"$platz/ci.out" 2>&1) || rc=$?
+  if { [ "$soll" = 0 ] && [ "$rc" -eq 0 ]; } || { [ "$soll" = rot ] && [ "$rc" -ne 0 ]; }; then
+    if [ -z "$muster" ] || grep -qF -- "$muster" "$platz/ci.out"; then ok "$name (Exit $rc)"; return; fi
+  fi
+  fehl "$name: Exit $rc, erwartet ${soll}${muster:+ mit '$muster'} ($(tail -c 200 "$platz/ci.out" | tr '\n' ' '))"
+}
+# C1 Pruefsumme (ohne Scanner): richtig, falsch, Datei fehlt.
+printf 'probe\n' > "$platz/binaer"
+soll_sha=$( (command -v sha256sum >/dev/null && sha256sum "$platz/binaer" || shasum -a 256 "$platz/binaer") | cut -d' ' -f1)
+lauf_ci 'C1 Pruefsumme richtig' 0 'Pruefsumme ok' "$platz" pruefsumme "$platz/binaer" "$soll_sha"
+lauf_ci 'C1 Pruefsumme falsch' rot 'Pruefsumme weicht ab' "$platz" pruefsumme "$platz/binaer" "$(printf '%064d' 0)"
+lauf_ci 'C1 Datei fehlt' rot 'fehlt' "$platz" pruefsumme "$platz/gibt-es-nicht" "$soll_sha"
+# C2–C4 Verdrahtung: keine gitleaks-action, Workflow = Vorlage + Job, Schritte rufen das Skript.
 if grep -qE 'uses:[[:space:]]*gitleaks/' "$CI_VORLAGE" "$CI_WORKFLOW"; then fehl 'C2 gitleaks-action eingebunden (EULA)'
 else ok 'C2 keine gitleaks-action'; fi
 groesse=$(wc -c < "$CI_VORLAGE" | tr -d ' ')
 # head -c statt cmp -n: BSD-cmp (macOS) meldet mit -n bei ungleicher Dateilaenge Abweichung.
 if [ -f "$CI_WORKFLOW" ] && head -c "$groesse" "$CI_WORKFLOW" | cmp -s - "$CI_VORLAGE"; then ok 'C3 secret-scan.yml beginnt byte-gleich mit der Vorlage'
 else fehl 'C3 secret-scan.yml weicht von hooks/ci-secret-scan.yml.vorlage ab'; fi
+fehlt_schritt=""
+for zeile in '          bash hooks/ci-secret-scan.sh pruefsumme "$ziel/gitleaks.tar.gz" "$GITLEAKS_SHA256"' \
+             '          bash hooks/ci-secret-scan.sh kanarie .gitleaks.toml' \
+             '          bash hooks/ci-secret-scan.sh selbsttest .gitleaks.toml' \
+             '        run: bash hooks/ci-secret-scan.sh scan .gitleaks.toml "$EREIGNIS" "$PR_BASIS" "$PR_KOPF" "$PUSH_VORHER" "$PUSH_NACHHER"'; do
+  grep -qxF -- "$zeile" "$CI_VORLAGE" || fehlt_schritt="$fehlt_schritt [${zeile##*ci-secret-scan.sh }]"
+done
+if [ -z "$fehlt_schritt" ] && grep -qE '^      GITLEAKS_SHA256: "[0-9a-f]{64}"$' "$CI_VORLAGE"; then
+  ok 'C4 Vorlage ruft pruefsumme, kanarie, selbsttest und scan auf (SHA-256 fest)'
+else fehl "C4 Vorlage: Schritt fehlt oder SHA-256 nicht fest:$fehlt_schritt"; fi
+if braucht_scanner 'C5–C7 CI-Skript mit Scanner'; then
+  # C5 Kanarienprobe: Repo-Konfiguration erkennt, leere und abgeschaltete nicht.
+  : > "$platz/leer.toml"
+  printf '[extend]\nuseDefault = false\n' > "$platz/aus.toml"
+  lauf_ci 'C5 Kanarie mit .gitleaks.toml' 0 'Kanarienprobe ok' "$platz" kanarie "$TOML_REPO"
+  lauf_ci 'C5 Kanarie leere Konfiguration' rot 'fehlt oder ist leer' "$platz" kanarie "$platz/leer.toml"
+  lauf_ci 'C5 Kanarie Standardregeln aus' rot 'Kanarienprobe nicht erkannt' "$platz" kanarie "$platz/aus.toml"
+  # C6 Selbsttest: getrennte Nachweise je Datei und Regel-ID (B4). Mit abgeschalteten
+  # Standardregeln findet die Pfadregel .env weiter, der Token fehlt -> rot.
+  { printf '[extend]\nuseDefault = false\n'; sed -n '/^# Muster:/,$p' "$TOML_REPO"; } > "$platz/nur-pfade.toml"
+  printf '[extend]\nuseDefault = true\n' > "$platz/nur-inhalt.toml"
+  lauf_ci 'C6 Selbsttest mit .gitleaks.toml' 0 'Selbsttest ok' "$platz" selbsttest "$TOML_REPO"
+  lauf_ci 'C6 Selbsttest ohne Inhaltsregeln' rot 'Token nicht von der Inhaltsregel' "$platz" selbsttest "$platz/nur-pfade.toml"
+  lauf_ci 'C6 Selbsttest ohne Pfadregeln' rot '.env nicht von einer Pfadregel' "$platz" selbsttest "$platz/nur-inhalt.toml"
+  # C7 Scan in echten Fixture-Repos.
+  S="$platz/scan"; iso git init -q --template= "$S" && cp "$TOML_REPO" "$S/.gitleaks.toml"
+  printf 'a\n' > "$S/a.md"; iso git -C "$S" add a.md .gitleaks.toml; iso git -C "$S" commit -q -m start
+  basis=$(iso git -C "$S" rev-parse HEAD)
+  printf 'b\n' > "$S/b.md"; iso git -C "$S" add b.md; iso git -C "$S" commit -q -m sauber
+  sauber=$(iso git -C "$S" rev-parse HEAD)
+  lauf_ci 'C7 Bereich sauber' 0 'Scan ok: 1 von 1' "$S" scan .gitleaks.toml pull_request "$basis" "$sauber" "" ""
+  lauf_ci 'C7 Kopf fehlt (B1)' rot 'Kopf-Revision' "$S" scan .gitleaks.toml pull_request "$basis" "$(printf '%040d' 1)" "" ""
+  lauf_ci 'C7 Basis fehlt, Historie sauber: Vollscan' 0 'scanne die ganze Historie' "$S" scan .gitleaks.toml pull_request "$(printf '%040d' 2)" "$sauber" "" ""
+  printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$S/t.txt"; iso git -C "$S" add t.txt; iso git -C "$S" commit -q -m token
+  printf 'c\n' > "$S/c.md"; iso git -C "$S" add c.md; iso git -C "$S" commit -q -m danach
+  spaet=$(iso git -C "$S" rev-parse HEAD)
+  lauf_ci 'C7 Token im Bereich' rot 'meldet Funde' "$S" scan .gitleaks.toml pull_request "$sauber" "$spaet" "" ""
+  lauf_ci 'C7 Basis fehlt (Force-Push), Token frueher in der Historie' rot 'meldet Funde' "$S" scan .gitleaks.toml push "" "" "$(printf '%040d' 3)" "$spaet"
+  # B3: Beide Eltern sauber, erst die Merge-Aufloesung bringt den Token.
+  M="$platz/merge"; iso git init -q --template= "$M" && cp "$TOML_REPO" "$M/.gitleaks.toml"
+  printf 'a\n' > "$M/a.md"; iso git -C "$M" add a.md .gitleaks.toml; iso git -C "$M" commit -q -m start
+  mbasis=$(iso git -C "$M" rev-parse HEAD); mzweig=$(iso git -C "$M" symbolic-ref --short HEAD)
+  iso git -C "$M" checkout -q -b seite; printf 's\n' > "$M/s.md"; iso git -C "$M" add s.md; iso git -C "$M" commit -q -m seite
+  iso git -C "$M" checkout -q "$mzweig"; printf 'h\n' > "$M/h.md"; iso git -C "$M" add h.md; iso git -C "$M" commit -q -m haupt
+  iso git -C "$M" merge -q --no-commit seite >/dev/null 2>&1
+  printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$M/boese.txt"; iso git -C "$M" add boese.txt; iso git -C "$M" commit -q --no-verify -m merge
+  mkopf=$(iso git -C "$M" rev-parse HEAD)
+  lauf_ci 'C7 Token nur im Merge-Ergebnis (B3)' rot 'meldet Funde' "$M" scan .gitleaks.toml pull_request "$mbasis" "$mkopf" "" ""
+  # Zaehlpruefung: Ein Scanner, der Merge-Commits nicht mitzaehlt (hier: -m gestrichen),
+  # sieht weniger Commits als der Bereich hat -> rot, auch ohne Fund.
+  iso git -C "$M" reset -q --hard HEAD~1; iso git -C "$M" merge -q --no-edit seite >/dev/null 2>&1
+  mkopf2=$(iso git -C "$M" rev-parse HEAD)
+  echt=$(command -v gitleaks); mkdir -p "$platz/shim"
+  printf '#!/bin/bash\nargs=()\nfor a in "$@"; do case "$a" in --log-opts=-m\\ *) a="--log-opts=${a#--log-opts=-m }";; esac; args+=("$a"); done\nexec %s "${args[@]}"\n' "$echt" > "$platz/shim/gitleaks"
+  chmod +x "$platz/shim/gitleaks"
+  rc=0; (cd "$M" && PATH="$platz/shim:$PATH" bash "$CI_SKRIPT" scan .gitleaks.toml pull_request "$mbasis" "$mkopf2" "" "" </dev/null >"$platz/ci.out" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && grep -qF 'Pruefung unvollstaendig' "$platz/ci.out"; then ok "C7 Scanner zaehlt Merge nicht mit: rot (Exit $rc)"
+  else fehl "C7 Zaehlpruefung: Exit $rc, erwartet rot mit 'Pruefung unvollstaendig'"; fi
+  lauf_ci 'C7 sauberer Merge mit echtem Scanner' 0 'Scan ok: 3 von 3' "$M" scan .gitleaks.toml pull_request "$mbasis" "$mkopf2" "" ""
+fi
 
 # --- Teil N: flacher Klon (N-1) -------------------------------------------------------
 if iso git -C "$repo" rev-parse --verify -q HEAD >/dev/null 2>&1; then

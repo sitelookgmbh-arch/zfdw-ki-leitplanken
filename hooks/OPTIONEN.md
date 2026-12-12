@@ -39,7 +39,7 @@ hier geprüft und eingetragen ist.
 | `-e`/`--edit` | zugelassen | **Grenze:** Editor mit Zustandsänderung (README, Grenzen) |
 | `-S`/`--gpg-sign`, `--no-gpg-sign` | zugelassen | **Grenze:** startet `gpg.program` aus der Konfiguration |
 | `--trailer` | zugelassen | **Grenze:** `trailer.<key>.cmd` aus der Konfiguration kann laufen |
-| `-n`/`--no-verify`, `--verify` | zugelassen | `--no-verify` überspringt den pre-commit-Guard (`--staged`); der PreToolUse-Guard misst trotzdem |
+| `-n`/`--no-verify`, `--verify` | zugelassen | `--no-verify` überspringt den pre-commit-Hook (Guard `--staged` und Scanner); der PreToolUse-Guard misst trotzdem |
 | `--ahead-behind`, `--post-rewrite` | sperrt | nicht in der Positivliste (harmlos, Fehlalarm) |
 | `--pathspec-from-file`, `--pathspec-file-nul` | sperrt | Pfade aus einer Datei |
 

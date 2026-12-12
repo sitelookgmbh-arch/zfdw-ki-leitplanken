@@ -51,6 +51,12 @@ mutante "pre-commit: Scanner nicht aufgerufen" WZ_PRECOMMIT hooks/pre-commit.vor
   '{sub(/^if ! scanner_staged; then$/, "if false; then")} {print}' 'W3'
 mutante "pre-commit: Guard nicht aufgerufen" WZ_PRECOMMIT hooks/pre-commit.vorlage \
   '/^"\$guard" --staged \|\| exit \$\?$/{print ":"; next} {print}' 'W5'
+mutante "pre-commit: Kanarienprobe entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/^if ! kanarie; then$/, "if false; then")} {print}' 'W8'
+mutante "pre-commit: fehlende Konfiguration erlaubt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/^if \[ -s "\$wurzel\/\.gitleaks\.toml" \]; then$/, "if true; then")} {print}' 'W10'
+mutante "pre-merge-commit: ruft pre-commit nicht auf" WZ_PREMERGE hooks/pre-merge-commit.vorlage \
+  '{sub(/^exec "\$hook"$/, "exit 0")} {print}' 'W11 automatischer Merge'
 mutante "pre-commit: jeder Wert lockert" WZ_PRECOMMIT hooks/pre-commit.vorlage \
   '{sub(/\[ "\$\{LEITPLANKEN_SCANNER:-\}" = optional \]/, "[ -n \"${LEITPLANKEN_SCANNER:-}\" ]")} {print}' 'W6'
 # Konfiguration: Pfadregeln und Standardregeln
@@ -63,8 +69,29 @@ mutante "Vorlage: Standardregeln aus" WZ_TOML_VORLAGE hooks/gitleaks.toml.vorlag
 mutante "Repo: Regel seed/real/* fehlt" WZ_TOML_REPO .gitleaks.toml \
   '/^# Muster: seed\/real\/\*$/{s=5} s>0{s--; next} {print}' 'A2'
 # Schicht 3: CI-Vorlage und Workflow
-mutante "CI-Vorlage: Pruefsumme nicht geprueft" WZ_CI_VORLAGE hooks/ci-secret-scan.yml.vorlage \
-  '/sha256sum -c -/{next} {print}' 'C1'
+mutante "CI-Vorlage: Pruefsumme nicht aufgerufen" WZ_CI_VORLAGE hooks/ci-secret-scan.yml.vorlage \
+  '/ci-secret-scan.sh pruefsumme/{next} {print}' 'C4'
+mutante "CI-Vorlage: Selbsttest-Schritt entfernt" WZ_CI_VORLAGE hooks/ci-secret-scan.yml.vorlage \
+  '/ci-secret-scan.sh selbsttest/{next} {print}' 'C4'
+# Schicht 3: die Logik in hooks/ci-secret-scan.sh (#28 B1/B3/B4/B5), ausgefuehrt in C1/C5–C7
+mutante "CI-Skript: Pruefsumme nur als Kommentar" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ "\$ist" = "\$2" \] \|\| fehler/{print "  : # " $0; next} {print}' 'C1 Pruefsumme falsch'
+mutante "CI-Skript: Kanarie wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ "\$rc" -eq 1 \] \|\| fehler "Kanarienprobe nicht erkannt/{print "  :"; next} {print}' 'C5 Kanarie Standardregeln aus'
+mutante "CI-Skript: Selbsttest entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '{print} /^selbsttest\(\) \{/{print "  echo \"Selbsttest ok\"; return 0"}' 'C6 Selbsttest ohne Inhaltsregeln'
+mutante "CI-Skript: Hauptscan wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/gitleaks git --no-banner --redact --config "\$konfig"/{print "  : 2>\"$log\""; next} {print}' 'C7 Token im Bereich'
+mutante "CI-Skript: Scanner-Exit ignoriert" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/gitleaks git --no-banner --redact --config "\$konfig"/{sub(/\|\| rc=\$\?/, "|| true")} {print}' 'C7 Token im Bereich'
+mutante "CI-Skript: Kopf-Revision nicht geprueft" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ -n "\$bis" \] && git rev-parse --verify/{print "  true \\"; next} {print}' 'C7 Kopf fehlt'
+mutante "CI-Skript: fehlende Basis leer gescannt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/^    von=""$/{print "    :"; next} {print}' 'C7 Basis fehlt, Historie sauber'
+mutante "CI-Skript: Merge ohne Diff" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '{sub(/"--log-opts=-m \$bereich"/, "\"--log-opts=$bereich\"")} {print}' 'C7 Token nur im Merge-Ergebnis'
+mutante "CI-Skript: Zaehlpruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ "\$gescannt" = "\$erwartet" \]/{print "  true \\"; next} {print}' 'C7 Zaehlpruefung'
 mutante "Workflow weicht von der Vorlage ab" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \
   '!d && /^    timeout-minutes: 10$/{sub(/10/,"30"); d=1} {print}' 'C3'
 mutante "Workflow nutzt gitleaks-action" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \
