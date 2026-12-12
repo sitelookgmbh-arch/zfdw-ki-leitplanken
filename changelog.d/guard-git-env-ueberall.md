@@ -4,4 +4,4 @@ Security
 - **`git add -f` breit:** `git add -f .` und `git add -fA` messen jetzt mit `-f` und erfassen eine ignorierte `.env`. Bisher endeten sie mit Exit 0.
 - **Ketten:** Jeder `add`/`commit`-Abschnitt wird in seinem eigenen Kontext gemessen (`git add a && git -C ../b add c`). Vor dem letzten `add`/`commit` sind nur lesende git-Befehle erlaubt.
 - **Bewusste Fehlalarme** (Vorsätze, `cd … &&`, Subshells, Text, der `git add` nur nennt) und Grenzen (frühere Exporte, Aliase, Skripte) stehen in `hooks/README.md`.
-- **Tests:** 112 Kontextproben (alle Beispiele beider Berichte), Verhaltensvergleich nach Befehl, Fixture-Zustand und Anzahl, 31 Mutanten im Rot-Beweis.
+- **Tests:** 114 Kontextproben (alle Beispiele beider Berichte), Verhaltensvergleich nach Befehl, Fixture-Zustand und Anzahl, 31 Mutanten im Rot-Beweis.

@@ -14,7 +14,7 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `codex-hooks.json.vorlage` | — | Verdrahtung des Guards für Codex (`.codex/hooks.json`) |
 | `pre-commit.vorlage` | git pre-commit | Derselbe Guard mit `--staged`: prüft den Index, greift bei jedem, der committet |
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
-| `tests/test-guard.sh` | — | 78 Fälle plus 112 Kontextproben mit zwei Repos (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
+| `tests/test-guard.sh` | — | 79 Fälle plus 114 Kontextproben mit zwei Repos (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
 | `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
 | `tests/rot-beweis.sh` | — | Rot-Beweis: 31 absichtlich kaputte Guards, die Suite muss jeden bemerken |
 

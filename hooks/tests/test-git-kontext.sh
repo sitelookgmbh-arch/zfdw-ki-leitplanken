@@ -177,6 +177,8 @@ it add .env"
 probe 'Variable als Programm mit add' 2 "$platz/start" 'cd x; $G add .env'
 probe 'Unbekannte add-Option' 2 "$platz/ziel" 'git add --pathspec-from-file=liste'
 probe 'Unbekannte commit-Option' 2 "$platz/ziel" 'git commit --pathspec-from-file=liste -m x'
+probe 'Kette: zweiter Abschnitt im eigenen Ziel' 2 "$platz/start" "git status && git -C '$B' add .env"
+probe 'Kette: zwei Ziele, beide harmlos' 0 "$platz/start" "git -C '$B' add start.dat && git add datei"
 probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -c commit'
 echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
 [ "$fehl" -eq 0 ]
