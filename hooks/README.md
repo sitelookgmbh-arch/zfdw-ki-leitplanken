@@ -14,9 +14,9 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `codex-hooks.json.vorlage` | — | Verdrahtung des Guards für Codex (`.codex/hooks.json`) |
 | `pre-commit.vorlage` | git pre-commit | Derselbe Guard mit `--staged`: prüft den Index, greift bei jedem, der committet |
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
-| `tests/test-guard.sh` | — | 72 bestehende Fälle plus separate Kontextproben mit zwei Repos — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
-| `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; benötigt Python 3 und die Git-Historie |
-| `tests/rot-beweis.sh` | — | Rot-Beweis: absichtlich kaputte Guards, die Suite muss jeden bemerken |
+| `tests/test-guard.sh` | — | 79 Fälle plus 188 Kontextproben mit zwei Repos und einer isolierten Fixture (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
+| `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
+| `tests/rot-beweis.sh` | — | Rot-Beweis: 31 absichtlich kaputte Guards, die Suite muss jeden bemerken |
 
 ## Einbau
 
@@ -82,43 +82,142 @@ schützt er gar nichts mehr.
   über `git add`/`git commit` läuft, sehen sie nicht (siehe oben).
 - Der Guard prüft, was ein Befehl **bewirken** würde — nicht, was jemand meint. Gegen eine falsche
   fachliche Entscheidung hilft er nicht.
-- Er unterscheidet nicht, ob `git add` ein Befehl oder Teil eines Zitats ist. Liegt gleichzeitig eine
-  geschützte Datei im Arbeitsbaum, blockt er auch dann. Bewusst so.
+- **Positivliste: gemessen wird nur die einfache Form.** Eine Zeile, die `git` und `add`
+  oder `commit` nennt, muss vollständig aus einfachen Abschnitten bestehen (getrennt an `;`,
+  `&&`, `||`, `|`, `&`, Zeilenumbruch):
+  - **Einfacher git-Befehl:** `git [-C <pfad>] <unterbefehl> …`. Das Programmwort ist genau
+    `git`: kein Pfad (`/usr/bin/git`), kein Quoting (`"git"`, `g"i"t`), kein Escape (`g\it`),
+    keine andere Schreibung (`GIT` — macOS startet es trotzdem). Vor dem Unterbefehl ist nur
+    `-C <pfad>` erlaubt; der Pfad unterliegt der Zeichen-Positivliste (nächster Punkt).
+  - **Pfadwörter (Zeichen-Positivliste):** Pfade von `add`/`commit` und das Ziel von `-C`
+    sind nur in zwei Formen zulässig, geprüft auf der Form, wie sie in der Zeile steht:
+    - unquotiert nur aus `A-Z a-z 0-9 . _ / + @ , -` sowie den Globs `* ? [ ]`
+      (Globs führen zur breiten Messung), **oder**
+    - ganz in **einem** Paar einfacher Anführungszeichen, innen nur druckbares ASCII ohne `'`
+      (wörtlich): `git add 'a=b.md'`, `git add 'notes#1.md'`, `git add 'a b.md'`.
+
+    Alles andere sperrt, an jeder Stelle im Wort: `=`, `~`, `^`, `#`, `!`, `:`, `%`, `{`, `}`,
+    `$`, Backslash, doppelte Anführungszeichen, Quote-Verkettungen (`""=x`, `a"b"`),
+    Nicht-ASCII und Steuerzeichen. So muss der Guard nicht wissen, welche Expansion bash
+    oder zsh an welcher Stelle anwendet (Inventar unten). Ein Beispiel für den Grund: zsh
+    ersetzt `=name` (Option `EQUALS`, Standard an) durch einen Programmpfad, auch nach einer
+    leeren Quote-Verkettung, aus `""=.env` wird mit `.` im PATH `./.env`.
+  - **Übrige Argumente:** wörtlich, auch in Anführungszeichen, ohne `$`, Backtick, Backslash,
+    Klammern und ohne `GIT_`. Eine Option ohne ihren Wert am Zeilenende (`git commit -m`) sperrt.
+  - **Daten:** Die Werte von `commit -m/--message`, `-F/--file`, `-c/-C` und `--author`
+    gelten als Daten und werden weder entquotet noch ausgewertet — `git commit -m "Preis $5;
+    GIT_DIR=x"` und `git commit -m GIT_DIR=x -- datei` sperren nicht. Ausgenommen sind
+    `$(…)`, `${…}` und Backticks in doppelten Anführungszeichen, denn die Shell führt sie aus.
+    Erlaubt ist genau die Form `-m "$(cat <<'EOF' … EOF )"` mit quotiertem Begrenzer
+    (der Text endet an der **ersten** Zeile `EOF`) und `-F - <<'EOF'`.
+  - **Optionen:** `add` kennt `-f -u -A -v -n -N` und `--`; `commit` die üblichen
+    Schalter (`-a -q -v -s -n -e -i -o -z -p`, `--amend`, `--no-edit`, `--allow-empty` …).
+    Unbekannte Optionen, `--pathspec-from-file`, `-c key=wert`, `--git-dir`,
+    `--work-tree`, `--namespace` und `--no-pager` sperren.
+  - **Zeilen mit `add`/`commit`:** Sie bestehen nur aus `add`/`commit`-Abschnitten, verbunden
+    mit `&&`, `;` oder Zeilenumbruch. Jeder andere Abschnitt in derselben Zeile sperrt, auch
+    ein lesender (`git status`, `git log`, `true`, ein Filter), ebenso jedes `&`, `|` und `||`.
+    Grund: Gemessen wird vor der ganzen Zeile, und ein lesender Befehl kann vorher schreiben
+    (`git log --output=.env; git add .env`, `… | sort -o .env; git add .env`); bei `&` und `|`
+    gibt es keine Reihenfolge. Ausweg: `git add`/`git commit` als eigenen Aufruf ohne
+    vorgeschaltete Befehle ausführen.
+  - **Zeilen ohne `add`/`commit`,** die `git` und das Wort `add`/`commit` nur als Argument
+    nennen (`git log --grep commit`), lesen sich weiter mit den git-Befehlen `status`, `diff`,
+    `log`, `show`, `rev-parse`, `ls-files`, `fetch`, `remote`, `branch`, `tag`, `describe`,
+    `shortlog`, `push`, `pull`, `checkout`, `switch`, `merge`, `rebase`, `stash`, `restore`,
+    `reset` und den Filtern `head`, `tail`, `grep`, `wc`, `cat`, `sort`, `uniq`, `cut` hinter
+    einer Pipe. Sie messen nichts.
+  - **Umleitungen und Kommentare:** Erlaubt sind `2>&1`, `>&2`, `1>&2` und nach `/dev/null`,
+    jeweils an einem Befehl. Ein Abschnitt, der nur aus einer Umleitung besteht
+    (`git add a.md; >/dev/null`), sperrt: Was die Shell daraus macht, hängt von ihr ab
+    (zsh: `NULLCMD`).
+    `#` am Wortanfang beginnt einen Kommentar, der überlesen wird. Mitten im Wort
+    (`notes#1.md`) gehört `#` zum Wort; in einem Pfadwort sperrt es, denn zsh mit
+    `EXTENDED_GLOB` liest es als Musterzeichen (`.e#nv` trifft `.env`). Ausweg: `'notes#1.md'`.
+  - **Alles andere sperrt mit Exit 2** und nennt die einfache Form als Ausweg. Ebenso jede
+    Zeile mit `add`/`commit`, die nicht einfach ist und `$` oder einen Backtick außerhalb
+    einfacher Anführungszeichen, `$'…'`, `GIT_`, `eval`, `env -S`/`--split-string` oder eine
+    Klammer enthält, auch ohne sichtbares `git`.
+  - **Warum so streng:** Der Nutzer des Hooks ist ein Assistent, der umformulieren kann.
+    Jede Erweiterung eines Shell-Parsers um weitere Schreibweisen hat bisher neue Lücken
+    geöffnet. Die Positivliste begrenzt die zugelassenen Formen auf wenige; belegt ist sie
+    durch die Proben in `hooks/tests/test-git-kontext.sh` und den Rot-Beweis, nicht durch
+    einen Beweis, dass keine Umgehung mehr existiert.
+- **Bewusste Kosten (Fehlalarme):**
+  - Vorsätze und Ketten mit anderen Programmen: `cd sub && git add x` (Ausweg:
+    `git -C sub add x`), `npm test && git commit -am x`, `X=1 git add x`, `env …`, `command …`,
+    `sudo …`, `/usr/bin/git add`, `git --no-pager commit`.
+  - Ketten mit lesenden Befehlen, Filtern oder `&`: `git status && git add x`,
+    `git add x 2>&1 | tail -3`, `git add a & git add b`, `git add x && git push`.
+    Ausweg: jeden Befehl als eigenen Aufruf.
+  - Subshells und Blöcke: `(git add x)`, `{ git add x; }`.
+  - Text, der `git` und `add`/`commit` nur **nennt**: `echo 'bitte git add'`,
+    `grep -rn "git add" .`, `gh pr create --body "… git commit …"`. Ausweg: Text in eine Datei
+    schreiben (`--body-file`, `-F`).
+  - `add`/`commit` zusammen mit `$` in einer nicht einfachen Zeile, auch ohne git
+    (`echo "$x"; npm add y`).
+  - Pfade mit Zeichen außerhalb der Zeichen-Positivliste, auch wenn sie in bash harmlos
+    wären: `git add a=b.md`, `git add notes#1.md`, `git add "a.md"`, `git add :/`,
+    `git -C "sub" add x`. Ausweg: den Pfad ganz in einfache Anführungszeichen setzen
+    (`git add 'a=b.md'`); `:/` als `git add -A` schreiben.
 - **Reichweite des Git-Kontexts:** Wörtliche `-C` werden nacheinander aufgelöst,
   relative Ziele jeweils physisch vom vorherigen Verzeichnis aus (auch bei Symlinks und `..`),
-  absolute Ziele unabhängig davon.
-  Ein leeres `-C` lässt den Ort unverändert. Repo-Wurzel, Schutzmuster und Messungen stammen
-  aus dem Zielrepo, auch wenn es ein anderes als das Repo aus `cwd` ist.
-  `--git-dir` und `--work-tree` werden getrennt oder mit `=` unterstützt; relative Werte
-  löst Git nach allen `-C` auf. Unbekannte globale Optionen neben Kontextoptionen (auch `-c`), fehlende Ziele,
-  Ziele ohne Arbeitsbaum und nicht auflösbare Kontexte blockieren mit Exit 2 und Begründung.
-  Wer `-c key=wert` zusammen mit `-C` braucht, wiederholt den Aufruf ohne `-c`.
-- **Git mit Pfadpräfix und Vorsatz:** Als Git gilt jedes Programm namens `git`, auch mit
-  absolutem oder relativem Pfad (`/usr/bin/git`, `./git`) und nach `command`, `exec` oder
-  `env` (dort auch mit `VAR=wert`), auch in Anführungszeichen (`"/usr/bin/git"`, `'./git'`).
-  Danach gilt dieselbe Kontextauflösung wie für `git`. Steht vor dem Git-Aufruf eine Zuweisung
-  an eine Variable `GIT_*` (`GIT_DIR=… git add`, `env GIT_WORK_TREE=… git commit`), sperrt er
-  mit Exit 2, ohne sie aufzulösen. Das trifft auch eine solche Zeichenfolge im Text einer
-  Commit-Nachricht; dann die Nachricht umformulieren. Exportierte Variablen aus früheren
-  Befehlen sieht er nicht.
-  Optionen dieser Vorsätze (`env -i`, `command -p`) liest er nicht; solche Aufrufe misst er
-  breit bzw. sperrt sie bei Kontextoptionen. Shell-Aliase, Funktionen und `eval` erkennt er
-  nicht.
-- **Expansionen werden nicht ausgewertet.** Sobald `$` oder Backticks im Befehl stehen,
-  misst er breit mit `-A`, auch ohne wörtlich erkennbares `git add`. Das erfasst unquotierte
-  Substitutionen mit Leerzeichen und variable Unterbefehle, kann aber auch harmlose Befehle
-  oder wörtlich zitierte Dollarzeichen blockieren. Das Ziel einer dynamischen Verzeichniswahl
-  außerhalb des Repos aus `cwd` kann diese Messung nicht bestimmen. Liegt `cwd` außerhalb
-  eines Repos, blockt er deshalb auch Befehle ohne git wie `echo "$HOME"` mit Exit 2
-  und einer Begründung auf stderr.
-  Shell-Ausdrücke sowie `cd`-/`pushd`-Ketten werden weiterhin im Repo aus `cwd`
-  gemessen; deren tatsächliches Ziel wird nicht aufgelöst. Enthält ein unlesbarer
-  Befehl eine Kontextoption (`-C`, `--git-dir`, `--work-tree`) vor dem Unterbefehl
-  eines Git-Aufrufs, blockiert er. Gleichnamige Optionen anderer Programme lösen
-  diese Sperre nicht aus. Optionswerte wie `--namespace add` gelten dabei nicht als Unterbefehl.
+  absolute Ziele unabhängig davon. Ein leeres `-C` lässt den Ort unverändert. Jeder
+  `add`/`commit`-Abschnitt einer Zeile wird in seinem eigenen Kontext gemessen;
+  Repo-Wurzel, Schutzmuster und Messungen stammen aus dem Zielrepo. Fehlende Ziele und Ziele
+  ohne Arbeitsbaum blockieren mit Exit 2, Begründung und Ausweg (`git -C` mit einem
+  vorhandenen, wörtlichen Verzeichnis als eigener Aufruf).
+- **Expansionen ohne sichtbares `add`/`commit`** (`echo "$HOME"`, `x=$(git rev-parse HEAD)`)
+  misst er breit mit `-A` im Repo aus `cwd`. Liegt `cwd` außerhalb eines Repos, blockt er
+  deshalb auch solche Befehle mit Exit 2 und einer Begründung auf stderr.
+- **Grenzen, nicht erkennbar:**
+  - Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden (`GIT_DIR`,
+    `GIT_WORK_TREE` …), und ein früheres `cd`.
+  - Git-Aliase (`git ci -am x`) und Autokorrektur (`help.autocorrect`): Der Guard misst nur
+    die Unterbefehle `add` und `commit`, so wie sie dastehen.
+  - Ein Unterbefehl, der erst durch eine Expansion entsteht, ohne dass `add`/`commit` in der
+    Zeile steht (`git $(printf 'a%sd' d) .env`): breit gemessen, aber nur im Repo aus `cwd`.
+  - Skripte, `make`, `source`/`.`, Shell-Funktionen und -Aliase, die selbst `git` aufrufen.
+  - Globale zsh-Aliase (`alias -g X=.env`): Sie ersetzen jedes unquotierte Wort, auch ein
+    Pfadwort, das die Zeichen-Positivliste passiert. Der Guard kennt die Aliase der Sitzung
+    nicht. Einfache Anführungszeichen verhindern die Ersetzung.
+  - Inhalte, die erst zur Laufzeit dekodiert werden (z. B. `base64 -d | sh`).
+  - Sichtbar ist nur die eigene Befehlszeile, so wie sie im Werkzeug-Aufruf steht. Der
+    Guard liest sie nach bash-Regeln; eine andere Shell kann einzelne Formen anders
+    auslegen. Für Pfadwörter fängt die Zeichen-Positivliste das ab; das Inventar unten nennt
+    je Expansionsart die Probe.
+  - Repo-Konfiguration mit Nebenwirkung (z. B. `core.fsmonitor`) prüft der Guard nicht.
+  - Groß-/Kleinschreibung und Unicode in Befehlen sind nur in den Locales der Testläufe
+    belegt (lokal `de_DE.UTF-8`, CI mit der Vorgabe des Linux-Runners).
+  - `git add -f` mit `.`, `-A` oder Glob misst breit einschließlich ignorierter Dateien; in
+    großen Arbeitsbäumen dauert die Messung entsprechend länger.
 - **Ohne `jq` blockt er.** Ohne geparste Kommandozeile prüft er nichts — und ein Guard, der auf einem
   frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner. Fail-closed ist
   hier die einzige vertretbare Richtung.
+
+## Expansionsinventar (Pfadwörter)
+
+Je Expansionsart von bash und zsh mindestens eine Probe in einem `add`-Pfadwort
+(`hooks/tests/test-git-kontext.sh`, Abschnitt „Expansionsinventar“). Quelle: Man-Page und
+Abschnitt.
+
+| Expansion | Quelle | Probe | Ergebnis |
+|---|---|---|---|
+| History `!` | zshexpn(1) HISTORY EXPANSION · bash(1) HISTORY EXPANSION | `git add !x` | sperrt |
+| Alias, global | zshmisc(1) ALIASING · bash(1) ALIASES | `git add a.md` | **Grenze:** nicht erkennbar (siehe Grenzen) |
+| Prozesssubstitution | zshexpn(1) PROCESS SUBSTITUTION · bash(1) Process Substitution | `git add <(cat a.md)`, `git add =(cat a.md)` | sperrt |
+| Parameter | zshexpn(1) PARAMETER EXPANSION · bash(1) Parameter Expansion | `git add $x`, `git add ${x}` | sperrt |
+| Kommando | zshexpn(1) COMMAND SUBSTITUTION · bash(1) Command Substitution | `git add $(echo a.md)`, Backticks | sperrt |
+| Arithmetik | zshexpn(1) ARITHMETIC EXPANSION · bash(1) Arithmetic Expansion | `git add $((1)).md` | sperrt |
+| Brace | zshexpn(1) BRACE EXPANSION · bash(1) Brace Expansion | `git add {a,b}.md`, `git add {1..3}.md` | sperrt |
+| Tilde | zshexpn(1) FILENAME EXPANSION · bash(1) Tilde Expansion | `git add ~/a.md`, `git add ~+/a.md` | sperrt |
+| `=` (EQUALS) | zshexpn(1) FILENAME EXPANSION | `git add =git`, `git add ''=git` | sperrt |
+| Glob `* ? [ ]` | zshexpn(1) FILENAME GENERATION · bash(1) Pathname Expansion | `git add *.md` | zugelassen, breit gemessen |
+| Glob-Qualifier | zshexpn(1) FILENAME GENERATION | `git add *(.)` | sperrt |
+| `extendedglob` `^ ~ #` | zshexpn(1) FILENAME GENERATION | `git add ^a.md`, `a~b.md`, `a#.md` | sperrt |
+| `extglob` / `KSH_GLOB` | bash(1) Pathname Expansion | `git add @(a).md` | sperrt |
+| ANSI-C `$'…'` | bash(1) QUOTING | `git add $'a.md'` | sperrt |
+| Locale `$"…"` | bash(1) QUOTING | `git add $"a.md"` | sperrt |
 
 ## Gemessen, nicht geschätzt
 
@@ -129,26 +228,37 @@ Zusammenhang nicht.
 
 | Befehl | Was er anfasst | Womit gemessen |
 |---|---|---|
-| `git add -A` · `.` · `--all` · `:/` | auch Unverfolgtes | `git add -A --dry-run` |
+| `git add -A` · `.` · `--all` | auch Unverfolgtes | `git add -A --dry-run` |
 | `git add -u` · `--update` | nur bereits Verfolgtes | `git add -u --dry-run` |
 | `git commit -a` · `-am` | nur bereits Verfolgtes | `git add -u --dry-run` |
 | `git add <pfad> …` · `git add -- <pfad>` | nur diese Pfade | `git add --dry-run -- <pfad> …` |
 | `git -C <ziel> add <pfad> …` · `git -C <ziel> add .` | nur diese Pfade, relativ zu `<ziel>` | `git -C <ziel> add --dry-run -- <pfad> …` |
 | `git commit <pfad> …` · `-i`/`-o <pfad>` | nur diese Pfade, nur Verfolgtes | `git add -u --dry-run -- <pfad> …` |
-| `$` oder Backticks, mit oder ohne Anführungszeichen | unbekannt | `git add -A --dry-run` im Repo aus `cwd` |
-| alles andere, was sich nicht sicher zerlegen lässt | unbekannt | wie oben breit: `-A` (bzw. `-u` bei `-u`/`commit`) |
+| `git add -f` mit `-A`, `.` oder Glob | auch Ignoriertes | `git add -A -f --dry-run` |
+| `$` oder Backticks ohne `add`/`commit` in der Zeile | unbekannt | `git add -A --dry-run` im Repo aus `cwd` |
+| nicht einfache Zeile mit `git` und `add`/`commit` | — | keine Messung: Sperre (Positivliste) |
 
 Ohne diese Unterscheidung kommt ein Fehlalarm garantiert: `git add -u` bei gleichzeitig
 herumliegender, unverfolgter `.env` — und ebenso `git add notiz.md` neben derselben `.env`.
 
 **Gezielt messen heißt nicht raten.** Wörtliche Pfade werden im aufgelösten Befehlsort
 vermessen. Nach `-C` gilt auch `.` als gezielt messbar: `git -C sub add .` erfasst eine
-`.env` im Stamm nicht. Unbekannte Add-Optionen, Globs und Pathspec-Magie führen weiterhin
-zur breiten Messung, soweit kein unsicherer Kontextwechsel vorliegt. Fehlt `cwd` oder ist
+`.env` im Stamm nicht. Globs führen zur breiten Messung, auch in einfachen Anführungszeichen
+(`'*.md'` ist für git weiter ein Pathspec-Muster); Pathspec-Magie mit `:` und unbekannte
+Add-Optionen sperren (Positivliste). Fehlt `cwd` oder ist
 es kein absolutes vorhandenes Verzeichnis, blockiert ein prüfpflichtiger Befehl mit Exit 2.
 `cwd` selbst darf außerhalb eines Repos liegen, wenn `-C` einen gültigen Arbeitsbaum bestimmt.
 
 Die gezielte Messung erfasst auch `git add -f` auf eine ignorierte Datei. Ein **leeres**
 Messergebnis bedeutet „nichts betroffen“; nur ein fehlgeschlagener Trockenlauf führt zur
-Statusmessung im selben Zielkontext. Die separaten Kontexttests führen kein echtes `git add`
-aus und prüfen nach jeder Probe, dass beide Indexe leer und keine Indexdateien entstanden sind.
+Statusmessung im selben Zielkontext. Die separaten Kontexttests führen in ihren beiden Repos
+kein echtes `git add` aus und prüfen nach jeder Probe, dass beide Indexe leer und keine
+Indexdateien entstanden sind. Nur eine eigene Fixture ohne `.env` führt Befehle echt aus,
+und zwar erst, nachdem der Guard sie freigegeben hat. So wird sichtbar, ob nach einem Exit 0
+eine `.env` im Index liegt. Isoliert ist dabei die Git-Seite: Die Fixture läuft samt Guard
+ohne globale und System-Konfiguration und ohne Vorlagen, also ohne Hooks. Eine Probe belegt
+das (kein Hook, jede Konfigurationszeile stammt exakt aus `file:.git/config`) und meldet jeden
+Abfrage- oder Listing-Fehler als Fehler; drei Gegenproben belegen, dass sie rot werden kann.
+Die übrige Umgebung (PATH, HOME, Locale) erbt die Fixture. Scheitert ein freigegebener
+Befehl, die Index-Abfrage oder ein Vorbereitungsschritt (`init`, `rm`, `touch`), zählt die
+Probe als Fehler.

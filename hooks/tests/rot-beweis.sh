@@ -47,6 +47,46 @@ mutante() { # name  awk-programm
   fi
 }
 
+# Ersatzzeilen mit Anfuehrungszeichen stehen in Dateien; das awk-Programm liest sie.
+export ERSATZ_DIR="$werkstatt"
+ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
+ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
+
+ersatz ansi1 <<'EOF'
+ohne_einfache=$(printf '%s' "$zeile" | sed "s/[$]*'[^']*'//g")
+EOF
+ersatz ansi2 <<'EOF'
+ROH_SPERRE='GIT_|--split-string|(^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])env[[:space:]]+(-[^[:space:]]*[[:space:]]+)*-[A-Za-z]*S|[(){}`]|\$\('
+EOF
+ersatz heredoc <<'EOF'
+  case "$t" in *$'\n'"$d"$'\n'*) nach="${t##*$'\n'"$d"$'\n'}" ;; *) return 1 ;; esac
+EOF
+ersatz vorsatz <<'EOF'
+  n=${#w[@]}
+  while [ "$n" -gt 0 ] && [ "${w[0]}" != git ]; do w=("${w[@]:1}"); f=("${f[@]:1}"); n=${#w[@]}; done
+EOF
+ersatz vorgaenger <<'EOF'
+      case "${abschn_u[$k]}" in add | commit | '' | '|filter' | git) ;; *) case "$OHNE_STAGE" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac ;; esac
+EOF
+ersatz filterabschnitt <<'EOF'
+      case "${abschn_u[$k]}" in add | commit | '' | '|filter') ;; *) return 1 ;; esac
+EOF
+ersatz undop <<'EOF'
+STAGE_OPS=" && ; NL & "
+EOF
+ersatz filterop <<'EOF'
+STAGE_OPS=" && ; NL | "
+EOF
+ersatz zeichen_gleich <<'EOF'
+PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?=-'
+EOF
+ersatz zeichen_tilde <<'EOF'
+PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?~-'
+EOF
+ersatz verkettung <<'EOF'
+  local r="${rw[$1]}" innen; r="${r//\"/}"
+EOF
+
 echo "Mutanten gegen die Suite:"
 # 1. Der Guard laesst alles durch (z. B. versehentlich auskommentiert).
 mutante "laesst alles durch" 'NR==2{print "exit 0"} {print}'
@@ -55,59 +95,78 @@ mutante "blockt alles" 'NR==2{print "exit 2"} {print}'
 # 3. Fail-open: ohne jq still durchlassen statt blocken (frueheres Verhalten).
 mutante "ohne jq still durchlassen" '/jq --version/{f=1} f && /exit 2/{sub(/exit 2/,"exit 0"); f=0} {print}'
 # 4. git commit -a wird nicht mehr als Stage-Befehl erkannt (frueherer Stand).
-mutante "commit -a nicht erkannt" '{sub(/ a\) alle=1 ;;/, " a) ;;")} {print}'
+mutante "commit -a nicht erkannt" '{sub(/a \| p\) alle=1 ;;/, "a | p) ;;")} {print}'
 # 5. Schaetzen statt messen: --dry-run faellt weg, Rueckfall auf git status.
-mutante "schaetzt mit git status" '{gsub(/roh=\$\(git add -(u|A) --dry-run 2>\/dev\/null\); rc=\$\?/, "roh=; rc=1")} {print}'
+mutante "schaetzt mit git status" '{gsub(/roh=\$\(git -C "\$wurzel" add -(u|A) --dry-run[^)]*\); rc=\$\?/, "roh=; rc=1")} {print}'
 # 6. Pre-commit-Modus sieht den Index nicht (liest eine leere Kandidatenliste).
 mutante "--staged sieht den Index nicht" '{sub(/git diff --cached --name-only --diff-filter=ACMR/, "true")} {print}'
 # 7. Musterdatei unter .codex/ wird uebersehen (nur .claude/ gelesen).
 mutante ".codex-Musterdatei uebersehen" '{sub(/ \.codex\/geschuetzte-pfade/, "")} {print}'
 # 8. Alter Messweg: gezieltes git add misst wieder alles mit -A (Fehlalarm
 #    bei harmlosem Pfad neben unverfolgter .env).
-mutante "gezieltes add misst mit -A" '/add --dry-run \$\{mess_optionen/{print "    roh=$(git add -A --dry-run 2>/dev/null); rc=$?"; next} {print}'
-# 9. Fail-closed beim Parsen entfernt: was sich nicht zerlegen laesst, wird
-#    durchgelassen statt breit gemessen ($(…), Ketten).
-mutante "unlesbarer Befehl durchgelassen" '/if .*zerlege "\$befehl" && /{print "  zerlege \"$befehl\" || exit 0; if [ \"${tok[0]:-}\" = git ]; then"; next} {print}'
-# 10. Globale Optionen mit Wert (git -C <pfad> add) werden uebersprungen —
-#     altes Erkennungsmuster.
-mutante "git -C <pfad> add nicht erkannt" '/^  GIT_VOR=/{print; print "  GIT_VOR=\"(^|[;&|]|\\\\s)git\\\\s+(-[^ ]+\\\\s+)*\""; next} {print}'
+mutante "gezieltes add misst mit -A" '/add --dry-run \$\{mess_optionen/{print "    roh=$(git -C \"$wurzel\" add -A --dry-run 2>/dev/null); rc=$?"; next} {print}'
+# 9. Positivliste sperrt nicht: Was nicht einfach ist, laeuft durch.
+mutante "Positivliste sperrt nicht" '/^positivliste_sperre\(\) \{$/{print; print "  exit 0"; next} {print}'
+# 10. git -C wird gelesen, aber im cwd gemessen statt im Ziel.
+mutante "git -C misst im cwd" '{sub(/a_ort="\$ziel"; mit_c=1/, "mit_c=1")} {print}'
 # 11. git commit mit Pfadangaben stagt nichts (fruehere Annahme).
-mutante "commit-Pfade nicht gemessen" '{sub(/mess_optionen\+=\(-u\); messart=gezielt/, "messart=keine")} {print}'
-# 12. git -C <pfad> misst wieder im Repo-Stamm statt im Zielverzeichnis
-#     (Fehlalarm bei git -C sub add . neben einer .env im Stamm).
-mutante "git -C misst im Stamm" '{sub(/befehl_ort="\$ziel"; mit_c=1/, "mit_c=1")} {print}'
+mutante "commit-Pfade nicht gemessen" '{sub(/then mess_optionen\+=\(-u\); a_messart=gezielt/, "then a_messart=keine")} {print}'
+# 12. Nach git -C gilt "." nicht als gezielt messbar (Fehlalarm bei git -C sub add .
+#     neben einer .env im Stamm).
+mutante "git -C sub add . misst breit" '{sub(/\.\) \[ "\$mit_c" -eq 1 \] && return 0; return 1 ;;/, ".) return 1 ;;")} {print}'
 # 13. Relativer -C-Pfad gegen das Hook-Verzeichnis statt gegen cwd aufgeloest.
-mutante "git -C relativ zum Hook statt cwd" '{sub(/ziel="\$befehl_ort\/\$\{tok\[2\]\}"/, "ziel=\"$PWD/${tok[2]}\"")} {print}'
-# 14. Mehrere -C werden verrechnet, als zaehle nur das erste (fail-open:
-#     git -C sub -C .. add . erfasst den Stamm, gemessen wuerde nur sub/).
-mutante "mehrere -C: nur das erste zaehlt" '{sub(/tok=\(git "\$\{tok\[@\]:3\}"\)/, "tok=(git \"${tok[@]:3}\"); while [ \"${tok[1]:-}\" = -C ]; do tok=(git \"${tok[@]:3}\"); done")} {print}'
-
-# 15. Git mit Pfadpraefix (/usr/bin/git, ./git) wird im Vorfilter uebersehen —
-#     Stand bis 95f11da (Befund 1 der Gegenpruefung vom 07.12.2026).
-mutante "git mit Pfadpraefix uebersehen" '/^  GIT_PROG=/{print "  GIT_PROG=git"; next} {print}'
-# 16. Vorfilter erkennt den Pfad, die Zerlegung aber nicht: Kontext wird nicht
-#     aufgeloest, sondern pauschal gesperrt (Fehlalarm bei harmlosem Ziel).
-mutante "Pfadpraefix nicht normalisiert" '{sub(/git \| \*\/git\) tok\[0\]=git/, "git) tok[0]=git")} {print}'
-# 17. Vorsaetze command/exec/env werden nicht abgestreift.
-mutante "Vorsatz env nicht abgestreift" '{sub(/command \| exec\) tok=/, "command | exec | env-nie) tok=")} /^      env\)$/{sub(/env\)/, "env-nie)")} {print}'
-
-# 18. Git-Pfad in Anfuehrungszeichen wird im Vorfilter uebersehen (Stand 0906c6d).
-mutante "quotierter Git-Pfad uebersehen" '/^  GIT_PROG=/{gsub(/\["[^]]*\]\?/, "")} {print}'
-# 19. GIT_*-Zuweisungen vor git werden nicht gesperrt (Messung im falschen Repo).
-mutante "GIT_*-Zuweisung nicht gesperrt" '/grep -qE -- "\$GIT_ENV_VOR"/{print "  if false; then"; next} {print}'
-
-# Expansionserkennung entfernen: wieder nur der alte Vorfilter.
-mutante "Substitution im Vorfilter uebersehen" '/case "\$befehl" in .*substitution=1/{next} {print}'
-# Breite Messung wieder im Prozessverzeichnis.
-mutante "breite Messung ignoriert cwd" '/cd "\$mess_ort" \|\|/{print "  :"; next} {print}'
+mutante "git -C relativ zum Hook statt cwd" '{sub(/\*\) ziel="\$a_ort\/\$ziel" ;;/, "*) ziel=\"$PWD/$ziel\" ;;")} {print}'
+# 14. Mehrere -C werden verrechnet, als zaehle nur das erste.
+mutante "mehrere -C: nur das erste zaehlt" '{sub(/a_ort="\$ziel"; mit_c=1/, "[ \"$mit_c\" -eq 1 ] || a_ort=\"$ziel\"; mit_c=1")} {print}'
+# 15. Positivliste laesst einen Vorsatz durch (cd, env -C, VAR=… vor git).
+mutante "Positivliste laesst Vorsatz durch" "$(ersetze '^  n=\$\{#w\[@\]\}$' vorsatz)"
+# 16. Ein anderes Programm als Filter hinter einer Pipe oder vor git zugelassen.
+mutante "Abschnitt ohne git zugelassen" '{sub(/\[ "\$pipe" -eq 1 \] && \[ "\$heredoc" -eq 0 \] && \[ "\$\{f\[0\]\}" = w \] \|\| return 1/, "a_unter=\"|filter\"; return 0")} {print}'
+# 17. Fixrunde 3: Ein "lesender" Vorgaenger vor add gilt wieder als harmlos
+#     (git log --output=.env; git add .env — Codex F1 @94ef6ed).
+mutante "Vorgaenger vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' vorgaenger)"
+# 17a. & in einer Zeile mit add/commit zugelassen (keine Ausfuehrungsreihenfolge).
+mutante "& in add-Zeile zugelassen" "$(ersetze '^STAGE_OPS=' undop)"
+# 17b. Filter hinter einer Pipe vor add zugelassen (sort -o .env — Codex F2 @94ef6ed).
+mutante "Filter vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' filterabschnitt | sed 's/ {print}$//') $(ersetze '^STAGE_OPS=' filterop)"
+# 17c. Fixrunde 5: Zeichen-Positivliste um = erweitert (zsh EQUALS, a=b.md, ""=.env).
+mutante "Zeichenliste um = erweitert" "$(ersetze '^PFAD_ZEICHEN=' zeichen_gleich)"
+# 17d. Zeichen-Positivliste um ~ erweitert (Tilde, extendedglob-Negation).
+mutante "Zeichenliste um ~ erweitert" "$(ersetze '^PFAD_ZEICHEN=' zeichen_tilde)"
+# 17f. Quote-Verkettung zugelassen: doppelte Quotes werden vor der Pruefung entfernt
+#      (a"b", "a.md" — Codex N1-Variante @e99605c).
+mutante "Quote-Verkettung zugelassen" "$(ersetze 'local r="[$][{]rw' verkettung)"
+# 17e. Ein Abschnitt nur aus einer Umleitung gilt als leer (Codex P28 @ed711bf).
+mutante "Umleitungsabschnitt als leer" '{sub(/r\) umleitung=1; continue ;;/, "r) continue ;;")} {print}'
+# 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
+mutante "Datenargument ausgewertet" '{sub(/if \[ "\$wert" -eq 1 \]; then wert=0; continue; fi/, "if [ \"$wert\" -eq 1 ]; then wert=0; literal_ok \"$j\" || return 1; continue; fi")} {print}'
+# 19. $( und ${ in doppelten Anfuehrungszeichen gelten als harmloses $.
+mutante "Substitution in Nachricht zugelassen" '/\$\(.\* \| .\$\{.\*\) return 1 ;;/{sub(/return 1 ;;/, "merk_dazu d; rest=\"${rest:1}\" ;;")} {print}'
+# 20. Here-Document der Nachricht endet am LETZTEN statt am ersten Begrenzer.
+mutante "Here-Document: letzter Begrenzer" "$(ersetze 'nach="\$\{t#\*' heredoc)"
+# 21. $'…' gilt als einfache Anfuehrungszeichen (ANSI-C-Quoting uebersehen).
+mutante "\$'…' wie einfache Quotes" "$(ersetze '^ohne_einfache=' ansi1 | sed 's/ {print}$//') $(ersetze '^ROH_SPERRE=' ansi2)"
+# 22. Relevanz ohne Entquotung: g"i"t wird nicht als git erkannt.
+mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" | tr \"\\n\\t\" \"  \" | tr \"A-Z\" \"a-z\")"; next} {print}'
+# 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
+mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\)$/, ")")} {print}'
+# 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
+mutante "Zeilenfortsetzung nicht entfernt" '/^zeile=/{print "zeile=\"$befehl\""; next} {print}'
+# 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
+mutante "Dollar in einfachen Quotes als Expansion" '/^ohne_einfache=/{print "ohne_einfache=\"$zeile\""; next} {print}'
+# 26. Expansionserkennung entfernt: $ ohne git add wird nicht mehr breit gemessen.
+mutante "Expansion uebersehen" '/case "\$ohne_einfache" in .*expansion=1/{next} {print}'
+# 27. Breite Messung wieder im Prozessverzeichnis.
+mutante "breite Messung ignoriert cwd" '/^cd "\$befehl_ort" \|\|/{print ":"; next} {print}'
+# 28. -f bei der breiten Messung vergessen: git add -f . nimmt eine ignorierte .env auf.
+mutante "-f breit nicht gemessen" '{sub(/add -A --dry-run \$\{mess_optionen\[@\]\+"\$\{mess_optionen\[@\]\}"\}/, "add -A --dry-run")} {print}'
 
 # Blockcodes allein reichen nicht: Ohne Begruendung ist die Sperre stumm.
 mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorhandenes Verzeichnis\.|Wechsel nach cwd gescheitert; Befehl nicht messbar\.|Repo aus cwd nicht bestimmbar; Befehl nicht messbar\.)" >&2; /, "")} {print}'
-
 # Logisches cd verrechnet Symlinks mit .. gegen den falschen Arbeitsbaum.
 mutante "git -C logisch statt physisch" '{sub(/cd -P "\$ziel"/, "cd \"$ziel\"")} {print}'
 # Ein fehlgeschlagener Wechsel muss genau diesen Sicherheitszweig pruefen.
-mutante "cwd-Wechsel scheitert offen" '/cd "\$mess_ort" \|\|/{sub(/exit 2/, "exit 0")} {print}'
+mutante "cwd-Wechsel scheitert offen" '/^cd "\$befehl_ort" \|\|/{sub(/exit 2/, "exit 0")} {print}'
 
 echo
 echo "$erkannt erkannt, $blind blind"

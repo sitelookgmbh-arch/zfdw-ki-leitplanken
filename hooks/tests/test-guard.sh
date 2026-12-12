@@ -60,9 +60,12 @@ rm -f deploy.pem
 
 echo
 echo "Bekannte Ueberdeckung (bewusst so):"
-echo "GEHEIM=1" > .env
+# Positivliste: Eine Zeile, die git und add/commit nennt, aber kein einfacher
+# git-Befehl ist, sperrt immer — auch ohne geschuetzte Datei im Arbeitsbaum.
 pruefe "'git add' im Zitat blockt ebenfalls" 2 "echo 'bitte git add nicht vergessen'"
-rm -f .env
+pruefe "\$ in einfachen Quotes, kein git add"  0 "grep -rn 'TODO\$' --exclude-dir=.git ."
+pruefe "add mit \$ in einfachen Quotes"         0 "grep -c 'add\$' harmlos.md"
+pruefe "git mit Expansion, ohne add/commit"     0 'x=$(git rev-parse HEAD)'
 
 echo
 echo "Eigene Musterdatei:"
@@ -110,6 +113,7 @@ pruefe ".env direkt benannt (gezielt)"        2 "git add .env"
 pruefe "git add . mit .env"                   2 "git add ."
 pruefe "git add -A mit .env"                  2 "git add -A"
 pruefe "harmlos und .env zusammen"            2 "git add harmlos.md .env"
+pruefe "Glob: breit gemessen"                  2 "git add *.md"
 pruefe "Pfad per Kommandosubstitution: breit"       2 'git add "$(echo .env)"'
 pruefe "Kette: unlesbar, breit"                2 "git add harmlos.md && git add .env"
 pruefe "Pfad fehlt: Rueckfall breit"           2 "git add harmlos.md fehlt.md"
@@ -152,6 +156,9 @@ rm -f .env
 # Ignorierte .env: breites add laesst sie liegen, add -f nimmt sie trotzdem.
 echo ".env" > .gitignore && echo "GEHEIM=1" > .env
 pruefe "add -f auf ignorierte .env"           2 "git add -f .env"
+pruefe "add -f . erfasst ignorierte .env"      2 "git add -f ."
+pruefe "add -fA erfasst ignorierte .env"       2 "git add -fA"
+pruefe "add . laesst ignorierte .env liegen"   0 "git add ."
 pruefe "add .gitignore neben ignorierter .env" 0 "git add .gitignore"
 rm -f .env .gitignore
 rm -rf docs sub
