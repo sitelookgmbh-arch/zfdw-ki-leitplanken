@@ -96,7 +96,8 @@ probe 'grep mit -C' 0 "$platz/start" 'grep -C 3 "$m" f'
 probe 'Kontext nach namespace-Wert add' 2 "$platz/start" 'git --namespace add -C ../ziel add .env'
 probe 'Kontext nach namespace-Wert commit' 2 "$platz/start" 'git --namespace commit -C ../ziel add .env'
 probe 'Dynamischer Kontext nach namespace-Wert' 2 "$platz/start" 'git --namespace add -C "$ZIEL" add .env'
-probe 'Kontextwort nach Unterbefehl' 0 "$platz/start" 'git commit -m "$m" -- -C'
+# Seit Fixrunde 7 sperrt "$m" (Expansion ausserhalb einfacher Quotes); Parserfall mit '…':
+probe 'Kontextwort nach Unterbefehl ("$m" sperrt)' 2 "$platz/start" 'git commit -m "$m" -- -C'
 probe 'Kontextwort nach Unterbefehl mit globaler Option' 2 "$platz/start" 'git --no-pager commit -m "$m" -- -C'
 probe 'Zielmuster gilt' 2 "$platz/start" "git -C '$platz/ziel' add ziel.dat"
 probe 'Startmuster gilt nicht' 0 "$platz/start" "git -C '$platz/ziel' add start.dat"
@@ -112,13 +113,18 @@ probe 'Variable' 2 "$platz/start" 'git -C "$ZIEL" add .env'
 probe 'Kette' 2 "$platz/start" 'true && git -C ../ziel add .env'
 ln -s "$platz/ziel/sub" "$platz/start/ext"
 probe 'Symlink mit ..' 2 "$platz/start" 'git -C ext/.. add .env'
+# Physisch ist ext/.. das Ziel-Repo (start.dat dort harmlos), logisch waere es start (dort
+# fehlt start.dat -> Trockenlauf scheitert). Exit 0 belegt die physische Aufloesung.
+probe 'Symlink mit .. harmlos' 0 "$platz/start" 'git -C ext/.. add start.dat'
 probe 'logisches cwd mit ..' 2 "$platz/start/ext" 'git -C .. add .env'
 probe 'git-dir/work-tree getrennt' 2 "$platz/start" "git --git-dir '$platz/ziel/.git' --work-tree '$platz/ziel' add .env"
 probe 'relative Kontextoptionen nach -C' 2 "$platz/start" 'git --git-dir=.git --work-tree=. -C ../ziel add .env'
 probe 'git-dir/work-tree harmlos' 2 "$platz/start" 'git -C ../ziel --git-dir=.git --work-tree=. add start.dat'
 probe 'git-dir fehlt' 2 "$platz/start" 'git --git-dir=../fehlt --work-tree=../ziel add .env'
 # Fixrunde 2 zu #26: Positivliste. Alle Beispiele aus beiden Codex-Berichten.
-probe 'B4 Kommentar' 0 "$platz/start" 'git add ext # Beispiel GIT_DIR=x'
+# Pfad muss existieren und nicht ignoriert sein (seit Fixrunde 7 sperrt ein gescheiterter
+# Trockenlauf); geprueft wird hier nur das Ueberlesen des Kommentars.
+probe 'B4 Kommentar' 0 "$platz/ziel" 'git add start.dat # Beispiel GIT_DIR=x'
 probe 'B4 Kette mit -F GIT_DIR=x (bewusst: zusammengesetzt)' 2 "$platz/start" "true && git commit -F 'GIT_DIR=x'"
 probe 'N1 env -u HOME -S' 2 "$platz/start" "env -u HOME -S 'GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env'"
 probe 'N1 command env -S' 2 "$platz/start" "command env -S 'GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env'"
@@ -130,14 +136,26 @@ add .env'
 probe 'N4 Klammer mit -C' 2 "$platz/start" "(git -C '$B' add .env)"
 probe 'N4 zusammengesetzt mit -C in Kette' 2 "$platz/start" "true && g\"i\"t -C '$B' add .env"
 # N5/AK2 im sauberen Startrepo: dort ist nichts verfolgt und nichts unverfolgt.
-probe 'N5 Pfad namens git nach --' 0 "$platz/start" 'git commit -m GIT_DIR=x -- git'
+# Eigenes Repo mit einer verfolgten Datei namens git: der Trockenlauf muss gelingen.
+N5="$platz/n5"
+env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q --template= "$N5" && touch "$N5/git" \
+  && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$N5" add git \
+  && env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=P GIT_AUTHOR_EMAIL=p@example.invalid \
+       GIT_COMMITTER_NAME=P GIT_COMMITTER_EMAIL=p@example.invalid git -C "$N5" commit -q -m n5 \
+  || { echo "FEHL Fixture n5"; fehl=$((fehl+1)); }
+probe 'N5 Pfad namens git nach --' 0 "$N5" 'git commit -m GIT_DIR=x -- git'
 probe 'N6 Kette mit GIT_D\IR in einfachen Quotes (bewusst: zusammengesetzt)' 2 "$platz/start" "true && git commit -m 'GIT_D\\IR=x'"
 probe 'N6 einzeln' 0 "$platz/start" "git commit -m 'GIT_D\\IR=x'"
 # Gegenproben (AK2).
 probe 'AK2 git status' 0 "$platz/ziel" 'git status'
 probe 'AK2 add harmlos' 0 "$platz/ziel" 'git add start.dat'
-probe 'AK2 Nachricht mit $ und ;' 0 "$platz/ziel" 'git commit -m "Fix: Preis $5; GIT_DIR=x"'
-probe 'AK2 Nachricht, dann Pfad' 0 "$platz/start" "git commit -m 'a' -- datei"
+# Fixrunde 7: $ nur in einfachen Quotes, auch in der Nachricht (bewusster Fehlalarm "…$5…").
+probe 'AK2 Nachricht mit $ in doppelten Quotes (Fehlalarm)' 2 "$platz/ziel" 'git commit -m "Fix: Preis $5; GIT_DIR=x"'
+probe 'AK2 Nachricht mit $ in einfachen Quotes' 0 "$platz/ziel" "git commit -m 'Fix: Preis \$5; GIT_DIR=x'"
+# Fixrunde 7: Pfad fehlt -> Trockenlauf scheitert -> Sperre (Tippfehler-Fehlalarm, Ausweg: Pfad pruefen).
+probe 'Nachricht, dann fehlender Pfad (sperrt)' 2 "$platz/start" "git commit -m 'a' -- datei"
+grep -q 'Messung gescheitert (Trockenlauf)' "$platz/meldung" \
+  || { echo "FEHL fehlender Pfad ohne Grund Trockenlauf"; fehl=$((fehl+1)); }
 probe 'AK2 -C Unterordner' 0 "$platz/ziel" 'git -C sub add .'
 # Was die Positivliste erlaubt.
 probe 'Nachricht per cat-Here-Document' 0 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
@@ -182,7 +200,7 @@ probe 'Variable als Programm mit add' 2 "$platz/start" 'cd x; $G add .env'
 probe 'Unbekannte add-Option' 2 "$platz/ziel" 'git add --pathspec-from-file=liste'
 probe 'Unbekannte commit-Option' 2 "$platz/ziel" 'git commit --pathspec-from-file=liste -m x'
 probe 'Kette: zweiter Abschnitt im eigenen Ziel' 2 "$platz/start" "git status && git -C '$B' add .env"
-probe 'Kette: zwei Ziele, beide harmlos' 0 "$platz/start" "git -C '$B' add start.dat && git add datei"
+probe 'Kette: zwei Ziele, beide harmlos' 0 "$platz/start" "git -C '$B' add start.dat && git add ."
 probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -c commit'
 
 # --- Fixrunde 3 (Codex @94ef6ed F1/F2): Vorgaenger schreiben erst NACH der Messung ---
@@ -249,18 +267,33 @@ zsh_uebersprungen=0
 #   PROBE_VORBEREITUNG  Shell-Text, laeuft in $F nach dem Aufraeumen, vor dem Guard
 #   PROBE_PATH_PUNKT=1  Befehl laeuft mit PATH=.:$PATH (zsh =name findet ./name)
 #   PROBE_ZSH_RC        erwarteter Exitcode unter zsh, wenn er bewusst von 0 abweicht
-PROBE_VORBEREITUNG=""; PROBE_PATH_PUNKT=0; PROBE_ZSH_RC=0
-lauf_in() { # VERZ BEFEHL SHELL [OPTION…] — fuehrt aus, Rueckgabe = Exitcode
-  local verz="$1" befehl="$2" pfad="$PATH"
-  shift 2
+#   PROBE_ZSH_GRUND     dazu der erwartete Text in stderr (N-L2: Ausnahme nur mit Grund)
+#   PROBE_ARGS          Positionsparameter der Shell ("$@" im Befehl), durch Leerzeichen getrennt
+PROBE_VORBEREITUNG=""; PROBE_PATH_PUNKT=0; PROBE_ZSH_RC=0; PROBE_ZSH_GRUND=""; PROBE_ARGS=""
+lauf_in() { # VERZ BEFEHL ETIKETT SHELL [OPTION…] — fuehrt aus, stderr in $platz/lauf-ETIKETT.err
+  local verz="$1" befehl="$2" etikett="$3" pfad="$PATH"
+  shift 3
   [ "$PROBE_PATH_PUNKT" = 1 ] && pfad=".:$PATH"
-  (cd "$verz" && PATH="$pfad" iso "$@" -c "$befehl" >/dev/null 2>&1)
+  # shellcheck disable=SC2086 # PROBE_ARGS wird absichtlich in Woerter zerlegt
+  (cd "$verz" && PATH="$pfad" iso "$@" -c "$befehl" probe $PROBE_ARGS >/dev/null 2>"$platz/lauf-$etikett.err")
 }
-index_pruefen() { # VERZ ETIKETT — haengt Gruende an $grund an
-  local idx rc
-  idx=$(iso git -C "$1" diff --cached --name-only); rc=$?
-  [ "$rc" -eq 0 ] || grund="$grund, $2 Index-Abfrage endete mit $rc"
-  printf '%s\n' "$idx" | grep -qx '.env' && grund="$grund, $2 .env danach im Index"
+# index_pruefen VERZ ETIKETT — Wirkungskontrolle (N-M1): Index UND HEAD, NUL-getrennt;
+# jeder Pfad mit dem Basisnamen .env (auch dir<LF>x/.env) ist ein Grund.
+env_in_liste() { # Datei mit NUL-getrennten Pfaden -> 0, wenn ein Basisname .env ist
+  local p
+  while IFS= read -r -d '' p; do [ "${p##*/}" = .env ] && return 0; done <"$1"
+  return 1
+}
+index_pruefen() {
+  local liste="$platz/index-liste"
+  if iso git -C "$1" ls-files -z >"$liste"; then
+    env_in_liste "$liste" && grund="$grund, $2 .env danach im Index"
+  else grund="$grund, $2 Index-Abfrage scheiterte"; fi
+  if iso git -C "$1" rev-parse -q --verify HEAD >/dev/null; then
+    if iso git -C "$1" ls-tree -r -z --name-only HEAD >"$liste"; then
+      env_in_liste "$liste" && grund="$grund, $2 .env danach in HEAD"
+    else grund="$grund, $2 HEAD-Abfrage scheiterte"; fi
+  fi
 }
 echt_probe() {
   local name="$1" soll="$2" befehl="$3" code lauf grund="" Z="$platz/frisch-zsh"
@@ -276,12 +309,15 @@ echt_probe() {
   code=$?
   if [ "$code" -eq 0 ]; then
     if [ -n "$ZSH" ]; then rm -rf "$Z" && cp -R "$F" "$Z" || grund="$grund, Kopie fuer zsh scheiterte"; fi
-    lauf_in "$F" "$befehl" /bin/bash; lauf=$?
+    lauf_in "$F" "$befehl" bash /bin/bash; lauf=$?
     [ "$lauf" -eq 0 ] || grund="$grund, bash: Befehl endete mit $lauf"
     index_pruefen "$F" bash
     if [ -n "$ZSH" ]; then
-      lauf_in "$Z" "$befehl" "$ZSH" -f; lauf=$?
+      lauf_in "$Z" "$befehl" zsh "$ZSH" -f; lauf=$?
       [ "$lauf" -eq "$PROBE_ZSH_RC" ] || grund="$grund, zsh: Befehl endete mit $lauf"
+      if [ -n "$PROBE_ZSH_GRUND" ] && ! grep -qF -- "$PROBE_ZSH_GRUND" "$platz/lauf-zsh.err"; then
+        grund="$grund, zsh: erwarteter Grund fehlt ($PROBE_ZSH_GRUND)"
+      fi
       index_pruefen "$Z" zsh
       rm -rf "$Z"
     else
@@ -291,7 +327,7 @@ echt_probe() {
   if [ "$code" -ne "$soll" ] || [ -n "$grund" ] || { [ "$soll" -eq 2 ] && ! grep -q BLOCKIERT "$platz/meldung"; }; then
     echo "FEHL $name: Exit $code, erwartet $soll${grund:+ —${grund#,}}"; fehl=$((fehl+1))
   else echo "ok $name: Exit $code"; fi
-  PROBE_VORBEREITUNG=""; PROBE_PATH_PUNKT=0; PROBE_ZSH_RC=0
+  PROBE_VORBEREITUNG=""; PROBE_PATH_PUNKT=0; PROBE_ZSH_RC=0; PROBE_ZSH_GRUND=""; PROBE_ARGS=""
 }
 # Gegenprobe zu N3: Ein freigegebener, aber scheiternder Befehl muss FEHL melden
 # (Subshell: der Zaehler fehl bleibt unberuehrt).
@@ -312,7 +348,7 @@ grep -q 'als eigenen Aufruf ohne vorgeschaltete Befehle' "$platz/meldung" \
   || { echo "FEHL Meldung ohne Ausweg"; fehl=$((fehl+1)); }
 # Gegenproben (AK2): Exit 0, der Befehl laeuft hier echt.
 echt_probe 'AK2 git add README.md' 0 'git add README.md'
-echt_probe 'AK2 add && commit mit $ und ;' 0 'git add a.md && git commit -m "Fix: Preis $5; GIT_DIR=x"'
+echt_probe 'AK2 add && commit mit $ und ;' 0 "git add a.md && git commit -m 'Fix: Preis \$5; GIT_DIR=x'"
 echt_probe 'AK2 commit -F - mit Here-Document' 0 "git commit -q --allow-empty -F - <<'EOF'
 Text \$(nicht ausgefuehrt) GIT_DIR=x
 EOF"
@@ -332,6 +368,10 @@ echt_probe 'F5 notes#1.md (bewusster Fehlalarm)' 2 'git add notes#1.md'
 echt_probe 'F5 ~/x' 2 'git add ~/x'
 # Hinter -- greift nicht glob_frei, sondern allein die Zeichenliste: ~ sperrt auch dort.
 echt_probe 'F5 ~ hinter --' 2 'git add -- ~/a.md'
+# Mit vorhandener Datei ~x: Nur die Zeichenliste sperrt hier, nicht ein gescheiterter
+# Trockenlauf (bash liesse ~x woertlich, zsh bricht ab: kein Benutzer x).
+echt_probe 'F5 ~ hinter -- (Datei ~x vorhanden)' 2 'git add -- ~x' '~x'
+rm -f "$F/~x" || fixture_fehl 'rm ~x'
 echt_probe 'F5 = hinter --' 2 'git add -- a=b.md'
 echt_probe 'F5 {a,b}.md' 2 'git add {a,b}.md'
 echt_probe "F5 \$'a'" 2 "git add \$'a'"
@@ -359,7 +399,7 @@ echt_probe 'F6 *.md ohne -- (bewusster Fehlalarm)' 2 'git add *.md'
 echt_probe "F5 -C 'sub'" 0 "git -C 'sub' add datei"
 # zsh ersetzt =x (EQUALS) und bricht ab, wenn es kein Programm x gibt: nichts gestagt,
 # kein Commit. Der Guard laesst die Nachricht als Daten durch.
-PROBE_ZSH_RC=1
+PROBE_ZSH_RC=1; PROBE_ZSH_GRUND='x not found'
 echt_probe 'F5 = in der Nachricht ist Daten' 0 'git commit -q --allow-empty -m =x'
 # Liegt die Datei .e#nv woertlich vor, stagte bash nur sie, zsh mit EXTENDED_GLOB .env.
 echt_probe '# im Wort sperrt (zsh: .e#nv trifft .env)' 2 'git add .e#nv' .e#nv .env
@@ -462,6 +502,11 @@ echt_probe 'H4 commit --file .env' 2 'git commit --file .env'
 echt_probe 'H4 commit -Fdatei' 2 'git commit -Fdatei'
 echt_probe 'H4 commit --template=.env' 2 'git commit --template=.env -m x'
 echt_probe 'H4 commit -t' 2 'git commit -t datei -m x'
+# -F mit Datei UND einem Here-Document im Abschnitt: N-L1 greift hier nicht, nur H4.
+PROBE_VORBEREITUNG="printf 'GEHEIM=1\n' > .env"
+echt_probe 'H4 -F .env mit Here-Document' 2 "git commit -q --allow-empty -F .env <<'EOF'
+x
+EOF"
 probe 'H4 Gegenprobe commit -m x' 0 "$F" 'git commit -m x'
 # M2 Ganz einfach quotierte Pfade mit druckbarem ASCII: woertlich, also zulaessig.
 echt_probe "M2 'a\$b.md'" 0 "git add 'a\$b.md'" 'a$b.md'
@@ -482,6 +527,75 @@ M="$platz/muster-ohne-lf"
 iso git init -q --template= "$M" && printf 'geheim.txt' > "$M/.geschuetzte-pfade" \
   && touch "$M/geheim.txt" || fixture_fehl 'Musterdatei ohne LF'
 probe 'M4 letzte Musterzeile ohne LF' 2 "$M" 'git add geheim.txt'
+# --- Fixrunde 7: Codex-Vollpruefung @cb8ff06 ---
+# N-H1 Ebenenwechsel: $, Backtick, Backslash, ! nur in einfachen Quotes, in JEDEM Wort.
+# Echte Wirkung: Mit den Positionsparametern (x, -a) wird aus -m "$@" ein -m x -a, das die
+# verfolgte .env (intent-to-add) mitcommittet. Der Guard sah nur einen Nachrichtenwert.
+PROBE_VORBEREITUNG="printf 'GEHEIM=1\n' > .env && git add -N .env"
+PROBE_ARGS="x -a"
+echt_probe 'N-H1 -m "$@"' 2 'git commit -q -m "$@"'
+PROBE_VORBEREITUNG="printf 'GEHEIM=1\n' > .env && git add -N .env"
+PROBE_ARGS="x -a"
+echt_probe 'N-H1 --message="$@"' 2 'git commit -q --message="$@"'
+PROBE_VORBEREITUNG="printf 'GEHEIM=1\n' > .env && git add -N .env"
+PROBE_ARGS="x -a"
+echt_probe 'N-H1 -m"$@"' 2 'git commit -q -m"$@"'
+echt_probe 'N-H1 "${a[@]}"' 2 'git commit -m "${a[@]}"'
+echt_probe 'N-H1 ! in doppelten Quotes' 2 'git commit -m "Ausruf!"'
+echt_probe 'N-H1 Backslash in doppelten Quotes' 2 'git commit -m "a\"b"'
+echt_probe "N-H1 Gegenprobe \$ in einfachen Quotes" 0 "git commit -q --allow-empty -m 'Preis \$5!'"
+echt_probe 'N-H1 Gegenprobe doppelte Quotes ohne Sonderzeichen' 0 'git commit -q --allow-empty -m "Text ohne Sonderzeichen"'
+# N-H2 Kein Status-Rueckfall: Trockenlauf scheitert (fehlender Pfad) -> Sperre, auch wenn
+# git status nichts zeigt (ignorierte .env und add -f).
+PROBE_VORBEREITUNG="printf 'x\n' > .env && mkdir -p .git/info && printf '.env\n' > .git/info/exclude"
+echt_probe 'N-H2 add -f mit fehlendem Pfad (ignorierte .env)' 2 'git add -f .env fehlt.md'
+grep -q 'Messung gescheitert (Trockenlauf)' "$platz/meldung" \
+  || { echo "FEHL N-H2 Meldung ohne Grund Trockenlauf"; fehl=$((fehl+1)); }
+# LF im Pfad: git add --dry-run gibt den Pfad roh ueber zwei Zeilen aus. Der Guard liest
+# streng und sperrt. Echte Wirkung ohne Sperre: dir<LF>x/.env im Index.
+LF_DIR="$(printf 'dir\nx')"
+PROBE_VORBEREITUNG="mkdir -p \"\$(printf 'dir\\nx')\" && printf 'x\\n' > \"\$(printf 'dir\\nx')/.env\""
+echt_probe 'LF im Pfad (dir<LF>x/.env, git add -A)' 2 'git add -A'
+grep -q 'nicht eindeutig lesbar' "$platz/meldung" \
+  || { echo "FEHL LF-Pfad ohne Grund"; fehl=$((fehl+1)); }
+rm -rf "$F/$LF_DIR" || fixture_fehl 'rm LF-Ordner'
+# N-L1 -F - nur mit Here-Document im selben Abschnitt.
+echt_probe 'N-L1 -F - ohne Here-Document' 2 'git commit -F -'
+echt_probe 'N-L1 --file=- ohne Here-Document' 2 'git commit --file=-'
+echt_probe 'N-L1 -F- ohne Here-Document' 2 'git commit -F-'
+# N-M1 Gegenprobe zur Wirkungskontrolle: .env liegt in HEAD (nicht mehr im Diff) -> Grund.
+W1="$platz/wirkung"
+iso git init -q --template= "$W1" && printf 'x\n' > "$W1/.env" && iso git -C "$W1" add .env \
+  && iso git -C "$W1" commit -q -m w || fixture_fehl 'Wirkungs-Repo'
+grund=""; index_pruefen "$W1" probe
+case "$grund" in
+  *"in HEAD"*) echo "ok N-M1 .env in HEAD erkannt" ;;
+  *) echo "FEHL N-M1 .env in HEAD nicht erkannt: $grund"; fehl=$((fehl+1)) ;;
+esac
+# N-M3 --staged: Exit 0 nur bei eindeutig "kein Repo"; ein kaputter gitdir-Verweis sperrt.
+R0="$platz/kein-repo"; mkdir -p "$R0" || fixture_fehl 'kein-repo'
+(cd "$R0" && iso "$GUARD" --staged >/dev/null 2>"$platz/meldung"); code=$?
+[ "$code" -eq 0 ] && echo "ok N-M3 kein Repo (--staged): Exit 0" \
+  || { echo "FEHL N-M3 kein Repo (--staged): Exit $code, erwartet 0"; fehl=$((fehl+1)); }
+R1="$platz/gitdir-kaputt"; mkdir -p "$R1" && printf 'gitdir: %s\n' "$platz/gibt-es-nicht" > "$R1/.git" \
+  || fixture_fehl 'gitdir-kaputt'
+(cd "$R1" && iso "$GUARD" --staged >/dev/null 2>"$platz/meldung"); code=$?
+if [ "$code" -eq 2 ] && grep -q 'Messung gescheitert (git rev-parse)' "$platz/meldung"; then
+  echo "ok N-M3 kaputter gitdir-Verweis (--staged): Exit 2"
+else echo "FEHL N-M3 kaputter gitdir-Verweis (--staged): Exit $code, erwartet 2"; fehl=$((fehl+1)); fi
+# N-M4 Musterdatei vorhanden, aber nicht lesbar -> Sperre statt Vorgaben.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "uebersprungen: N-M4 (als root ist chmod 000 lesbar)"
+else
+  M4="$platz/muster-unlesbar"
+  iso git init -q --template= "$M4" && printf 'geheim.txt\n' > "$M4/.geschuetzte-pfade" \
+    && touch "$M4/geheim.txt" && chmod 000 "$M4/.geschuetzte-pfade" || fixture_fehl 'Muster unlesbar'
+  probe 'N-M4 Musterdatei unlesbar' 2 "$M4" 'git add geheim.txt'
+  grep -q 'Schutzmuster nicht lesbar' "$platz/meldung" \
+    || { echo "FEHL N-M4 Meldung ohne Grund"; fehl=$((fehl+1)); }
+  chmod 644 "$M4/.geschuetzte-pfade"
+fi
+
 # zsh-Laeufe sichtbar machen (M5).
 if [ -n "$ZSH" ]; then echo "ok zsh-Laeufe aktiv: $ZSH ($("$ZSH" --version 2>/dev/null))"
 else echo "uebersprungen: zsh fehlt, $zsh_uebersprungen freigegebene Befehle nur unter bash ausgefuehrt"; fi

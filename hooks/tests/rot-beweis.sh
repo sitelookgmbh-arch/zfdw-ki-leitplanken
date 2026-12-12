@@ -105,7 +105,7 @@ mutante "commit -a nicht erkannt" '{sub(/^            a\) alle=1 ;;/, "         
 # 5. Schaetzen statt messen: --dry-run faellt weg, Rueckfall auf git status.
 mutante "schaetzt mit git status" '{gsub(/roh=\$\(git -C "\$wurzel" add -(u|A) --dry-run[^)]*\); rc=\$\?/, "roh=; rc=1")} {print}'
 # 6. Pre-commit-Modus sieht den Index nicht (liest eine leere Kandidatenliste).
-mutante "--staged sieht den Index nicht" '{sub(/git diff --cached --name-only --diff-filter=ACMR/, "true")} {print}'
+mutante "--staged sieht den Index nicht" '{sub(/git diff --cached --name-only -z --diff-filter=ACMR/, "true")} {print}'
 # 7. Musterdatei unter .codex/ wird uebersehen (nur .claude/ gelesen).
 mutante ".codex-Musterdatei uebersehen" '{sub(/ \.codex\/geschuetzte-pfade/, "")} {print}'
 # 8. Alter Messweg: gezieltes git add misst wieder alles mit -A (Fehlalarm
@@ -152,8 +152,14 @@ mutante "Glob vor -- zugelassen" "$(ersetze '^  case \"[$][{]uq[[][$]1' glob_off
 mutante "interaktiver Commit zugelassen" '{sub(/--all\) alle=1 ;;/, "--all | --patch | --interactive) alle=1 ;;")} {print}'
 # 17j. H4: -F/--file mit beliebiger Datei (Dateiinhalt in der Nachricht).
 mutante "-F mit Datei zugelassen" '{sub(/\[ "\$\{w\[\$j\]\}" = - \] && \[ "\$\{f\[\$j\]\}" = w \] \|\| return 1/, ":")} {print}'
-# 17k. M1: Scheitert auch der Status-Rueckfall, wird freigegeben.
-mutante "Messfehler offen" '{sub(/messfehler "Trockenlauf und git status"/, "true")} {print}'
+# 17k. N-H2 (Fixrunde 7): Gescheiterter Trockenlauf gilt als "nichts betroffen".
+mutante "Trockenlauf-Fehler offen" '{sub(/\[ "\$rc" -eq 0 \] \|\| messfehler "Trockenlauf"/, ":")} {print}'
+# 17l. N-H1: $, Backtick, Backslash, ! ausserhalb einfacher Quotes zugelassen.
+mutante "Expansion zugelassen" '{gsub(/expansion_frei_alle \|\| return 1/, ":")} {print}'
+# 17m. N-M4: Unlesbare Musterdatei faellt still auf die Vorgaben zurueck.
+mutante "Musterdatei unlesbar ignoriert" '/Schutzmuster nicht lesbar/{sub(/exit 2/, "true")} {print}'
+# 17n. LF im Pfad: Trockenlauf-Zeilen ohne strenge Form und ohne Existenzpruefung.
+mutante "Trockenlauf nicht streng gelesen" '/Trockenlauf nicht eindeutig lesbar/{sub(/messfehler "[^"]*"/, ":")} {print}'
 # 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
 mutante "Datenargument ausgewertet" '{sub(/then wert=0; glob_frei "\$j" \|\| return 1; continue; fi/, "then wert=0; glob_frei \"$j\" || return 1; literal_ok \"$j\" || return 1; continue; fi")} {print}'
 # 19. $( und ${ in doppelten Anfuehrungszeichen gelten als harmloses $.

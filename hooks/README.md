@@ -14,7 +14,7 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `codex-hooks.json.vorlage` | — | Verdrahtung des Guards für Codex (`.codex/hooks.json`) |
 | `pre-commit.vorlage` | git pre-commit | Derselbe Guard mit `--staged`: prüft den Index, greift bei jedem, der committet |
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
-| `tests/test-guard.sh` | — | 79 Fälle plus 225 Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
+| `tests/test-guard.sh` | — | 79 Fälle plus 246 Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
 | `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
 | `tests/rot-beweis.sh` | — | Rot-Beweis: absichtlich kaputte Guards (Anzahl gibt das Skript am Ende aus), die Suite muss jeden bemerken |
 
@@ -109,13 +109,19 @@ schützt er gar nichts mehr.
     oder zsh an welcher Stelle anwendet (Inventar unten). Ein Beispiel für den Grund: zsh
     ersetzt `=name` (Option `EQUALS`, Standard an) durch einen Programmpfad, auch nach einer
     leeren Quote-Verkettung, aus `""=.env` wird mit `.` im PATH `./.env`.
-  - **Übrige Argumente:** wörtlich, auch in Anführungszeichen, ohne `$`, Backtick, Backslash,
-    Klammern und ohne `GIT_`. Eine Option ohne ihren Wert am Zeilenende (`git commit -m`) sperrt.
-  - **Daten:** Die Werte von `commit -m/--message`, `-c/-C` und `--author` gelten als Daten
-    und werden weder entquotet noch ausgewertet — `git commit -m "Preis $5; GIT_DIR=x"` und
-    `git commit -m GIT_DIR=x -- datei` sperren nicht. Ausgenommen sind `$(…)`, `${…}` und
-    Backticks in doppelten Anführungszeichen, denn die Shell führt sie aus, und unquotierte
-    Globs (siehe oben).
+  - **Expansion (für jedes Wort):** In jedem Wort einer `add`/`commit`-Zeile, also im
+    Programmwort, in Optionen, Datenwerten, Pfaden und im `-C`-Ziel, stehen `$`, Backtick,
+    Backslash und `!` **nur innerhalb einfacher Anführungszeichen**. Doppelte
+    Anführungszeichen sind zulässig, wenn ihr Inhalt keines dieser Zeichen enthält. Damit
+    gibt es keine Parameter-, Befehls- oder Arithmetikexpansion und kein `"$@"`, das zu
+    mehreren Argumenten wird: Mit den Positionsparametern `x -a` wird aus
+    `git commit -m "$@"` ein `git commit -m x -a`. Einzige Ausnahme ist die Here-Document-Form
+    unten. Ausweg für Nachrichten mit `$`: `git commit -m 'Preis $5'`.
+  - **Übrige Argumente:** wörtlich, ohne Klammern und ohne `GIT_`. Eine Option ohne ihren
+    Wert am Zeilenende (`git commit -m`) sperrt.
+  - **Daten:** Die Werte von `commit -m/--message`, `-c/-C` und `--author` gelten als Daten,
+    `git commit -m 'GIT_DIR=x'` und `git commit -m GIT_DIR=x -- datei` sperren nicht. Es gilt
+    die Expansionsregel oben, dazu keine unquotierten Globs (siehe oben).
   - **Nachricht aus einem Here-Document (Positivliste):** Erlaubt sind genau
     `-m "$(cat <<'WORT' … WORT )"` und `-F - <<'WORT'` (auch `--file=-`). `WORT` besteht nur
     aus `A-Z` und `_`, steht in einfachen Anführungszeichen direkt hinter `<<`, danach folgt
@@ -123,13 +129,14 @@ schützt er gar nichts mehr.
     genau `WORT` ist. Alles andere sperrt: `<<'EOF'#x` (für die Shell ist `EOF#x` der
     Begrenzer, eine `git add`-Zeile dazwischen liefe), Kleinbuchstaben, Ziffern, `<<EOF`
     ohne Anführungszeichen (Text würde expandiert), `<< 'EOF'`, `<<-`, zusammengesetzte Quotes.
-  - **Dateiinhalt in der Nachricht:** `-F`/`--file` nur mit `-`; `-t`/`--template` sperren.
-    Sonst landete der Inhalt einer geschützten Datei in der Commit-Nachricht
-    (`git commit -F .env`).
+  - **Dateiinhalt in der Nachricht:** `-F`/`--file` nur mit `-` **und** nur mit einem
+    Here-Document im selben Abschnitt; `git commit -F -` ohne Here-Document sperrt.
+    `-t`/`--template` sperren. Sonst landete der Inhalt einer geschützten Datei in der
+    Commit-Nachricht (`git commit -F .env`).
   - **Optionen:** `add` kennt `-f -u -A -v -n -N` und `--`; `commit` die üblichen
     Schalter (`-a -q -v -s -n -e -i -o -z`, `--amend`, `--no-edit`, `--allow-empty` …).
-    Die vollständige Abgleichstabelle mit der Optionsliste von Git steht im TO-PM der
-    Fixrunde 6. Interaktive Modi sperren (`commit --interactive`, `-p`/`--patch`,
+    Die vollständige Abgleichstabelle mit der Optionsliste von Git steht in
+    [`OPTIONEN.md`](OPTIONEN.md). Interaktive Modi sperren (`commit --interactive`, `-p`/`--patch`,
     `add -i`/`-p`/`-e`), denn sie können Unverfolgtes stagen. Unbekannte Optionen,
     `--pathspec-from-file`, `-c key=wert`, `--git-dir`, `--work-tree`, `--namespace` und
     `--no-pager` sperren.
@@ -210,7 +217,14 @@ schützt er gar nichts mehr.
     auslegen. Für Pfadwörter fängt die Zeichen-Positivliste das ab; das Inventar unten nennt
     je Expansionsart die Probe.
   - Repo-Konfiguration mit Nebenwirkung (z. B. `core.fsmonitor`) prüft der Guard nicht,
-    ebenso wenig `commit.template` aus der Git-Konfiguration.
+    ebenso wenig `commit.template` aus der Git-Konfiguration. Ausdrücklich: `commit -S`
+    startet `gpg.program`, `commit --trailer` kann `trailer.<key>.cmd` ausführen; beide
+    Optionen sind zugelassen, ihre konfigurierten Programme prüft der Guard nicht.
+  - Ein Pfad, der zufällig aus `'`, Zeilenumbruch und `add '` zusammengesetzt ist, kann die
+    zeilenweise Ausgabe von `git add --dry-run` mehrdeutig machen (es gibt dort kein `-z`).
+    Der Guard verlangt deshalb streng `add '…'`/`remove '…'` je Zeile und dass jeder
+    gemeldete Pfad existiert; ein Pfad mit Zeilenumbruch sperrt dadurch. Ein gezielt
+    konstruierter Satz von Dateien, der beide Bedingungen erfüllt, ist nicht ausgeschlossen.
   - Git-Hooks, Filter (`clean`/`smudge`, `textconv`) und Editoren (`commit -e`,
     `core.editor`), die beim Befehl laufen und dabei Arbeitsbaum oder Index ändern, sieht der
     Guard nicht.
@@ -279,10 +293,17 @@ es kein absolutes vorhandenes Verzeichnis, blockiert ein prüfpflichtiger Befehl
 `cwd` selbst darf außerhalb eines Repos liegen, wenn `-C` einen gültigen Arbeitsbaum bestimmt.
 
 Die gezielte Messung erfasst auch `git add -f` auf eine ignorierte Datei. Ein **leeres**
-Messergebnis bedeutet „nichts betroffen“; nur ein fehlgeschlagener Trockenlauf führt zur
-Statusmessung im selben Zielkontext. Scheitert auch diese (oder bei `--staged` die Abfrage
-`git diff --cached`), sperrt der Guard mit „Messung gescheitert“: Was nicht gemessen ist,
-gilt nicht als harmlos. Die separaten Kontexttests führen in ihren beiden Repos
+Messergebnis bedeutet „nichts betroffen“. **Scheitert der Trockenlauf, sperrt der Guard**
+mit „Messung gescheitert (Trockenlauf)“; einen Rückfall auf `git status` gibt es nicht mehr,
+denn `status` zeigt ignorierte Dateien nicht, ein `add -f` bliebe dort unsichtbar. Bewusster
+Fehlalarm: ein Tippfehler im Pfad (`git add fehlt.md`) sperrt; Ausweg: Pfad prüfen. Die
+Ausgabe des Trockenlaufs liest der Guard streng (siehe Grenzen); im Modus `--staged` liest er
+`git diff --cached` NUL-getrennt. Dort endet er mit Exit 0 nur, wenn Git eindeutig „not a
+git repository“ meldet; jeder andere Fehler sperrt. Eine vorhandene, aber nicht lesbare
+Musterdatei sperrt mit „Schutzmuster nicht lesbar“, statt still auf die Vorgaben
+zurückzufallen. Was nicht gemessen ist, gilt nicht als harmlos.
+
+Die separaten Kontexttests führen in ihren beiden Repos
 kein echtes `git add` aus und prüfen nach jeder Probe, dass beide Indexe leer und keine
 Indexdateien entstanden sind. Nur eine eigene Fixture ohne `.env` führt Befehle echt aus,
 und zwar erst, nachdem der Guard sie freigegeben hat. So wird sichtbar, ob nach einem Exit 0
@@ -292,7 +313,11 @@ das (kein Hook, jede Konfigurationszeile stammt exakt aus `file:.git/config`) un
 Abfrage- oder Listing-Fehler als Fehler; drei Gegenproben belegen, dass sie rot werden kann.
 Die übrige Umgebung (PATH, HOME, Locale) erbt die Fixture. Scheitert ein freigegebener
 Befehl, die Index-Abfrage oder ein Vorbereitungsschritt (`init`, `rm`, `touch`), zählt die
-Probe als Fehler.
+Probe als Fehler. Die Wirkungskontrolle prüft Index **und** HEAD (NUL-getrennt, jeder Pfad
+mit Basisnamen `.env`): Nach einem erfolgreichen Commit ist der Diff leer, die Datei läge
+dann nur noch in HEAD. Proben können der Shell Positionsparameter mitgeben, damit `"$@"` in
+der echten Ausführung wirklich mehrere Argumente ergibt. Eine bewusste zsh-Abweichung im
+Exitcode muss ihren Grund in stderr zeigen.
 
 Freigegebene Befehle laufen zweimal: unter bash und, in einer Kopie der Fixture mit gleichem
 Ausgangszustand, unter `zsh -f`. Proben, deren Gefahr nur unter bestimmten Bedingungen

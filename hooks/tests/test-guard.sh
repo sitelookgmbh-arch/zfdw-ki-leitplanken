@@ -259,11 +259,15 @@ echo "Fail-closed ohne jq:"
 # Ohne jq kann der Guard nichts pruefen. Frueher lief er still durch.
 mkdir -p leerer_pfad
 echo "GEHEIM=1" > .env
-if printf '{"tool_input":{"command":"git add -A"}}' \
-   | PATH="$arbeitsplatz/leerer_pfad" /bin/bash "$GUARD" >/dev/null 2>&1; then
-  printf '  FEHL  %-46s (durchgelassen, erwartet Block)\n' "ohne jq blockt der Guard"; fehl=$((fehl+1))
-else
+# Verlangt Exit 2 UND die Guard-Meldung (N-M2): Ein fehlender Guard (Exit 127) oder ein
+# anderer Fehler zaehlt nicht als Block.
+printf '{"tool_input":{"command":"git add -A"}}' \
+  | PATH="$arbeitsplatz/leerer_pfad" /bin/bash "$GUARD" >/dev/null 2>"$arbeitsplatz/ohne-jq.err"
+code=$?
+if [ "$code" -eq 2 ] && grep -q 'jq fehlt' "$arbeitsplatz/ohne-jq.err"; then
   printf '  ok    %-46s (Code 2)\n' "ohne jq blockt der Guard"; ok=$((ok+1))
+else
+  printf '  FEHL  %-46s (Code %s, erwartet 2 mit Meldung)\n' "ohne jq blockt der Guard" "$code"; fehl=$((fehl+1))
 fi
 rm -f .env
 

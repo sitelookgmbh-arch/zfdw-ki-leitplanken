@@ -69,7 +69,10 @@ exit "$neu"
                 'git commit -m',
                 # Fixrunde 6 (#26): Globs nur hinter --, interaktive Modi, -F nur mit -.
                 'git add *.md', 'git add -- *.md', 'git commit --interactive -m x',
-                'git commit -F notiz.txt', 'git commit -t vorlage.txt -m x']
+                'git commit -F notiz.txt', 'git commit -t vorlage.txt -m x',
+                # Fixrunde 7 (#26): Expansion nur in einfachen Quotes, Messfehler sperren.
+                'git commit -m "Preis $5"', "git commit -m 'Preis $5'", 'git commit -m "$@"',
+                'git add fehlt.md']
     for protected in (False, True):
         if protected:
             (repo / '.env').touch()
@@ -134,6 +137,16 @@ exit "$neu"
         ('git commit -F notiz.txt', '?? .env,', '0', '2'): 1,
         ('git commit -t vorlage.txt -m x', '', '0', '2'): 1,
         ('git commit -t vorlage.txt -m x', '?? .env,', '0', '2'): 1,
+        # Fixrunde 7 (#26, Codex-Vollpruefung @cb8ff06):
+        # N-H1: "$@" in der Nachricht wird zu mehreren Argumenten (z. B. -a).
+        ('git commit -m "$@"', '', '0', '2'): 1,
+        # Bewusster Fehlalarm: $ in doppelten Quotes, Ausweg -m 'Preis $5' (Zeile unten).
+        ('git commit -m "Preis $5"', '', '0', '2'): 1,
+        # Einfach quotiert ist $ woertlich; commit ohne -a stagt nichts (e983bd6 sperrte $ pauschal).
+        ("git commit -m 'Preis $5'", '?? .env,', '2', '0'): 1,
+        # N-H2 bewusster Fehlalarm: Pfad fehlt -> Trockenlauf scheitert -> Sperre (Ausweg: Pfad pruefen).
+        ('git add fehlt.md', '', '0', '2'): 1,
+        ("git add 'a=b.md'", '', '0', '2'): 1,
     })
     gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
     failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]
