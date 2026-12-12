@@ -61,7 +61,9 @@ exit "$neu"
                 # Fixrunde 3 (#26): add/commit nur noch ohne andere Befehle, ohne & | ||.
                 'git status && git add a.md', 'git add a.md 2>&1 | tail -3',
                 'git log -1 --output=.env; git add .env', 'git add a.md & git add b.md',
-                'git add notes#1.md']
+                'git add notes#1.md',
+                # Mini-Fixrunde 4 (#26): fuehrendes = (zsh EQUALS), Abschnitt nur aus Umleitung.
+                'git add =.env', 'git add a=b.md', 'git add a.md; >/dev/null']
     for protected in (False, True):
         if protected:
             (repo / '.env').touch()
@@ -97,6 +99,11 @@ exit "$neu"
         ('git add a.md 2>&1 | tail -3', '', '0', '2'): 1,
         # & ohne Ausfuehrungsreihenfolge, auch zwischen zwei add.
         ('git add a.md & git add b.md', '', '0', '2'): 1,
+        # Mini-Fixrunde 4 (#26, Codex N1 @ed711bf): zsh ersetzt =name durch einen
+        # Programmpfad (=.env -> ./.env mit . im PATH); gemessen wuerde ein anderer Pfad.
+        ('git add =.env', '', '0', '2'): 1,
+        # P28: Ein Abschnitt nur aus einer Umleitung ist kein leerer Abschnitt (zsh NULLCMD).
+        ('git add a.md; >/dev/null', '', '0', '2'): 1,
     })
     gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
     failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]

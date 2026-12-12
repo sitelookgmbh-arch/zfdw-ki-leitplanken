@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Zwei unabhaengige Repos; dort rufen alle Proben nur den Guard auf. Nur die Fixture
-# "frisch" (Fixrunde 3, unten) fuehrt freigegebene Befehle echt aus.
+# "frisch" (Fixrunde 3/4, unten, vollstaendig isoliert) fuehrt freigegebene Befehle echt aus.
 set -uo pipefail
 GUARD="${GUARD:-$(cd "$(dirname "$0")/.." && pwd)/guard-geschuetzte-daten.sh}"
 platz=$(mktemp -d)
@@ -190,30 +190,51 @@ probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -
 # tatsaechlich aus, aber nur, wenn der Guard ihn freigibt, und prueft danach den Index.
 # So wird der Pfad sichtbar, den Codex nur simulieren konnte: Guard 0, danach .env gestagt.
 F="$platz/frisch"
-# Ohne globale Konfiguration, Vorlagen und Hooks des Rechners (sonst liefe z. B. ein
-# globaler pre-commit mit, den init.templateDir in .git/hooks kopiert).
-ISOLIERT="GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_NAME=Probe GIT_COMMITTER_EMAIL=probe@example.invalid"
-env $ISOLIERT git init -q "$F"
+# Vollstaendig isoliert (N2, Fixrunde 4): keine globale oder System-Konfiguration, keine
+# Vorlagen (sonst kopiert init.templateDir z. B. einen globalen pre-commit nach .git/hooks).
+# ALLE Aufrufe der Fixture laufen ueber iso: init, add, reset, commit, Guard, Index-Abfrage.
+ISOLIERT="GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR= GIT_AUTHOR_NAME=Probe GIT_AUTHOR_EMAIL=probe@example.invalid GIT_COMMITTER_NAME=Probe GIT_COMMITTER_EMAIL=probe@example.invalid"
+iso() { env $ISOLIERT "$@"; }
+iso git init -q --template= "$F"
 printf '.env\n' > "$F/.geschuetzte-pfade"
 printf 'Liesmich\n' > "$F/README.md"
 mkdir -p "$F/sub"; touch "$F/a.md" "$F/b.md" "$F/sub/datei" "$F/notes#1.md"
-git -C "$F" add README.md .geschuetzte-pfade
-env $ISOLIERT git -C "$F" commit -q -m Start
+iso git -C "$F" add README.md .geschuetzte-pfade || { echo "FEHL Fixture: add"; fehl=$((fehl+1)); }
+iso git -C "$F" commit -q -m Start || { echo "FEHL Fixture: commit"; fehl=$((fehl+1)); }
+# Isolation belegen: keine Hooks, Konfiguration nur aus dem Fixture-Repo selbst.
+if [ -n "$(ls -A "$F/.git/hooks" 2>/dev/null)" ] \
+   || iso git -C "$F" config --show-origin --list | grep -v '^file:\.git/config' | grep -q .; then
+  echo "FEHL Fixture nicht isoliert"; fehl=$((fehl+1))
+else echo "ok Fixture isoliert: keine Hooks, nur lokale Konfiguration"; fi
+# echt_probe NAME SOLL BEFEHL [DATEI…] — DATEI… wird vor dem Guard angelegt.
+# Gibt der Guard frei, laeuft BEFEHL echt; sein Exitcode muss 0 sein (N3), ebenso der
+# der Index-Abfrage. Danach darf .env nicht im Index liegen.
 echt_probe() {
-  local name="$1" soll="$2" befehl="$3" code gestagt
-  rm -f "$F/.env"; git -C "$F" reset -q
+  local name="$1" soll="$2" befehl="$3" code lauf index rc_index grund=""
+  shift 3
+  rm -f "$F/.env"; iso git -C "$F" reset -q || grund="$grund, reset scheiterte"
+  [ "$#" -eq 0 ] || (cd "$F" && touch "$@")
   jq -n --arg cwd "$F" --arg command "$befehl" '{cwd:$cwd,tool_input:{command:$command}}' |
-    "$GUARD" >/dev/null 2>"$platz/meldung"
+    iso "$GUARD" >/dev/null 2>"$platz/meldung"
   code=$?
-  gestagt=""
   if [ "$code" -eq 0 ]; then
-    (cd "$F" && env $ISOLIERT /bin/bash -c "$befehl" >/dev/null 2>&1)
-    git -C "$F" diff --cached --name-only | grep -qx '.env' && gestagt=" — .env danach im Index"
+    (cd "$F" && iso /bin/bash -c "$befehl" >/dev/null 2>&1); lauf=$?
+    [ "$lauf" -eq 0 ] || grund="$grund, Befehl endete mit $lauf"
+    index=$(iso git -C "$F" diff --cached --name-only); rc_index=$?
+    [ "$rc_index" -eq 0 ] || grund="$grund, Index-Abfrage endete mit $rc_index"
+    printf '%s\n' "$index" | grep -qx '.env' && grund="$grund, .env danach im Index"
   fi
-  if [ "$code" -ne "$soll" ] || [ -n "$gestagt" ] || { [ "$soll" -eq 2 ] && ! grep -q BLOCKIERT "$platz/meldung"; }; then
-    echo "FEHL $name: Exit $code, erwartet $soll$gestagt"; fehl=$((fehl+1))
+  if [ "$code" -ne "$soll" ] || [ -n "$grund" ] || { [ "$soll" -eq 2 ] && ! grep -q BLOCKIERT "$platz/meldung"; }; then
+    echo "FEHL $name: Exit $code, erwartet $soll${grund:+ —${grund#,}}"; fehl=$((fehl+1))
   else echo "ok $name: Exit $code"; fi
 }
+# Gegenprobe zu N3: Ein freigegebener, aber scheiternder Befehl muss FEHL melden
+# (Subshell: der Zaehler fehl bleibt unberuehrt).
+n3=$(echt_probe 'scheiternder Commit' 0 'git commit -q -m leer')
+case "$n3" in
+  "FEHL scheiternder Commit: Exit 0, erwartet 0 — Befehl endete mit"*) echo "ok N3 scheiternder Befehl wird FEHL" ;;
+  *) echo "FEHL N3 scheiternder Befehl nicht erkannt: $n3"; fehl=$((fehl+1)) ;;
+esac
 echt_probe 'F1 git log --output vor add' 2 'git log -1 --format=%B --output=.env; git add .env'
 echt_probe 'F2 sort -o hinter git show vor add' 2 'git show HEAD:README.md | sort -o .env; git add .env'
 echt_probe 'F1/F2 Filter schreibt hinter add, dann add' 2 'git add a.md | sort -o .env; git add .env'
@@ -239,9 +260,24 @@ rm -f "$F/x"
 echt_probe '# im Dateinamen' 0 'git add notes#1.md'
 # Liegt die Datei .e#nv woertlich vor, waere eine gezielte Messung "gruen" (bash stagt
 # nur sie); zsh mit EXTENDED_GLOB stagte .env. Die breite Messung sieht .env.
-touch "$F/.e#nv" "$F/.env"
-probe '# im Wort breit gemessen (zsh: .e#nv trifft .env)' 2 "$F" 'git add .e#nv'
+echt_probe '# im Wort breit gemessen (zsh: .e#nv trifft .env)' 2 'git add .e#nv' .e#nv .env
 rm -f "$F/.env" "$F/.e#nv"
+# Mini-Fixrunde 4 (Codex @ed711bf N1, P28).
+# zsh ersetzt ein Wort mit fuehrendem = (EQUALS, Standard an) durch einen Programmpfad:
+# =.env wird mit . im PATH zu ./.env. Ziel ist ein anderer Pfad als gemessen: sperren.
+echt_probe 'N1 git add =.env' 2 'git add =.env'
+echt_probe 'N1 git add =git' 2 'git add =git'
+echt_probe 'N1 commit -- =.env' 2 'git commit -m x -- =.env'
+echt_probe 'N1 git -C =x' 2 'git -C =sub add datei'
+echt_probe 'N1 Meldung nennt =' 2 'git add =.env'
+grep -q 'fuehrendem =' "$platz/meldung" || { echo "FEHL Meldung ohne Hinweis auf ="; fehl=$((fehl+1)); }
+echt_probe 'N1 = mitten im Wort bleibt woertlich' 0 'git add a=b.md' a=b.md
+echt_probe 'N1 = in der Nachricht ist Daten' 0 'git commit -q --allow-empty -m =x'
+echt_probe 'P28 Abschnitt nur aus Umleitung' 2 'git add a.md; >/dev/null'
+echt_probe 'P28 Umleitung am add bleibt erlaubt' 0 'git add a.md 2>/dev/null'
+echt_probe 'kontext_fehler nennt den Ausweg' 2 'git -C fehlt add a.md'
+grep -q 'vorhandenen, woertlichen Verzeichnis' "$platz/meldung" \
+  || { echo "FEHL kontext_fehler ohne Ausweg"; fehl=$((fehl+1)); }
 
 echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
 [ "$fehl" -eq 0 ]

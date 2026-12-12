@@ -203,7 +203,11 @@ case "$befehl_ort" in
 esac
 
 kontext_fehler() {
-  echo "BLOCKIERT — Git-Zielkontext nicht sicher aufloesbar." >&2
+  {
+    echo "BLOCKIERT — Git-Zielkontext nicht sicher aufloesbar."
+    echo "Bitte git -C mit einem vorhandenen, woertlichen Verzeichnis eines Repos als eigenen"
+    echo "Aufruf ohne vorgeschaltete Befehle ausfuehren."
+  } >&2
   exit 2
 }
 
@@ -214,6 +218,7 @@ positivliste_sperre() {
     echo "command, cd …), ohne Quoting im Programmnamen, ohne \$, Backtick oder Klammern"
     echo "ausserhalb der Commit-Nachricht (-m/-F). In einer Zeile mit add/commit steht kein"
     echo "anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
+    echo "Kein Wort mit fuehrendem = (zsh ersetzt =name durch einen Programmpfad)."
     echo "Bitte git add/git commit als eigenen Aufruf ohne vorgeschaltete Befehle ausfuehren."
     echo "Einfache Form: git add <pfad>"
     echo "Verzeichnis per git -C <pfad>. Text, der git add/commit nur nennt, bitte in eine"
@@ -230,6 +235,7 @@ positivliste_sperre() {
 #   w = nur unquotierte sichere Zeichen   q = Anfuehrungszeichen
 #   g = unquotierter Glob (* ? [ ])       s = ( ) { } \ ` $ in Anfuehrungszeichen
 #   d = $name in doppelten Anfuehrungszeichen
+#   e = unquotiertes = am Wortanfang (zsh EQUALS: =name wird zum Programmpfad)
 #   h = Commit-Nachricht "$(cat <<'EOF' … EOF )" (Begrenzer quotiert, Text woertlich)
 # Alles andere — $ und Backtick ohne Quotes, $( ${ und Backtick in "…", $'…',
 # Klammern, Bloecke, Backslash, andere Umleitungen — ist nicht lesbar.
@@ -348,6 +354,12 @@ zerlege_zeile() {
             *) return 1 ;;   # Backtick oder kein schliessendes "
           esac
         done ;;
+      '='*)
+        # Fuehrendes = ersetzt zsh (EQUALS, Standard an) durch den Pfad des gleichnamigen
+        # Programms: =.env kann zu ./.env werden. Mitten im Wort (a=b.md) bleibt es woertlich.
+        [ "$begonnen" -eq 1 ] || { wort_beginnen; merk_dazu e; }
+        lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
+        wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
       [A-Za-z._/@+,=:%-]*)
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
         wort_beginnen; wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
@@ -374,8 +386,8 @@ OHNE_STAGE=" status diff log show rev-parse ls-files fetch remote branch tag des
 FILTER=" head tail grep wc cat sort uniq cut "
 STAGE_OPS=" && ; NL "
 
-literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_
-  case "${f[$1]}" in *d* | *h* | *s*) return 1 ;; esac
+literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_, kein =…
+  case "${f[$1]}" in *d* | *h* | *s* | *e*) return 1 ;; esac
   case "${w[$1]}" in *GIT_*) return 1 ;; esac
   return 0
 }
@@ -492,18 +504,23 @@ lies_commit() { # ab Wort j; Nachricht, Datei, Autor und Vorlage-Commit sind Dat
 # abschnitt_lesen <start> <ende> <nach_pipe> — liest einen Abschnitt.
 # Setzt a_unter (Unterbefehl, "" leer, "|filter"), a_ort, a_messart.
 abschnitt_lesen() {
-  local s=$1 e=$2 pipe=$3 i j ziel heredoc=0
+  local s=$1 e=$2 pipe=$3 i j ziel heredoc=0 umleitung=0
   w=(); f=(); mess_optionen=(); mess_pfade=()
   a_unter=""; a_ort="$befehl_ort"; a_messart=keine; mit_c=0
   for ((i = s; i < e; i++)); do
     case "${art[$i]}" in
-      r) continue ;;
+      r) umleitung=1; continue ;;
       hd) heredoc=1; continue ;;
     esac
     w+=("${tok[$i]}"); f+=("${art[$i]}")
   done
   n=${#w[@]}
-  if [ "$n" -eq 0 ]; then [ "$heredoc" -eq 0 ]; return; fi
+  if [ "$n" -eq 0 ]; then
+    # Ein Abschnitt nur aus einer Umleitung (`; >/dev/null`) ist nicht leer: Was die Shell
+    # daraus macht, haengt von ihr ab (zsh: NULLCMD). In add/commit-Zeilen sperrt er.
+    [ "$umleitung" -eq 0 ] || { a_unter='<umleitung>'; return 0; }
+    [ "$heredoc" -eq 0 ]; return
+  fi
   if [ "${w[0]}" != git ] || [ "${f[0]}" != w ]; then
     # Nur lesende Filter hinter einer Pipe; alles andere ist ein Vorsatz.
     [ "$pipe" -eq 1 ] && [ "$heredoc" -eq 0 ] && [ "${f[0]}" = w ] || return 1

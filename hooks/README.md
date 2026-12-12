@@ -90,7 +90,10 @@ schützt er gar nichts mehr.
     keine andere Schreibung (`GIT` — macOS startet es trotzdem). Vor dem Unterbefehl ist nur
     `-C <pfad>` erlaubt, wörtlich oder in Anführungszeichen ohne `$`.
   - **Argumente:** wörtlich, auch in Anführungszeichen, ohne `$`, Backtick, Backslash,
-    Klammern und ohne `GIT_`. Unquotierte Globs (`*.md`) führen zur breiten Messung.
+    Klammern, ohne `GIT_` und ohne unquotiertes `=` am Wortanfang: zsh ersetzt `=name`
+    (Option `EQUALS`, Standard an) durch den Pfad des gleichnamigen Programms, aus `=.env`
+    wird mit `.` im PATH `./.env`. `=` mitten im Wort (`a=b.md`) bleibt wörtlich, in der
+    Commit-Nachricht (`-m =x`) ist es Daten. Unquotierte Globs (`*.md`) führen zur breiten Messung.
   - **Daten:** Die Werte von `commit -m/--message`, `-F/--file`, `-c/-C` und `--author`
     gelten als Daten und werden weder entquotet noch ausgewertet — `git commit -m "Preis $5;
     GIT_DIR=x"` und `git commit -m GIT_DIR=x -- datei` sperren nicht. Ausgenommen sind
@@ -114,7 +117,10 @@ schützt er gar nichts mehr.
     `shortlog`, `push`, `pull`, `checkout`, `switch`, `merge`, `rebase`, `stash`, `restore`,
     `reset` und den Filtern `head`, `tail`, `grep`, `wc`, `cat`, `sort`, `uniq`, `cut` hinter
     einer Pipe. Sie messen nichts.
-  - **Umleitungen und Kommentare:** Erlaubt sind `2>&1`, `>&2`, `1>&2` und nach `/dev/null`.
+  - **Umleitungen und Kommentare:** Erlaubt sind `2>&1`, `>&2`, `1>&2` und nach `/dev/null`,
+    jeweils an einem Befehl. Ein Abschnitt, der nur aus einer Umleitung besteht
+    (`git add a.md; >/dev/null`), sperrt: Was die Shell daraus macht, hängt von ihr ab
+    (zsh: `NULLCMD`).
     `#` am Wortanfang beginnt einen Kommentar, der überlesen wird. Mitten im Wort
     (`notes#1.md`) gehört `#` zum Wort und führt zur breiten Messung wie ein Glob, denn zsh
     mit `EXTENDED_GLOB` liest es als Musterzeichen (`.e#nv` trifft `.env`).
@@ -145,7 +151,8 @@ schützt er gar nichts mehr.
   absolute Ziele unabhängig davon. Ein leeres `-C` lässt den Ort unverändert. Jeder
   `add`/`commit`-Abschnitt einer Zeile wird in seinem eigenen Kontext gemessen;
   Repo-Wurzel, Schutzmuster und Messungen stammen aus dem Zielrepo. Fehlende Ziele und Ziele
-  ohne Arbeitsbaum blockieren mit Exit 2 und Begründung.
+  ohne Arbeitsbaum blockieren mit Exit 2, Begründung und Ausweg (`git -C` mit einem
+  vorhandenen, wörtlichen Verzeichnis als eigener Aufruf).
 - **Expansionen ohne sichtbares `add`/`commit`** (`echo "$HOME"`, `x=$(git rev-parse HEAD)`)
   misst er breit mit `-A` im Repo aus `cwd`. Liegt `cwd` außerhalb eines Repos, blockt er
   deshalb auch solche Befehle mit Exit 2 und einer Begründung auf stderr.
@@ -160,7 +167,7 @@ schützt er gar nichts mehr.
   - Inhalte, die erst zur Laufzeit dekodiert werden (z. B. `base64 -d | sh`).
   - Sichtbar ist nur die eigene Befehlszeile, so wie sie im Werkzeug-Aufruf steht. Der
     Guard liest sie nach bash-Regeln; eine andere Shell kann einzelne Formen anders
-    auslegen (bekannt und abgefangen: `#` mitten im Wort unter zsh).
+    auslegen (bekannt und abgefangen: `#` mitten im Wort und `=` am Wortanfang unter zsh).
   - Repo-Konfiguration mit Nebenwirkung (z. B. `core.fsmonitor`) prüft der Guard nicht.
   - Groß-/Kleinschreibung und Unicode in Befehlen sind nur in den Locales der Testläufe
     belegt (lokal `de_DE.UTF-8`, CI mit der Vorgabe des Linux-Runners).
@@ -205,4 +212,6 @@ Statusmessung im selben Zielkontext. Die separaten Kontexttests führen in ihren
 kein echtes `git add` aus und prüfen nach jeder Probe, dass beide Indexe leer und keine
 Indexdateien entstanden sind. Nur eine eigene Fixture ohne `.env` führt Befehle echt aus,
 und zwar erst, nachdem der Guard sie freigegeben hat. So wird sichtbar, ob nach einem Exit 0
-eine `.env` im Index liegt.
+eine `.env` im Index liegt. Diese Fixture läuft samt Guard ohne globale und System-Konfiguration
+und ohne Vorlagen (belegt: keine Hooks, nur lokale Konfiguration). Scheitert ein freigegebener
+Befehl oder die Index-Abfrage, zählt die Probe als Fehler.

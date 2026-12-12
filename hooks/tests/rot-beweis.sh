@@ -122,6 +122,10 @@ mutante "& in add-Zeile zugelassen" "$(ersetze '^STAGE_OPS=' undop)"
 mutante "Filter vor add zugelassen" "$(ersetze 'in add [|] commit [|] ..[)] ;; [*][)] return 1' filterabschnitt | sed 's/ {print}$//') $(ersetze '^STAGE_OPS=' filterop)"
 # 17c. # mitten im Wort gezielt gemessen: unter zsh mit EXTENDED_GLOB trifft .e#nv die .env.
 mutante "# im Wort gezielt gemessen" '{sub(/merk_dazu g; wort="\$wort#"/, "wort=\"$wort#\"")} {print}'
+# 17d. Fuehrendes = gilt als sicher: zsh macht aus =.env einen Programmpfad (Codex N1 @ed711bf).
+mutante "fuehrendes = als sicher" '{sub(/\{ wort_beginnen; merk_dazu e; \}/, "{ wort_beginnen; }")} {print}'
+# 17e. Ein Abschnitt nur aus einer Umleitung gilt als leer (Codex P28 @ed711bf).
+mutante "Umleitungsabschnitt als leer" '{sub(/r\) umleitung=1; continue ;;/, "r) continue ;;")} {print}'
 # 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
 mutante "Datenargument ausgewertet" '{sub(/if \[ "\$wert" -eq 1 \]; then wert=0; continue; fi/, "if [ \"$wert\" -eq 1 ]; then wert=0; literal_ok \"$j\" || return 1; continue; fi")} {print}'
 # 19. $( und ${ in doppelten Anfuehrungszeichen gelten als harmloses $.
