@@ -31,18 +31,26 @@ jobs:
   guard:
     name: Guard-Suite und Rot-Beweis (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Rot-Beweis: je Mutante ein voller Suite-Lauf (~8 s unter Linux). Mit Fixrunde 8 sind es
+    # mehr Mutanten (auch der Pruefwerkzeuge); 10 Minuten reichten an d39726f knapp (6:40).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
+      # Die Kontextproben fuehren freigegebene Befehle zusaetzlich unter zsh -f aus
+      # (Fixrunde 6, M5). Ohne zsh melden sie "uebersprungen" statt still gruen.
+      - name: zsh bereitstellen
+        run: command -v zsh || { sudo apt-get update -qq && sudo apt-get install -y -qq zsh; }
+
       - name: Werkzeugstand
         run: |
           bash --version | head -n 1
           git --version
           jq --version
+          zsh --version
 
       - name: Guard-Testsuite
         run: hooks/tests/test-guard.sh
