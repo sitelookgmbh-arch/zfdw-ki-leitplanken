@@ -115,15 +115,19 @@ schützt er gar nichts mehr.
     Anführungszeichen sind zulässig, wenn ihr Inhalt keines dieser Zeichen enthält. Damit
     gibt es keine Parameter-, Befehls- oder Arithmetikexpansion und kein `"$@"`, das zu
     mehreren Argumenten wird: Mit den Positionsparametern `x -a` wird aus
-    `git commit -m "$@"` ein `git commit -m x -a`. Einzige Ausnahme ist die Here-Document-Form
-    unten. Ausweg für Nachrichten mit `$`: `git commit -m 'Preis $5'`.
+    `git commit -m "$@"` ein `git commit -m x -a`. Eine Ausnahme gibt es nicht, auch nicht
+    für `-m "$(cat <<'EOF' … EOF )"` (seit Fixrunde 8, R-H1: Die frühere Ausnahme befreite
+    das ganze zusammengesetzte Wort, `"$(cat …)""$@"` wurde zu `-m xx -a`). Ausweg für
+    Nachrichten mit `$`: `git commit -m 'Preis $5'`; mehrzeilig über stdin, siehe unten.
   - **Übrige Argumente:** wörtlich, ohne Klammern und ohne `GIT_`. Eine Option ohne ihren
     Wert am Zeilenende (`git commit -m`) sperrt.
   - **Daten:** Die Werte von `commit -m/--message`, `-c/-C` und `--author` gelten als Daten,
     `git commit -m 'GIT_DIR=x'` und `git commit -m GIT_DIR=x -- datei` sperren nicht. Es gilt
     die Expansionsregel oben, dazu keine unquotierten Globs (siehe oben).
-  - **Nachricht aus einem Here-Document (Positivliste):** Erlaubt sind genau
-    `-m "$(cat <<'WORT' … WORT )"` und `-F - <<'WORT'` (auch `--file=-`). `WORT` besteht nur
+  - **Nachricht aus einem Here-Document (Positivliste):** Erlaubt ist genau
+    `-F - <<'WORT'` (auch `--file=-`): Der Text erreicht git über stdin und wird nie zu
+    Argumenten, auch nicht unter `zsh -f` (Probe: `"$@"` und `$(…)` im Text kommen wörtlich
+    an, git sieht genau `commit -F -`). `-m "$(cat <<'WORT' … )"` sperrt. `WORT` besteht nur
     aus `A-Z` und `_`, steht in einfachen Anführungszeichen direkt hinter `<<`, danach folgt
     ein Leerzeichen, ein Tab oder das Zeilenende. Der Text endet an der **ersten** Zeile, die
     genau `WORT` ist. Alles andere sperrt: `<<'EOF'#x` (für die Shell ist `EOF#x` der
@@ -188,8 +192,11 @@ schützt er gar nichts mehr.
     (`git add 'a=b.md'`); `:/` als `git add -A` schreiben.
   - Globs vor `--`: `git add *.md`, `git commit -m wip*`. Ausweg: `git add -- *.md`, die
     Nachricht quotieren.
-  - Here-Documents außerhalb der beiden Formen (`<<EOF`, `<<'eof'`, `<< 'EOF'`), Nachricht
-    aus einer Datei (`-F datei`, `-t vorlage`) und interaktive Commits.
+  - Commit-Nachricht per `-m "$(cat <<'EOF' … EOF )"`, wie sie Assistenten oft schreiben
+    (seit Fixrunde 8, Grenze mit Ausweg). Ausweg: `git commit -F - <<'EOF'` mit dem Text
+    darunter und `EOF` als letzter Zeile; der Text kommt über stdin, nicht als Argument.
+  - Here-Documents außerhalb der Form `-F - <<'WORT'` (`<<EOF`, `<<'eof'`, `<< 'EOF'`),
+    Nachricht aus einer Datei (`-F datei`, `-t vorlage`) und interaktive Commits.
 - **Reichweite des Git-Kontexts:** Wörtliche `-C` werden nacheinander aufgelöst,
   relative Ziele jeweils physisch vom vorherigen Verzeichnis aus (auch bei Symlinks und `..`),
   absolute Ziele unabhängig davon. Ein leeres `-C` lässt den Ort unverändert. Jeder

@@ -11,8 +11,10 @@
 #
 # Positivliste (fail-closed): Gemessen wird nur die einfache Form
 #   git [-C <pfad>] add|commit …
-# ohne Vorsatz, ohne Quoting im Programmwort, ohne Variablen und Substitutionen
-# ausserhalb der Commit-Nachricht. Eine Zeile mit add/commit besteht nur aus
+# ohne Vorsatz, ohne Quoting im Programmwort; $, Backtick, Backslash und ! nur in
+# einfachen Anfuehrungszeichen, in JEDEM Wort, auch in der Commit-Nachricht. Eine
+# mehrzeilige Nachricht geht nur ueber git commit -F - <<'WORT' … WORT: Der Text
+# erreicht git ueber stdin und wird nie zu Argumenten. Eine Zeile mit add/commit besteht nur aus
 # solchen Abschnitten, verbunden mit &&, ; oder Zeilenumbruch — kein anderer
 # Befehl davor oder danach, kein &, | oder ||. Jede andere Zeile, die git und
 # add/commit nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist
@@ -176,7 +178,13 @@ if [ "$modus" = staged ]; then
   cd "$repo_wurzel" || messfehler "Wechsel in die Repo-Wurzel"
   # NUL-getrennt: Pfade mit Zeilenumbruch bleiben ein Pfad.
   liste=$(mktemp "${TMPDIR:-/tmp}/guard-staged.XXXXXX") || messfehler "Temp-Datei"
-  git diff --cached --name-only -z --diff-filter=ACMR >"$liste" 2>/dev/null \
+  # Diff-Filter (git-diff(1)): alles, was mit Inhalt im Commit landet.
+  #   A hinzugefuegt, C kopiert, M geaendert, R umbenannt (neuer Name),
+  #   T Typwechsel (Symlink -> Datei mit Geheimnis, R-H2), U unaufgeloest (git verweigert
+  #   den Commit zwar, fail-closed trotzdem), X unbekannt und B Paarung gebrochen
+  #   (nur mit -B; fail-closed aufgenommen).
+  # Ausgelassen nur D (geloescht): Eine Loeschung bringt keinen Inhalt in den Commit.
+  git diff --cached --name-only -z --diff-filter=ACMRTUXB >"$liste" 2>/dev/null \
     || { rm -f "$liste"; messfehler "git diff --cached"; }
   kand=()
   while IFS= read -r -d '' pfad; do kand+=("$pfad"); done <"$liste"
@@ -245,15 +253,18 @@ positivliste_sperre() {
   {
     echo "BLOCKIERT — Befehl mit git add/commit ist kein einfacher git-Befehl."
     echo "Gemessen wird nur: git [-C <pfad>] add|commit … — ohne Vorsatz (VAR=…, env,"
-    echo "command, cd …), ohne Quoting im Programmnamen, ohne \$, Backtick oder Klammern"
-    echo "ausserhalb der Commit-Nachricht (-m/-F). In einer Zeile mit add/commit steht kein"
-    echo "anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
+    echo "command, cd …), ohne Quoting im Programmnamen. In einer Zeile mit add/commit steht"
+    echo "kein anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
+    echo "\$, Backtick, Backslash und ! nur in einfachen Anfuehrungszeichen, in jedem Wort,"
+    echo "auch in der Commit-Nachricht: git commit -m 'Preis \$5'."
     echo "Pfade (auch bei -C) nur aus A-Z a-z 0-9 . _ / + @ , - und den Globs * ? [ ],"
     echo "oder ganz in EINEM Paar einfacher Anfuehrungszeichen: git add 'a=b.md'."
-    echo "Globs nur hinter --: git add -- *.md. Commit-Nachricht aus Datei nur als -F - mit"
-    echo "Here-Document <<'EOF' (Begrenzer A-Z und _); kein -t/--template, kein --interactive/--patch."
-    echo "\$, Backtick, Backslash und ! nur in einfachen Anfuehrungszeichen, auch in der"
-    echo "Commit-Nachricht: git commit -m 'Preis \$5'."
+    echo "Globs nur hinter --: git add -- *.md. Kein -t/--template, kein --interactive/--patch."
+    echo "Mehrzeilige Nachricht nur ueber stdin, nicht per -m \"\$(cat <<'EOF' …)\":"
+    echo "  git commit -F - <<'EOF'"
+    echo "  Titel"
+    echo "  EOF"
+    echo "(Begrenzer aus A-Z und _, quotiert)."
     echo "Bitte git add/git commit als eigenen Aufruf ohne vorgeschaltete Befehle ausfuehren."
     echo "Einfache Form: git add <pfad>"
     echo "Verzeichnis per git -C <pfad>. Text, der git add/commit nur nennt, bitte in eine"
@@ -272,14 +283,14 @@ positivliste_sperre() {
 #   d = $name in doppelten Anfuehrungszeichen
 # Zu jedem Wort steht zusaetzlich seine Rohform (roh_t), so wie es in der Zeile steht.
 # Pfadwoerter prueft pfad_zeichen_ok auf dieser Rohform (Zeichen-Positivliste).
-#   h = Commit-Nachricht "$(cat <<'EOF' … EOF )" (Begrenzer quotiert, Text woertlich)
 # Alles andere — $ und Backtick ohne Quotes, $( ${ und Backtick in "…", $'…',
-# Klammern, Bloecke, Backslash, andere Umleitungen — ist nicht lesbar.
+# Klammern, Bloecke, Backslash, andere Umleitungen — ist nicht lesbar. Eine Ausnahme
+# fuer -m "$(cat <<'EOF' … )" gibt es nicht mehr (R-H1, Fixrunde 8): Sie befreite das
+# ganze zusammengesetzte Wort, "$(cat …)""$@" wurde zu mehreren Argumenten.
 UMLEITUNGEN="2>&1 1>&2 >&2 &>/dev/null 1>/dev/null 2>/dev/null >/dev/null"
 DQ_HALT='["\\$`]'
 SONDER_MUSTER='*[$`(){}\\]*'
 KLAMMER_MUSTER='*[(){}]*'
-HEREDOC_KOPF='"$(cat <<'"'"
 # Begrenzer von Here-Documents: nur Grossbuchstaben und _ (ausgeschrieben, ohne Bereiche).
 HD_ZEICHEN='ABCDEFGHIJKLMNOPQRSTUVWXYZ_'
 
@@ -312,21 +323,6 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
       hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); unq_t+=(""); aq_t+=(""); rest="${teil#"$d'"}"; return 0 ;;
   esac
   return 1
-}
-
-heredoc_cat() { # "$(cat <<'D' … D )" als Ganzes; Text bis zur ersten Zeile D
-  local t d nach
-  t="${rest#"$HEREDOC_KOPF"}"
-  d="${t%%\'*}"
-  case "$d" in '' | *[!$HD_ZEICHEN]*) return 1 ;; esac
-  t="${t#"$d"}"
-  case "$t" in "'"$'\n'*) t="${t:1}" ;; *) return 1 ;; esac
-  # Die Shell beendet den Text an der ERSTEN Zeile, die genau D ist.
-  case "$t" in *$'\n'"$d"$'\n'*) nach="${t#*$'\n'"$d"$'\n'}" ;; *) return 1 ;; esac
-  while :; do case "$nach" in [' '$'\t']*) nach="${nach:1}" ;; *) break ;; esac; done
-  case "$nach" in ')"'*) rest="${nach:2}" ;; *) return 1 ;; esac
-  merk_dazu h; wort="$wort<heredoc>"
-  return 0
 }
 
 zerlege_zeile() {
@@ -382,10 +378,6 @@ zerlege_zeile() {
         wort="$wort$lauf"; rest="${rest:1}"; rest="${rest#*\'}" ;;
       '"'*)
         wort_beginnen; merk_dazu q
-        if [ "${rest:0:${#HEREDOC_KOPF}}" = "$HEREDOC_KOPF" ]; then
-          heredoc_cat || return 1
-          continue
-        fi
         rest="${rest:1}"
         while :; do
           lauf="${rest%%$DQ_HALT*}"
@@ -429,7 +421,7 @@ FILTER=" head tail grep wc cat sort uniq cut "
 STAGE_OPS=" && ; NL "
 
 literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_
-  case "${f[$1]}" in *d* | *h* | *s*) return 1 ;; esac
+  case "${f[$1]}" in *d* | *s*) return 1 ;; esac
   case "${w[$1]}" in *GIT_*) return 1 ;; esac
   return 0
 }
@@ -468,12 +460,11 @@ pfad_zeichen_ok() {
 # expansion_frei_alle — fuer JEDES Wort des Abschnitts (Programmwort, Option, Datenwert,
 # Pfad, -C-Ziel): $, Backtick, Backslash und ! nur innerhalb einfacher Quotes (N-H1,
 # Ebenenwechsel). Damit gibt es keine Parameter-, Befehls- oder Arithmetikexpansion
-# und kein "$@" mehr, das zu mehreren Argumenten wird. Ausgenommen ist nur das Wort
-# der zugelassenen Here-Document-Form "$(cat <<'WORT' … )" (Merkmal h).
+# und kein "$@" mehr, das zu mehreren Argumenten wird. Ohne Ausnahme (R-H1): Text mit
+# Sonderzeichen kommt per -F - <<'WORT' ueber stdin, nie als Argument.
 expansion_frei_alle() {
   local i
   for ((i = 0; i < n; i++)); do
-    case "${f[$i]}" in *h*) continue ;; esac
     case "${aqv[$i]}" in *'$'* | *'`'* | *'\'* | *'!'*) return 1 ;; esac
   done
   return 0

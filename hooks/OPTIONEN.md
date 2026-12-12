@@ -29,8 +29,8 @@ hier geprüft und eingetragen ist.
 
 | Option | Guard | Begründung |
 |---|---|---|
-| `-m`/`--message`, `-c`/`--reedit-message`, `-C`/`--reuse-message`, `--author`, `--date`, `--fixup`, `--squash`, `--trailer`, `--cleanup` | zugelassen | Daten oder Commit-Verweis, kein Pfad; Expansionsregel gilt, keine unquotierten Globs |
-| `-F`/`--file` | nur `-F -`/`--file=-` mit Here-Document im selben Abschnitt | eine Datei trüge ihren Inhalt in die Nachricht; ohne Here-Document käme die Nachricht von einer unbekannten Standardeingabe |
+| `-m`/`--message`, `-c`/`--reedit-message`, `-C`/`--reuse-message`, `--author`, `--date`, `--fixup`, `--squash`, `--trailer`, `--cleanup` | zugelassen | Daten oder Commit-Verweis, kein Pfad; Expansionsregel gilt ohne Ausnahme, keine unquotierten Globs. `-m "$(cat <<'EOF' … )"` sperrt (bewusster Fehlalarm, Ausweg `-F -`) |
+| `-F`/`--file` | nur `-F -`/`--file=-` mit Here-Document `<<'WORT'` im selben Abschnitt | einziger Weg für mehrzeilige Nachrichten: der Text kommt über stdin, nie als Argument; eine Datei trüge ihren Inhalt in die Nachricht; ohne Here-Document käme die Nachricht von einer unbekannten Standardeingabe |
 | `-t`/`--template` | sperrt | Dateiinhalt als Nachrichtenvorlage |
 | `-a`/`--all` | zugelassen | gemessen mit `-u` |
 | `-i`/`--include`, `-o`/`--only`, Pfade | zugelassen | gemessen gezielt mit `-u` |
@@ -47,4 +47,6 @@ hier geprüft und eingetragen ist.
 
 `-F`/`--file`, `-t`/`--template` und `--pathspec-from-file` (bei beiden Befehlen). Zugelassen
 ist davon nur `-F -`/`--file=-`, und nur zusammen mit einem Here-Document in der
-zugelassenen Form; die Nachricht kommt dann aus der Befehlszeile, die der Guard selbst liest.
+zugelassenen Form; die Nachricht kommt dann aus der Befehlszeile, die der Guard selbst liest,
+und erreicht git über stdin. Seit Fixrunde 8 ist das auch der einzige Weg für eine
+mehrzeilige Nachricht: Die frühere Ausnahme `-m "$(cat <<'WORT' … )"` entfällt (R-H1).

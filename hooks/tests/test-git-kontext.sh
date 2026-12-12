@@ -16,8 +16,15 @@ printf '.geschuetzte-pfade\next\n' > "$platz/start/.git/info/exclude"
 printf '.env\nziel.dat\n' > "$platz/ziel/.geschuetzte-pfade"
 touch "$platz/ziel/.env" "$platz/ziel/ziel.dat" "$platz/ziel/start.dat"
 fehl=0
+# index_unberuehrt REPO — leer, wenn REPO keinen Index hat und ls-files nichts liefert.
+# Scheitert die Abfrage (Exit 128), ist das ein Grund, kein "leer" (R-M1).
+index_unberuehrt() {
+  local stand
+  stand=$(git -C "$1" ls-files --stage 2>/dev/null) || { echo "Index-Abfrage scheiterte"; return; }
+  if [ -n "$stand" ] || [ -e "$1/.git/index" ]; then echo "veraendert"; fi
+}
 probe() {
-  local name="$1" soll="$2" ort="$3" befehl="$4" code index
+  local name="$1" soll="$2" ort="$3" befehl="$4" code index grund
   jq -n --arg cwd "$ort" --arg command "$befehl" '{cwd:$cwd,tool_input:{command:$command}}' |
     "$GUARD" >/dev/null 2>"$platz/meldung"
   code=$?
@@ -25,11 +32,16 @@ probe() {
     echo "FEHL $name: Exit $code, erwartet $soll"; fehl=$((fehl+1))
   else echo "ok $name: Exit $code"; fi
   for index in start ziel; do
-    if [ -n "$(git -C "$platz/$index" ls-files --stage)" ] || [ -e "$platz/$index/.git/index" ]; then
-      echo "FEHL Index $index veraendert"; fehl=$((fehl+1))
-    fi
+    grund=$(index_unberuehrt "$platz/$index")
+    if [ -n "$grund" ]; then echo "FEHL Index $index: $grund"; fehl=$((fehl+1)); fi
   done
 }
+# R-M1 Gegenprobe: Ein Ort ohne Repo laesst ls-files mit Exit 128 scheitern. Frueher
+# lieferte die Abfrage dann nichts, und "kein Index" galt als unberuehrt.
+mkdir -p "$platz/kein-index-repo"
+grund=$(GIT_CEILING_DIRECTORIES="$platz" index_unberuehrt "$platz/kein-index-repo")
+if [ "$grund" = "Index-Abfrage scheiterte" ]; then echo "ok R-M1 ls-files Exit 128 ergibt FEHL-Grund"
+else echo "FEHL R-M1 ls-files Exit 128 nicht erkannt: '${grund}'"; fehl=$((fehl+1)); fi
 probe 'fremdes Repo .env' "${ALT_ERWARTET:-2}" "$platz/start" "git -C '$platz/ziel' add .env"
 probe 'direkt .env' 2 "$platz/ziel" 'git add .env'
 if [ "${NUR_ROTPROBE:-0}" = 1 ]; then
@@ -157,13 +169,17 @@ probe 'Nachricht, dann fehlender Pfad (sperrt)' 2 "$platz/start" "git commit -m 
 grep -q 'Messung gescheitert (Trockenlauf)' "$platz/meldung" \
   || { echo "FEHL fehlender Pfad ohne Grund Trockenlauf"; fehl=$((fehl+1)); }
 probe 'AK2 -C Unterordner' 0 "$platz/ziel" 'git -C sub add .'
-# Was die Positivliste erlaubt.
-probe 'Nachricht per cat-Here-Document' 0 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
+# Fixrunde 8 (R-H1): -m "$(cat <<'EOF' … )" ist keine Ausnahme mehr (bewusster Fehlalarm);
+# die Meldung nennt den Ausweg -F -.
+probe 'R-H1 Nachricht per cat-Here-Document (Fehlalarm)' 2 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
 Titel (Klammer) \"Zitat\" \$HOME \`x\` GIT_DIR=x
 
 Co-Authored-By: Beispiel <b@example.invalid>
 EOF
 )\""
+grep -qF "git commit -F - <<'EOF'" "$platz/meldung" \
+  || { echo "FEHL R-H1 Meldung ohne Ausweg -F -"; fehl=$((fehl+1)); }
+# Was die Positivliste erlaubt.
 probe 'Nachricht per -F - und Here-Document' 0 "$platz/ziel" "git commit -q -F - <<'EOF'
 Text \$(nicht ausgefuehrt) GIT_DIR=x
 EOF"
@@ -179,6 +195,12 @@ EOF
 git add .env
 EOF
 )\""
+# Dasselbe mit -F -: Der Text endet an der ERSTEN Zeile EOF, git add .env liefe danach.
+probe 'Here-Document -F -: Code nach erstem Begrenzer' 2 "$platz/ziel" "git commit -q -F - <<'EOF'
+x
+EOF
+git add .env
+EOF"
 probe 'Here-Document ohne quotierten Begrenzer' 2 "$platz/ziel" 'git commit -m "$(cat <<EOF
 $(git add .env)
 EOF
@@ -270,6 +292,24 @@ zsh_uebersprungen=0
 #   PROBE_ZSH_GRUND     dazu der erwartete Text in stderr (N-L2: Ausnahme nur mit Grund)
 #   PROBE_ARGS          Positionsparameter der Shell ("$@" im Befehl), durch Leerzeichen getrennt
 PROBE_VORBEREITUNG=""; PROBE_PATH_PUNKT=0; PROBE_ZSH_RC=0; PROBE_ZSH_GRUND=""; PROBE_ARGS=""
+# vorbereiten VERZ TEXT — fuehrt den Shell-Text der Vorbereitung in VERZ aus, git-seitig
+# isoliert wie alle Fixture-Aufrufe (R-M3): Die ganze Shell laeuft unter iso, also auch
+# jedes git darin (git add -N .env). Frueher lief der Text per eval ohne iso.
+vorbereiten() { (cd "$1" && iso /bin/bash -c "$2"); }
+# R-M3 Isolationskontrolle fuer diesen Pfad: Eine globale Konfiguration der Umgebung
+# (Marker) darf in der Vorbereitung nicht ankommen; jede Zeile stammt aus file:.git/config.
+printf '[probe]\n\tmarker = 1\n' > "$platz/global-marker"
+vorb=$(export GIT_CONFIG_GLOBAL="$platz/global-marker"; vorbereiten "$F" 'git config --show-origin --list'); vorb_rc=$?
+if [ "$vorb_rc" -eq 0 ] && [ -n "$vorb" ] \
+   && printf '%s\n' "$vorb" | awk -F'\t' '$1 != "file:.git/config" { fremd = 1 } END { exit fremd }'; then
+  echo "ok R-M3 Vorbereitung isoliert: nur file:.git/config, kein globaler Marker"
+else echo "FEHL R-M3 Vorbereitung nicht isoliert (Exit $vorb_rc): $(printf '%s' "$vorb" | tr '\n\t' '; ')"; fehl=$((fehl+1)); fi
+# Gegenprobe: Ohne iso kommt der Marker an. Sonst bewiese die Kontrolle oben nichts.
+ohne_iso=$(export GIT_CONFIG_GLOBAL="$platz/global-marker"; cd "$F" && git config --show-origin --list 2>&1)
+case "$ohne_iso" in
+  *probe.marker=1*) echo "ok R-M3 Gegenprobe: ohne iso kommt der Marker an" ;;
+  *) echo "FEHL R-M3 Gegenprobe: Marker kommt auch ohne iso nicht an"; fehl=$((fehl+1)) ;;
+esac
 lauf_in() { # VERZ BEFEHL ETIKETT SHELL [OPTION…] — fuehrt aus, stderr in $platz/lauf-ETIKETT.err
   local verz="$1" befehl="$2" etikett="$3" pfad="$PATH"
   shift 3
@@ -289,10 +329,17 @@ index_pruefen() {
   if iso git -C "$1" ls-files -z >"$liste"; then
     env_in_liste "$liste" && grund="$grund, $2 .env danach im Index"
   else grund="$grund, $2 Index-Abfrage scheiterte"; fi
-  if iso git -C "$1" rev-parse -q --verify HEAD >/dev/null; then
+  # HEAD: Exit 0 = vorhanden, pruefen. "Kein HEAD" nur bei Exit 1 (rev-parse -q --verify)
+  # UND symbolischem HEAD auf einen noch leeren Branch; jeder andere Fehler, auch Exit 128,
+  # ist ein Grund (R-M1). Frueher galt jeder Fehlschlag als "kein HEAD".
+  local rc=0
+  iso git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
     if iso git -C "$1" ls-tree -r -z --name-only HEAD >"$liste"; then
       env_in_liste "$liste" && grund="$grund, $2 .env danach in HEAD"
     else grund="$grund, $2 HEAD-Abfrage scheiterte"; fi
+  elif [ "$rc" -ne 1 ] || ! iso git -C "$1" symbolic-ref -q HEAD >/dev/null 2>&1; then
+    grund="$grund, $2 HEAD-Pruefung scheiterte (Exit $rc)"
   fi
 }
 echt_probe() {
@@ -302,7 +349,7 @@ echt_probe() {
   iso git -C "$F" reset -q || grund="$grund, reset scheiterte"
   [ "$#" -eq 0 ] || (cd "$F" && touch -- "$@") || grund="$grund, touch scheiterte"
   if [ -n "$PROBE_VORBEREITUNG" ]; then
-    (cd "$F" && eval "$PROBE_VORBEREITUNG") || grund="$grund, Vorbereitung scheiterte"
+    vorbereiten "$F" "$PROBE_VORBEREITUNG" >/dev/null || grund="$grund, Vorbereitung scheiterte"
   fi
   jq -n --arg cwd "$F" --arg command "$befehl" '{cwd:$cwd,tool_input:{command:$command}}' |
     iso "$GUARD" >/dev/null 2>"$platz/meldung"
@@ -595,6 +642,77 @@ else
     || { echo "FEHL N-M4 Meldung ohne Grund"; fehl=$((fehl+1)); }
   chmod 644 "$M4/.geschuetzte-pfade"
 fi
+
+# --- Fixrunde 8: Codex-Vollpruefung @d39726f ---
+# R-H1 (AK1): Das Here-Document-Wort war ganz befreit; mit "$@" (Positionsparameter x -a)
+# wurde daraus -m xx -a, die verfolgte .env (intent-to-add) landete im Commit. Gaebe der
+# Guard frei, laeuft der Befehl unter bash UND zsh -f, und index_pruefen meldet .env in HEAD.
+PROBE_VORBEREITUNG="printf 'GEHEIM=1\n' > .env && git add -N .env"
+PROBE_ARGS="x -a"
+echt_probe 'R-H1 Here-Document plus "$@"' 2 "git commit -q -m \"\$(cat <<'EOF'
+x
+EOF
+)\"\"\$@\""
+echt_probe 'R-H1 -m mit cat-Here-Document allein' 2 "git commit -q --allow-empty -m \"\$(cat <<'EOF'
+Titel
+EOF
+)\""
+grep -qF "git commit -F - <<'EOF'" "$platz/meldung" \
+  || { echo "FEHL R-H1 Meldung nennt -F - nicht"; fehl=$((fehl+1)); }
+# Ausweg -F -: frei, und der Text wird nie zu Argumenten (Annahme des Auftrags, hier belegt).
+# Positionsparameter x -a, im Text "$@" und $(…). Kaeme -a als Argument an, laege die
+# geaenderte, verfolgte README.md im Commit. Ausgefuehrt unter bash UND zsh -f, je in einer
+# Kopie der Fixture; danach muss README.md noch geaendert sein und der Text woertlich in der
+# Nachricht stehen.
+befehl_f="git commit -q --allow-empty -F - <<'EOF'
+Titel \"\$@\" \$(echo y)
+EOF"
+probe 'R-H1 Ausweg -F - mit "$@" im Text (Guard)' 0 "$F" "$befehl_f"
+PROBE_ARGS="x -a"
+for shell in /bin/bash "$ZSH"; do
+  [ -n "$shell" ] || { echo "uebersprungen: R-H1 -F - unter zsh (zsh fehlt)"; continue; }
+  A="$platz/fminus"; rm -rf "$A" && cp -R "$F" "$A" && printf 'neu\n' >> "$A/README.md" \
+    || fixture_fehl "Kopie fuer -F - ($shell)"
+  if [ "$shell" = /bin/bash ]; then lauf_in "$A" "$befehl_f" fminus /bin/bash; else lauf_in "$A" "$befehl_f" fminus "$shell" -f; fi
+  lauf=$?
+  nachricht=$(iso git -C "$A" log -1 --format=%B 2>&1)
+  iso git -C "$A" diff --quiet HEAD -- README.md; readme=$?
+  if [ "$lauf" -eq 0 ] && [ "$nachricht" = 'Titel "$@" $(echo y)' ] && [ "$readme" -eq 1 ]; then
+    echo "ok R-H1 -F - unter ${shell##*/}: Text woertlich, kein -a angekommen"
+  else echo "FEHL R-H1 -F - unter ${shell##*/}: Exit $lauf, README-Diff $readme, Nachricht '$nachricht'"; fehl=$((fehl+1)); fi
+  rm -rf "$A"
+done
+PROBE_ARGS=""
+# R-H2 (AK2): --staged mit Typwechsel. In HEAD ist .env ein Symlink, im Index eine
+# regulaere Datei mit Geheimnis (Status T). --diff-filter=ACMR liess sie aus.
+T2="$platz/typwechsel"
+iso git init -q --template= "$T2" && printf '.env\n' > "$T2/.geschuetzte-pfade" \
+  && ln -s README.md "$T2/.env" && iso git -C "$T2" add .env .geschuetzte-pfade \
+  && iso git -C "$T2" commit -q -m symlink && rm "$T2/.env" && printf 'GEHEIM=1\n' > "$T2/.env" \
+  && iso git -C "$T2" add .env || fixture_fehl 'Typwechsel-Repo'
+status_t=$(iso git -C "$T2" diff --cached --name-status 2>&1)
+[ "$status_t" = "T	.env" ] || fixture_fehl "Typwechsel nicht hergestellt: $status_t"
+(cd "$T2" && iso "$GUARD" --staged >/dev/null 2>"$platz/meldung"); code=$?
+if [ "$code" -eq 2 ] && grep -q 'geschuetzte Datei im Index' "$platz/meldung"; then
+  echo "ok R-H2 --staged mit Typwechsel (Symlink -> Datei): Exit 2"
+else echo "FEHL R-H2 --staged mit Typwechsel: Exit $code, erwartet 2"; fehl=$((fehl+1)); fi
+# R-M1 (AK3): HEAD-Pruefung. Ein simulierter Exit 128 von rev-parse ist ein Grund ...
+# (Ersatz fuer iso; bash 3.2 liest case-Muster mit ) in $( ) nicht, daher eigene Funktion.)
+iso_rev_parse_128() {
+  case " $* " in *" rev-parse "*) return 128 ;; esac
+  env $ISOLIERT "$@"
+}
+grund=$(iso() { iso_rev_parse_128 "$@"; }; grund=""; index_pruefen "$W1" probe; printf '%s' "$grund")
+case "$grund" in
+  *"HEAD-Pruefung scheiterte (Exit 128)"*) echo "ok R-M1 rev-parse Exit 128 ergibt FEHL-Grund" ;;
+  *) echo "FEHL R-M1 rev-parse Exit 128 nicht erkannt: '$grund'"; fehl=$((fehl+1)) ;;
+esac
+# ... "kein HEAD" (Repo ohne Commit) dagegen nicht.
+W0="$platz/ohne-commit"
+iso git init -q --template= "$W0" || fixture_fehl 'Repo ohne Commit'
+grund=""; index_pruefen "$W0" probe
+[ -z "$grund" ] && echo "ok R-M1 kein HEAD ist kein Fehler" \
+  || { echo "FEHL R-M1 kein HEAD als Fehler gemeldet: $grund"; fehl=$((fehl+1)); }
 
 # zsh-Laeufe sichtbar machen (M5).
 if [ -n "$ZSH" ]; then echo "ok zsh-Laeufe aktiv: $ZSH ($("$ZSH" --version 2>/dev/null))"
