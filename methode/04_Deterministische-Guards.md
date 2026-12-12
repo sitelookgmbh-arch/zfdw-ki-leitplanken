@@ -75,14 +75,14 @@ Skript, das selbst `git` aufruft, laufen an ihm vorbei. Und ein Guard auf `git a
 Hinzufügen, nicht das Hinausgehen: `git push` bereits verfolgter Dateien, Kopieren, Hochladen oder
 ein Netzwerkaufruf sind andere Wege. Daraus folgt eine Staffel statt eines Schutzes: Werkzeug-Hook
 vor dem Befehl, git pre-commit-Hook vor dem Commit (greift bei `git commit` und, mit pre-merge-commit, bei
-automatischen Merges, nicht bei Cherry-Pick oder Rebase ohne Konflikt; mit `--no-verify`
+automatischen Merges, nicht bei Cherry-Pick oder Rebase ohne Konflikt oder `git commit-tree`; mit `--no-verify`
 umgehbar), serverseitige Prüfung vor dem entfernten Repo (Secret-Scanner in CI, Branch-Schutz).
 Wer mit einem Guard wirbt, nennt, welche Stufe er abdeckt.
 
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
 | **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
-| **2 pre-commit** (Guard `--staged` + Secret-Scanner; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt (lösen keinen Hook aus); Inhalte ohne bekanntes Muster | `--no-verify` | Schicht 3 |
+| **2 pre-commit** (Guard `--staged` + Secret-Scanner; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt sowie `git commit-tree` (lösen weder pre-commit noch pre-merge-commit aus); Inhalte ohne bekanntes Muster | `--no-verify` | Schicht 3 |
 | **3 Server** (Scanner als Pflicht-Check, Push Protection, Branch-Schutz) | Commits vor dem Merge samt Merge-Diffs, egal mit welchem Werkzeug entstanden | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
 
 Die Vorlagen dazu, die Belege je Zelle und die Quellen stehen in

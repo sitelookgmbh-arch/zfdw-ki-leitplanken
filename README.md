@@ -115,8 +115,8 @@ drei das Risiko; eine Sperre gegen jeden Datenabfluss ist keine davon:
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
 | **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
-| **2 pre-commit** (Guard `--staged` + gitleaks; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt (lösen keinen Hook aus); Inhalte ohne bekanntes Muster | `--no-verify`; `LEITPLANKEN_SCANNER=optional` (nur Scanner bzw. Pfadregeln, mit Warnung) | Schicht 3 |
-| **3 Server** (CI-Check `secret-scan`, Push Protection, Branch-Schutz) | Commits in PRs und auf `main` samt Merge-Diffs, egal mit welchem Werkzeug entstanden; bei fehlender Basis die ganze Historie | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
+| **2 pre-commit** (Guard `--staged` + gitleaks; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt sowie `git commit-tree` (lösen weder pre-commit noch pre-merge-commit aus); Inhalte ohne bekanntes Muster | `--no-verify`; `LEITPLANKEN_SCANNER=optional` (nur Scanner bzw. Pfadregeln, mit Warnung) | Schicht 3 |
+| **3 Server** (CI-Check `secret-scan`, Push Protection, Branch-Schutz) | Commits in PRs und auf `main` samt Merge-Diffs, egal mit welchem Werkzeug entstanden; bei fehlender Basis die ganze Historie (nur im vollständigen Klon, ein flacher bricht ab) | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
 
 Einzelheiten, Belege und Quellen: [hooks/README.md — Drei Schichten](hooks/README.md#drei-schichten).
 
@@ -189,7 +189,7 @@ cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/h
 
 Der pre-commit-Hook prüft den Index statt eines Befehls (`guard-geschuetzte-daten.sh --staged`)
 und greift damit unabhängig davon, wer `git commit` aufruft. Cherry-Pick und Rebase ohne Konflikt
-lösen ihn nicht aus, und er ist mit `--no-verify` umgehbar —
+sowie `git commit-tree` lösen ihn nicht aus, und er ist mit `--no-verify` umgehbar —
 deshalb ergänzt er den Werkzeug-Hook, statt ihn zu ersetzen: Der eine greift vor dem Befehl, der
 andere, bevor etwas Geschichte wird.
 

@@ -77,8 +77,8 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
 | **1 Werkzeug-Guard** (`PreToolUse`, `guard-geschuetzte-daten.sh`) | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden, gemessen per Trockenlauf | Befehle außerhalb des Assistenten-Werkzeugs; eine schon gestagte Datei bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Befehl im Terminal oder in einem Skript | Schicht 2 |
-| **2 pre-commit** (`pre-commit.vorlage`: Guard `--staged`, dann gitleaks; dazu `pre-merge-commit.vorlage`) | lokale Commits über `git commit` und Merges, die Git ohne Konflikt selbst abschließt (beides getestet): geschützte Pfade im Index und Inhaltsmuster wie Tokens und Schlüssel | Commits ohne installierte Hooks; Wege, die keinen dieser beiden Hooks auslösen: Cherry-Pick ohne Konflikt (Probe W12), ebenso Rebase und `git commit-tree` (einmal gemessen mit git 2.50.1, nicht in der Suite); Inhalte, für die der Scanner kein Muster hat | `git commit --no-verify`, `git merge --no-verify`; `LEITPLANKEN_SCANNER=optional` (nur der Scanner bzw. die Pfadregeln entfallen, mit Warnung; der Guard läuft) | Schicht 3 |
-| **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | die Commits eines Pull Requests (`base..head`) und eines Pushes auf `main` (`before..after`), Merge-Commits mit ihrem Diff, egal mit welchem lokalen Werkzeug sie entstanden (Pfade und Inhalte); fehlt die Basis im Checkout (etwa nach einem Force-Push), die ganze Historie bis zum Kopf; Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
+| **2 pre-commit** (`pre-commit.vorlage`: Guard `--staged`, dann gitleaks; dazu `pre-merge-commit.vorlage`) | lokale Commits über `git commit` und Merges, die Git ohne Konflikt selbst abschließt (beides getestet): geschützte Pfade im Index und Inhaltsmuster wie Tokens und Schlüssel | Commits ohne installierte Hooks; Wege, die keinen dieser beiden Hooks auslösen: Cherry-Pick und Rebase ohne Konflikt (Proben W12, W12b), ebenso `git commit-tree` (einmal gemessen mit git 2.50.1, nicht in der Suite); Inhalte, für die der Scanner kein Muster hat | `git commit --no-verify`, `git merge --no-verify`; `LEITPLANKEN_SCANNER=optional` (nur der Scanner bzw. die Pfadregeln entfallen, mit Warnung; der Guard läuft) | Schicht 3 |
+| **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | die Commits eines Pull Requests (`base..head`) und eines Pushes auf `main` (`before..after`), Merge-Commits mit ihrem Diff, egal mit welchem lokalen Werkzeug sie entstanden (Pfade und Inhalte); fehlt die Basis im Checkout (etwa nach einem Force-Push), die ganze Historie bis zum Kopf — vorausgesetzt, der Klon ist vollständig; ein flacher Klon bricht ab; Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
 
 - **Pfade in Schicht 2 und 3:** Die Standardregeln von gitleaks sehen keine Pfade; eine `.env` mit
   harmlosem Inhalt fällt ihnen nicht auf (Probe). Deshalb spiegelt `.gitleaks.toml` die Muster aus
@@ -93,9 +93,25 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   (Proben W7, W8, C5). In der CI kommt ein Selbsttest dazu, der Token (Regel `github-pat`) und
   `.env` (Pfadregel) getrennt nachweist (C6). Eine Regel, die nur für andere Tokenformate
   ausfällt, fangen beide nicht.
-- **Bereich in der CI:** Fehlt die Kopf-Revision im Checkout, blockiert der Scan. Fehlt die Basis
-  (etwa nach einem Force-Push), scannt er die ganze Historie bis zum Kopf statt zu blockieren: Ein
-  Force-Push ist auf Arbeitsbranches normal, und mehr scannen lässt keine Lücke, nur mehr
+- **Pfad-Ausnahmen:** Eine Allowlist mit `paths` in `.gitleaks.toml` (global oder je Regel) ließe
+  Funde in passenden Dateien still fallen, und weder Kanarienprobe noch Selbsttest sähen es.
+  pre-commit und CI blockieren deshalb jede solche Konfiguration, ebenso `[extend] path` (eine
+  fremde, ungeprüfte Konfiguration) (W13, C9). Eine einzelne Testzeile nimmt man zeilengenau aus:
+  Kommentar `gitleaks:allow` oder Fingerprint in `.gitleaksignore` (gitleaks-README).
+  **Grenze:** Die eingebaute Standardkonfiguration, die `useDefault = true` einbindet, bringt
+  eigene Pfad-Ausnahmen mit, und die sieht diese Prüfung nicht. Gemessen mit gitleaks 8.30.1: Ein
+  erfundener Token blieb unentdeckt in `package-lock.json`, `yarn.lock`, `poetry.lock`,
+  `Pipfile.lock`, `gradle.lockfile`, `go.mod`, `go.sum`, `node_modules/…`, `.png`, `.jpg`,
+  `.svg`, `.pdf`, `.woff2` und `gitleaks.toml`/`.gitleaks.toml`; gefunden in `app.ts`,
+  `Cargo.lock`, `composer.lock`, `vendor/…` und `.min.js`. Für `package-lock.json` hält C10 das
+  fest. Wer diese Dateien schützen muss, bräuchte eine Konfiguration ohne `useDefault`, mit
+  eigenen Inhaltsregeln (nicht geprobt).
+- **Bereich in der CI:** Der Scan setzt einen vollständigen Klon voraus (`fetch-depth: 0`); in
+  einem flachen Klon bricht er ab, weil `git rev-list` und Scanner dort dieselbe verkürzte
+  Historie sähen und sich trotz Lücke einig wären (C8: Token in einem Zwischen-Commit, Klon mit
+  Tiefe 1). Fehlt die Kopf-Revision, blockiert der Scan. Fehlt die Basis (etwa nach einem
+  Force-Push), scannt er die ganze Historie bis zum Kopf statt zu blockieren: Ein Force-Push ist
+  auf Arbeitsbranches normal, und im vollständigen Klon lässt mehr scannen keine Lücke, nur mehr
   Laufzeit. Merge-Commits gehen mit ihrem Diff ein (`-m`), sodass ein Token, der erst bei der
   Auflösung entsteht, auffällt (C7). Die Zahl der gescannten Commits muss der Zahl aus
   `git rev-list --count` für den Bereich entsprechen, sonst ist der Check rot (C7, Zählprüfung).
@@ -137,7 +153,7 @@ schützt er gar nichts mehr.
   zusammen.
 - **Deshalb ist er eine Schicht, nicht die Sicherung.** Der pre-commit-Hook schließt einen Teil der
   Lücke, weil er bei `git commit` greift, egal wer ihn auslöst, und mit `pre-merge-commit` auch
-  bei automatischen Merges — Cherry-Pick und Rebase ohne Konflikt lösen ihn nicht aus (Probe W12),
+  bei automatischen Merges — Cherry-Pick und Rebase ohne Konflikt lösen ihn nicht aus (Proben W12, W12b),
   und wie jeder lokale Hook ist er mit `--no-verify` umgehbar. Was nicht ins entfernte Repo gelangen soll, braucht die
   Schicht darüber auf dem Server: Push Protection, der CI-Check `secret-scan` als Pflicht-Check und
   Branch-Schutz, der ohne diese Prüfung nicht mergen lässt (Vorlagen und Tabelle:

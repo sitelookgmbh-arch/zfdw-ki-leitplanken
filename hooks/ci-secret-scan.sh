@@ -4,14 +4,16 @@
 # (hooks/ci-secret-scan.yml.vorlage) ruft nur diese Unterbefehle auf.
 #
 #   pruefsumme DATEI SHA256      Binary gegen den fest eingetragenen SHA-256 pruefen
-#   kanarie KONFIG               ein zur Laufzeit erfundener Token ueber stdin MUSS mit dieser
-#                                Konfiguration erkannt werden (faengt leere Konfiguration,
+#   kanarie KONFIG               Konfiguration ohne Pfad-Ausnahmen (paths in einer Allowlist,
+#                                [extend] path), und ein zur Laufzeit erfundener Token ueber
+#                                stdin MUSS mit ihr erkannt werden (faengt leere Konfiguration,
 #                                abgeschaltete Standardregeln, defekten Scanner)
 #   selbsttest KONFIG            Temp-Repo mit erfundenem Token und .env: beide muessen
 #                                gefunden werden, geprueft ueber Datei und Regel-ID
 #   scan KONFIG EREIGNIS BASIS KOPF VORHER NACHHER
 #                                neue Commits scannen, Merge-Diffs eingeschlossen (-m);
-#                                fehlende Revisionen und zu wenig gescannte Commits sperren
+#                                flacher Klon, fehlende Kopf-Revision, Pfad-Ausnahmen und zu
+#                                wenig gescannte Commits sperren
 #
 # Rueckgabe: 0 = in Ordnung; 1 = Fund oder Pruefung gescheitert; 2 = falscher Aufruf.
 # Kein Geheimnis liegt im Repo: Token entstehen zur Laufzeit und landen nirgends.
@@ -33,8 +35,30 @@ pruefsumme() { # DATEI SOLL
   echo "Pruefsumme ok: $2"
 }
 
+# Pfad-Ausnahmen (#28 Fixrunde 2, B2): Eine Allowlist mit "paths" (global oder je Regel,
+# [allowlist] wie [[allowlists]]) laesst Funde in passenden Dateien still fallen; die
+# Kanarienprobe ueber stdin und der Selbsttest sehen das nicht. "[extend] path" zieht eine
+# fremde Konfiguration nach, die hier niemand prueft. Beides blockiert. Fuer einzelne
+# Testzeilen bleibt der zeilengenaue Weg (gitleaks:allow bzw. .gitleaksignore).
+# Bewusst grob: Auch ein "paths =" in einem Beschreibungstext blockiert (Fehlalarm statt Luecke).
+# Grenze: Die eingebaute Standardkonfiguration (useDefault) bringt eigene Pfad-Ausnahmen mit
+# (hooks/README.md, "Gruen heisst geprueft"); die sieht diese Pruefung nicht.
+ausnahmen() { # KONFIG
+  local treffer
+  treffer=$(awk -v q="'" '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s); sub(/#.*/, "", s); sek = s }
+    $0 ~ ("(^|[{,[:space:]])[\"" q "]?paths[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": Pfad-Ausnahme (paths)" }
+    sek == "[extend]" && $0 ~ ("^[[:space:]]*[\"" q "]?path[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": [extend] path (fremde Konfiguration)" }
+  ' "$1")
+  [ -z "$treffer" ] || fehler "Konfiguration $1 enthaelt Pfad-Ausnahmen; Funde in passenden Dateien fielen still weg:
+$treffer
+Einzelne Testzeilen zeilengenau ausnehmen (gitleaks:allow, .gitleaksignore), nicht ueber Pfade."
+}
+
 kanarie() { # KONFIG
   [ -s "$1" ] || fehler "Kanarienprobe: Konfiguration $1 fehlt oder ist leer"
+  ausnahmen "$1"
   local rc=0
   printf 'token = "%s" # Kanarie, erfunden\n' "$(erfunden)" \
     | gitleaks stdin --no-banner --redact --config "$1" >/dev/null 2>&1 || rc=$?
@@ -70,11 +94,16 @@ scan() { # KONFIG EREIGNIS BASIS KOPF VORHER NACHHER
     push) von="$5"; bis="$6"; [ "$von" != 0000000000000000000000000000000000000000 ] || von="" ;;
     *) von=""; bis=$(git rev-parse HEAD) ;;
   esac
+  # Flacher Klon (#28 Fixrunde 2, B1): rev-list und Scanner saehen nur die vorhandene
+  # Historie; beide Zahlen stimmten, der Bereich waere trotzdem unvollstaendig.
+  [ "$(git rev-parse --is-shallow-repository)" = false ] \
+    || fehler "flacher Klon — vollstaendige Historie noetig (actions/checkout mit fetch-depth: 0)"
+  ausnahmen "$konfig"
   [ -n "$bis" ] && git rev-parse --verify -q "$bis^{commit}" >/dev/null \
     || fehler "Kopf-Revision '$bis' fehlt im Checkout — nichts ist geprueft"
   if [ -n "$von" ] && ! git rev-parse --verify -q "$von^{commit}" >/dev/null; then
     # Force-Push oder Fork: Die Basis fehlt. Nicht leer scannen, sondern die ganze Historie
-    # bis zum Kopf (mehr Arbeit, keine Luecke).
+    # bis zum Kopf (mehr Arbeit, keine Luecke — weil der Klon oben als vollstaendig geprueft ist).
     echo "WARNUNG — Basis '$von' fehlt im Checkout (Force-Push/Fork?): scanne die ganze Historie bis $bis" >&2
     von=""
   fi

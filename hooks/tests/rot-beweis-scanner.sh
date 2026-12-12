@@ -92,6 +92,13 @@ mutante "CI-Skript: Merge ohne Diff" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '{sub(/"--log-opts=-m \$bereich"/, "\"--log-opts=$bereich\"")} {print}' 'C7 Token nur im Merge-Ergebnis'
 mutante "CI-Skript: Zaehlpruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '/\[ "\$gescannt" = "\$erwartet" \]/{print "  true \\"; next} {print}' 'C7 Zaehlpruefung'
+# #28 Fixrunde 2: flacher Klon (B1) und Pfad-Ausnahmen (B2).
+mutante "CI-Skript: Flach-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ "\$\(git rev-parse --is-shallow-repository\)" = false \]/{print "  true \\"; next} {print}' 'C8 flacher Klon'
+mutante "CI-Skript: Allowlist-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '{sub(/\[ -z "\$treffer" \] \|\| fehler "Konfiguration/, "true || fehler \"Konfiguration")} {print}' 'C9 Scan mit globaler Pfad-Ausnahme'
+mutante "pre-commit: Allowlist-Pruefung entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/^  if \[ -n "\$treffer" \]; then$/, "  if false; then")} {print}' 'W13'
 mutante "Workflow weicht von der Vorlage ab" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \
   '!d && /^    timeout-minutes: 10$/{sub(/10/,"30"); d=1} {print}' 'C3'
 mutante "Workflow nutzt gitleaks-action" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \

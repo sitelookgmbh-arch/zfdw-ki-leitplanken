@@ -16,8 +16,8 @@
 # Schicht 3 (CI-Scan als Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
 #
 # Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Ebenso, wenn
-# .gitleaks.toml fehlt oder leer ist, und wenn die Kanarienprobe (erfundener Token ueber
-# stdin) mit der Konfiguration nicht anschlaegt. Bewusst ohne Scanner bzw. ohne Pfadregeln
+# .gitleaks.toml fehlt oder leer ist, wenn sie Pfad-Ausnahmen enthaelt, und wenn die
+# Kanarienprobe (erfundener Token ueber stdin) mit der Konfiguration nicht anschlaegt. Bewusst ohne Scanner bzw. ohne Pfadregeln
 # nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit … Dann laeuft der Guard
 # trotzdem, und eine laute Warnung steht auf stderr.
 
@@ -89,6 +89,32 @@ else
     echo "Bewusst ohne Pfadregeln: LEITPLANKEN_SCANNER=optional git commit …"
   } >&2
   exit 1
+fi
+
+# Pfad-Ausnahmen (#28 Fixrunde 2, B2): "paths" in einer Allowlist (global oder je Regel)
+# laesst Funde in passenden Dateien still fallen; die Kanarienprobe sieht das nicht.
+# "[extend] path" zieht eine ungepruefte fremde Konfiguration nach. Gleiche Pruefung wie
+# hooks/ci-secret-scan.sh (ausnahmen). Bewusst grob: lieber Fehlalarm als Luecke.
+ausnahmen() {
+  awk -v q="'" '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s); sub(/#.*/, "", s); sek = s }
+    $0 ~ ("(^|[{,[:space:]])[\"" q "]?paths[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": Pfad-Ausnahme (paths)" }
+    sek == "[extend]" && $0 ~ ("^[[:space:]]*[\"" q "]?path[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": [extend] path (fremde Konfiguration)" }
+  ' "$1"
+}
+if [ ${#konfig[@]} -gt 0 ]; then
+  treffer=$(ausnahmen "${konfig[1]}")
+  if [ -n "$treffer" ]; then
+    {
+      echo "BLOCKIERT — pre-commit: .gitleaks.toml enthaelt Pfad-Ausnahmen; Funde in passenden"
+      echo "Dateien fielen still weg:"
+      echo "$treffer"
+      echo "Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow oder"
+      echo ".gitleaksignore), nicht ueber Pfade."
+    } >&2
+    exit 1
+  fi
 fi
 
 if ! kanarie; then

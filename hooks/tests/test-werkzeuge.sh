@@ -114,6 +114,12 @@ if neues_repo; then
     printf 'c\n' > "$R/c.md"; iso git -C "$R" add c.md
     commit_probe 'W9 .gitleaks.toml fehlt, optional: Commit mit Warnung' 0 'nur die Standardregeln' mit LEITPLANKEN_SCANNER=optional
     cp "$platz/toml.sicher" "$R/.gitleaks.toml"
+    # #28 Fixrunde 2 B2: Pfad-Ausnahme in .gitleaks.toml. Ohne Pruefung fiele der Token in
+    # src/app.ts still weg (Kanarie ueber stdin bleibt gruen).
+    printf "\n[[allowlists]]\npaths = ['''^src/''']\n" >> "$R/.gitleaks.toml"
+    mkdir -p "$R/src"; printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$R/src/app.ts"; iso git -C "$R" add src/app.ts
+    commit_probe 'W13 Pfad-Ausnahme in .gitleaks.toml: blockiert' blockiert 'enthaelt Pfad-Ausnahmen' mit
+    rm -rf "$R/src"; cp "$platz/toml.sicher" "$R/.gitleaks.toml"
     # #28 B6: automatischer Merge-Commit (kein Konflikt) laeuft ueber pre-merge-commit.
     # Ein Seitenzweig bringt einen erfundenen Token (am Hook vorbei committet).
     basis=$(iso git -C "$R" symbolic-ref --short HEAD)
@@ -141,6 +147,14 @@ if neues_repo; then
       ok 'W12 Grenze: Cherry-Pick ohne Konflikt laeuft an pre-commit und pre-merge-commit vorbei (Schicht 3)'
     else fehl "W12 Grenze: Cherry-Pick Exit $rc — Hook greift jetzt, Doku in hooks/README.md anpassen"; fi
     iso git -C "$R" cherry-pick --abort 2>/dev/null; iso git -C "$R" reset -q --hard "$vorher"
+    # W12b dieselbe Grenze fuer Rebase ohne Konflikt: Der Seitenzweig mit dem Token wird auf
+    # den Hauptzweig umgesetzt, keiner der beiden Hooks laeuft.
+    iso git -C "$R" checkout -q seite; seite_vorher=$(iso git -C "$R" rev-parse HEAD)
+    (cd "$R" && env $ISOLIERT git rebase -q "$basis" >/dev/null 2>"$platz/rebase.err"); rc=$?
+    if [ "$rc" -eq 0 ] && [ "$(iso git -C "$R" rev-parse HEAD)" != "$seite_vorher" ]; then
+      ok 'W12b Grenze: Rebase ohne Konflikt laeuft an pre-commit und pre-merge-commit vorbei (Schicht 3)'
+    else fehl "W12b Grenze: Rebase Exit $rc — Hook greift jetzt, Doku in hooks/README.md anpassen"; fi
+    iso git -C "$R" rebase --abort 2>/dev/null; iso git -C "$R" checkout -q "$basis"; iso git -C "$R" reset -q --hard "$vorher"
   fi
 else
   fehl 'W Fixture: Repo mit Hook nicht herstellbar'
@@ -218,7 +232,7 @@ if braucht_scanner 'A Abgleich Pfadregeln'; then
   abgleich 'A2 .gitleaks.toml gegen VORGABE_MUSTER des Guards' "$TOML_REPO"
 fi
 
-# --- Teil C: CI-Schicht (hooks/ci-secret-scan.sh, ausgefuehrt; #28 B1/B3/B4/B5) ----------
+# --- Teil C: CI-Schicht (hooks/ci-secret-scan.sh, ausgefuehrt; #28 B1–B5, Fixrunde 2) -----
 # lauf_ci NAME SOLL(0|rot) MUSTER VERZ ARGS… — ruft das Skript in VERZ auf.
 lauf_ci() {
   local name="$1" soll="$2" muster="$3" verz="$4" rc=0
@@ -252,7 +266,7 @@ done
 if [ -z "$fehlt_schritt" ] && grep -qE '^      GITLEAKS_SHA256: "[0-9a-f]{64}"$' "$CI_VORLAGE"; then
   ok 'C4 Vorlage ruft pruefsumme, kanarie, selbsttest und scan auf (SHA-256 fest)'
 else fehl "C4 Vorlage: Schritt fehlt oder SHA-256 nicht fest:$fehlt_schritt"; fi
-if braucht_scanner 'C5–C7 CI-Skript mit Scanner'; then
+if braucht_scanner 'C5–C10 CI-Skript mit Scanner'; then
   # C5 Kanarienprobe: Repo-Konfiguration erkennt, leere und abgeschaltete nicht.
   : > "$platz/leer.toml"
   printf '[extend]\nuseDefault = false\n' > "$platz/aus.toml"
@@ -301,6 +315,40 @@ if braucht_scanner 'C5–C7 CI-Skript mit Scanner'; then
   if [ "$rc" -ne 0 ] && grep -qF 'Pruefung unvollstaendig' "$platz/ci.out"; then ok "C7 Scanner zaehlt Merge nicht mit: rot (Exit $rc)"
   else fehl "C7 Zaehlpruefung: Exit $rc, erwartet rot mit 'Pruefung unvollstaendig'"; fi
   lauf_ci 'C7 sauberer Merge mit echtem Scanner' 0 'Scan ok: 3 von 3' "$M" scan .gitleaks.toml pull_request "$mbasis" "$mkopf2" "" ""
+  # C8 flacher Klon (#28 Fixrunde 2, B1): A -> B (Token) -> C (entfernt) -> D. Im Klon mit
+  # Tiefe 1 fehlen A bis C; rev-list und Scanner saehen nur D und waeren sich einig.
+  H="$platz/historie"; iso git init -q --template= "$H" && cp "$TOML_REPO" "$H/.gitleaks.toml"
+  printf 'a\n' > "$H/a.md"; iso git -C "$H" add a.md .gitleaks.toml; iso git -C "$H" commit -q -m A
+  ha=$(iso git -C "$H" rev-parse HEAD)
+  printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$H/t.txt"; iso git -C "$H" add t.txt; iso git -C "$H" commit -q -m B
+  iso git -C "$H" rm -q t.txt; iso git -C "$H" commit -q -m C
+  printf 'd\n' > "$H/d.md"; iso git -C "$H" add d.md; iso git -C "$H" commit -q -m D
+  hd=$(iso git -C "$H" rev-parse HEAD)
+  lauf_ci 'C8 Gegenprobe vollstaendiger Klon: Token in B gefunden' rot 'meldet Funde' "$H" scan .gitleaks.toml pull_request "$ha" "$hd" "" ""
+  if iso git clone -q --depth 1 "file://$H" "$platz/historie-flach" 2>/dev/null; then
+    lauf_ci 'C8 flacher Klon (Tiefe 1): Abbruch statt gruen' rot 'flacher Klon' "$platz/historie-flach" scan .gitleaks.toml pull_request "$ha" "$hd" "" ""
+  else fehl 'C8 Fixture: flacher Klon nicht herstellbar'; fi
+  # C9 Pfad-Ausnahmen (#28 Fixrunde 2, B2): global und je Regel, Kanarie und Scan.
+  P="$platz/ausnahme"; iso git init -q --template= "$P"
+  { cat "$TOML_REPO"; printf "\n[[allowlists]]\npaths = ['''^src/''']\n"; } > "$P/.gitleaks.toml"
+  { cat "$TOML_REPO"; printf "\n[[rules]]\nid = \"github-pat\"\n[[rules.allowlists]]\npaths = ['''^src/''']\n"; } > "$platz/regel-ausnahme.toml"
+  printf 'a\n' > "$P/a.md"; iso git -C "$P" add a.md .gitleaks.toml; iso git -C "$P" commit -q -m start
+  pbasis=$(iso git -C "$P" rev-parse HEAD)
+  mkdir -p "$P/src"; printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$P/src/app.ts"
+  iso git -C "$P" add src/app.ts; iso git -C "$P" commit -q -m token
+  pkopf=$(iso git -C "$P" rev-parse HEAD)
+  lauf_ci 'C9 Scan mit globaler Pfad-Ausnahme, Token in src/app.ts: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$P" scan .gitleaks.toml pull_request "$pbasis" "$pkopf" "" ""
+  lauf_ci 'C9 Kanarie mit globaler Pfad-Ausnahme: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$platz" kanarie "$P/.gitleaks.toml"
+  lauf_ci 'C9 Kanarie mit Pfad-Ausnahme je Regel: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$platz" kanarie "$platz/regel-ausnahme.toml"
+  # C10 dokumentiert die Grenze (hooks/README.md, "Gruen heisst geprueft"): Die eingebaute
+  # Standardkonfiguration nimmt u. a. package-lock.json aus; die Ausnahmen-Pruefung sieht das
+  # nicht. Wird dieser Fall rot, hat gitleaks die Liste geaendert: Doku anpassen.
+  L="$platz/lock"; iso git init -q --template= "$L" && cp "$TOML_REPO" "$L/.gitleaks.toml"
+  printf 'a\n' > "$L/a.md"; iso git -C "$L" add a.md .gitleaks.toml; iso git -C "$L" commit -q -m start
+  lbasis=$(iso git -C "$L" rev-parse HEAD)
+  printf '{"token": "%s"}\n' "$(erfunden)" > "$L/package-lock.json"; iso git -C "$L" add package-lock.json; iso git -C "$L" commit -q -m lock
+  lkopf=$(iso git -C "$L" rev-parse HEAD)
+  lauf_ci 'C10 Grenze: Token in package-lock.json bleibt unentdeckt (Standard-Ausnahme von gitleaks)' 0 'Scan ok' "$L" scan .gitleaks.toml pull_request "$lbasis" "$lkopf" "" ""
 fi
 
 # --- Teil N: flacher Klon (N-1) -------------------------------------------------------
