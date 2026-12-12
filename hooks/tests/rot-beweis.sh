@@ -86,6 +86,12 @@ EOF
 ersatz verkettung <<'EOF'
   local r="${rw[$1]}" innen; r="${r//\"/}"
 EOF
+ersatz hd_nachsatz <<'EOF'
+      case "$teil" in "$d'"*) ;; *) return 1 ;; esac
+EOF
+ersatz glob_offen <<'EOF'
+  :
+EOF
 
 echo "Mutanten gegen die Suite:"
 # 1. Der Guard laesst alles durch (z. B. versehentlich auskommentiert).
@@ -95,7 +101,7 @@ mutante "blockt alles" 'NR==2{print "exit 2"} {print}'
 # 3. Fail-open: ohne jq still durchlassen statt blocken (frueheres Verhalten).
 mutante "ohne jq still durchlassen" '/jq --version/{f=1} f && /exit 2/{sub(/exit 2/,"exit 0"); f=0} {print}'
 # 4. git commit -a wird nicht mehr als Stage-Befehl erkannt (frueherer Stand).
-mutante "commit -a nicht erkannt" '{sub(/a \| p\) alle=1 ;;/, "a | p) ;;")} {print}'
+mutante "commit -a nicht erkannt" '{sub(/^            a\) alle=1 ;;/, "            a) ;;")} {print}'
 # 5. Schaetzen statt messen: --dry-run faellt weg, Rueckfall auf git status.
 mutante "schaetzt mit git status" '{gsub(/roh=\$\(git -C "\$wurzel" add -(u|A) --dry-run[^)]*\); rc=\$\?/, "roh=; rc=1")} {print}'
 # 6. Pre-commit-Modus sieht den Index nicht (liest eine leere Kandidatenliste).
@@ -138,8 +144,18 @@ mutante "Zeichenliste um ~ erweitert" "$(ersetze '^PFAD_ZEICHEN=' zeichen_tilde)
 mutante "Quote-Verkettung zugelassen" "$(ersetze 'local r="[$][{]rw' verkettung)"
 # 17e. Ein Abschnitt nur aus einer Umleitung gilt als leer (Codex P28 @ed711bf).
 mutante "Umleitungsabschnitt als leer" '{sub(/r\) umleitung=1; continue ;;/, "r) continue ;;")} {print}'
+# 17g. Fixrunde 6 H1: Nach dem Here-Document-Begrenzer darf alles folgen ('EOF'#x).
+mutante "Here-Document: Zeichen nach Begrenzer" "$(ersetze '[$]d.\"[[]' hd_nachsatz)"
+# 17h. H2: Unquotierte Globs vor -- zugelassen (Datei -f wird zur Option).
+mutante "Glob vor -- zugelassen" "$(ersetze '^  case \"[$][{]uq[[][$]1' glob_offen)"
+# 17i. H3: commit --interactive/--patch wie -a gemessen.
+mutante "interaktiver Commit zugelassen" '{sub(/--all\) alle=1 ;;/, "--all | --patch | --interactive) alle=1 ;;")} {print}'
+# 17j. H4: -F/--file mit beliebiger Datei (Dateiinhalt in der Nachricht).
+mutante "-F mit Datei zugelassen" '{sub(/\[ "\$\{w\[\$j\]\}" = - \] && \[ "\$\{f\[\$j\]\}" = w \] \|\| return 1/, ":")} {print}'
+# 17k. M1: Scheitert auch der Status-Rueckfall, wird freigegeben.
+mutante "Messfehler offen" '{sub(/messfehler "Trockenlauf und git status"/, "true")} {print}'
 # 18. Datenargument wird ausgewertet: Commit-Nachricht mit $ sperrt (Fehlalarm).
-mutante "Datenargument ausgewertet" '{sub(/if \[ "\$wert" -eq 1 \]; then wert=0; continue; fi/, "if [ \"$wert\" -eq 1 ]; then wert=0; literal_ok \"$j\" || return 1; continue; fi")} {print}'
+mutante "Datenargument ausgewertet" '{sub(/then wert=0; glob_frei "\$j" \|\| return 1; continue; fi/, "then wert=0; glob_frei \"$j\" || return 1; literal_ok \"$j\" || return 1; continue; fi")} {print}'
 # 19. $( und ${ in doppelten Anfuehrungszeichen gelten als harmloses $.
 mutante "Substitution in Nachricht zugelassen" '/\$\(.\* \| .\$\{.\*\) return 1 ;;/{sub(/return 1 ;;/, "merk_dazu d; rest=\"${rest:1}\" ;;")} {print}'
 # 20. Here-Document der Nachricht endet am LETZTEN statt am ersten Begrenzer.

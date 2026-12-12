@@ -66,7 +66,10 @@ exit "$neu"
                 'git add =.env', 'git add a=b.md', 'git add a.md; >/dev/null',
                 # Fixrunde 5 (#26): Zeichen-Positivliste fuer Pfadwoerter.
                 'git add ""=.env', 'git add "a.md"', "git add 'a=b.md'", 'git add :/',
-                'git commit -m']
+                'git commit -m',
+                # Fixrunde 6 (#26): Globs nur hinter --, interaktive Modi, -F nur mit -.
+                'git add *.md', 'git add -- *.md', 'git commit --interactive -m x',
+                'git commit -F notiz.txt', 'git commit -t vorlage.txt -m x']
     for protected in (False, True):
         if protected:
             (repo / '.env').touch()
@@ -119,6 +122,18 @@ exit "$neu"
         # Option ohne Wert am Zeilenende: nicht lesbar.
         ('git commit -m', '', '0', '2'): 1,
         ('git commit -m', '?? .env,', '0', '2'): 1,
+        # Fixrunde 6 (#26, Codex-Vollpruefung @924d7a2):
+        # H2 bewusster Fehlalarm: Glob vor -- (eine Datei -f machte daraus eine Option).
+        # Ausweg git add -- *.md (weicht nicht ab).
+        ('git add *.md', '', '0', '2'): 1,
+        # H3: interaktiver Commit kann Unverfolgtes stagen (mit .env: bisher Exit 0).
+        ('git commit --interactive -m x', '', '0', '2'): 1,
+        ('git commit --interactive -m x', '?? .env,', '0', '2'): 1,
+        # H4: Nachricht aus einer Datei bzw. Vorlage, Inhalt landet im Commit.
+        ('git commit -F notiz.txt', '', '0', '2'): 1,
+        ('git commit -F notiz.txt', '?? .env,', '0', '2'): 1,
+        ('git commit -t vorlage.txt -m x', '', '0', '2'): 1,
+        ('git commit -t vorlage.txt -m x', '?? .env,', '0', '2'): 1,
     })
     gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
     failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]
