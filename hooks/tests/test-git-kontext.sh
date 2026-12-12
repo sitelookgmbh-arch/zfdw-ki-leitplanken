@@ -35,23 +35,25 @@ if [ "${NUR_ROTPROBE:-0}" = 1 ]; then
   echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
   [ "$fehl" -eq 0 ]; exit $?
 fi
-# Git mit Pfadpraefix und Vorsatz. Der Guard fuehrt nichts aus; der Link ist nur
+# Git mit Pfadpraefix und Vorsatz. Seit der Positivliste (#26, Fixrunde 2) sperren sie
+# alle, auch harmlose Ziele: gemessen wird nur git [-C <pfad>] add|commit (bewusste Kosten).
+# Der Guard fuehrt nichts aus; der Link ist nur
 # Fixture fuer ./git, damit der Aufruf auch in echt ein Git waere.
 ln -s "$(command -v git)" "$platz/ziel/git"
 probe 'absoluter Pfad .env' 2 "$platz/ziel" '/usr/bin/git add .env'
 probe 'relativer Pfad .env' 2 "$platz/ziel" './git add .env'
 probe 'absoluter Pfad mit -C .env' 2 "$platz/start" "/usr/bin/git -C '$platz/ziel' add .env"
-probe 'absoluter Pfad mit -C harmlos' 0 "$platz/start" "/usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'absoluter Pfad mit -C harmlos' 2 "$platz/start" "/usr/bin/git -C '$platz/ziel' add start.dat"
 probe 'env mit Zuweisung und Pfad -C' 2 "$platz/start" "env LC_ALL=C /usr/bin/git -C '$platz/ziel' add .env"
-probe 'env mit Zuweisung und Pfad -C harmlos' 0 "$platz/start" "env LC_ALL=C /usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'env mit Zuweisung und Pfad -C harmlos' 2 "$platz/start" "env LC_ALL=C /usr/bin/git -C '$platz/ziel' add start.dat"
 probe 'command und exec' 2 "$platz/ziel" 'command ./git add .env'
-probe 'exec mit Pfad -C harmlos' 0 "$platz/start" "exec /usr/bin/git -C '$platz/ziel' add start.dat"
+probe 'exec mit Pfad -C harmlos' 2 "$platz/start" "exec /usr/bin/git -C '$platz/ziel' add start.dat"
 probe 'absoluter Pfad status' 0 "$platz/ziel" '/usr/bin/git status'
 probe 'anderes Programm auf git' 0 "$platz/ziel" '/usr/bin/legit add .env'
 # Fixrunde 2: Git-Pfad in Anfuehrungszeichen und GIT_*-Zuweisungen (fail-closed).
 probe 'Pfad in doppelten Anfuehrungszeichen' 2 "$platz/ziel" '"/usr/bin/git" add .env'
 probe 'Pfad in einfachen Anfuehrungszeichen' 2 "$platz/ziel" "'./git' add .env"
-probe 'quotierter Pfad mit -C harmlos' 0 "$platz/start" "\"/usr/bin/git\" -C '$platz/ziel' add start.dat"
+probe 'quotierter Pfad mit -C harmlos' 2 "$platz/start" "\"/usr/bin/git\" -C '$platz/ziel' add start.dat"
 probe 'quotierter Pfad status' 0 "$platz/ziel" '"/usr/bin/git" status'
 probe 'env GIT_DIR und GIT_WORK_TREE' 2 "$platz/start" "env GIT_DIR='$platz/ziel/.git' GIT_WORK_TREE='$platz/ziel' /usr/bin/git add .env"
 probe 'GIT_DIR ohne env' 2 "$platz/start" "GIT_DIR='$platz/ziel/.git' git add .env"
@@ -72,7 +74,7 @@ probe 'env -i mit GIT_DIR' 2 "$platz/start" "env -i GIT_DIR=$B/.git git add .env
 probe 'GIT_DIR mit +=' 2 "$platz/start" "GIT_DIR+=x git add .env"
 probe 'Commit-Nachricht mit GIT_DIR-Text' 0 "$platz/start" 'git commit -m "Beispiel GIT_DIR=x git add"'
 probe 'GIT_DIR vor git status' 0 "$platz/start" "GIT_DIR=$B/.git git status"
-probe 'GIT_DIR ohne Zuweisung in Kette' 0 "$platz/start" 'echo GIT_DIR && git add start.dat'
+probe 'GIT_DIR ohne Zuweisung in Kette' 2 "$platz/start" 'echo GIT_DIR && git add start.dat'
 # Fixrunde 1 zu #26 (Codex-Gegenpruefung B1-B4).
 probe 'B1 zusammengesetztes Quoting' 2 "$platz/start" "export \"GIT_DI\"\"R=$B/.git\" \"GIT_WORK_\"\"TREE=$B\"; git add .env"
 probe 'B2 env -u git' 2 "$platz/start" "env -u git GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env"
@@ -86,7 +88,7 @@ probe 'zusammengesetzter Programmname' 2 "$platz/start" "GIT_DIR=$B/.git g\"i\"t
 probe 'B4 Dollar in einfachen Quotes' 0 "$platz/start" "git commit -m 'Preis \$5; Beispiel GIT_DIR=x git add'"
 probe 'Gegenprobe git status' 0 "$platz/start" 'git status'
 probe 'Gegenprobe echo GIT_DIR' 0 "$platz/start" 'echo GIT_DIR'
-probe 'Zuweisung ohne GIT_ mit -C harmlos' 0 "$platz/start" "X=1 git -C '$platz/ziel' add start.dat"
+probe 'Zuweisung ohne GIT_ mit -C harmlos' 2 "$platz/start" "X=1 git -C '$platz/ziel' add start.dat"
 probe 'make mit -C' 0 "$platz/start" 'make -C "$X"'
 probe 'tar mit -C' 0 "$platz/start" 'tar -C "$d" -xf x'
 probe 'grep mit -C' 0 "$platz/start" 'grep -C 3 "$m" f'
@@ -94,7 +96,7 @@ probe 'Kontext nach namespace-Wert add' 2 "$platz/start" 'git --namespace add -C
 probe 'Kontext nach namespace-Wert commit' 2 "$platz/start" 'git --namespace commit -C ../ziel add .env'
 probe 'Dynamischer Kontext nach namespace-Wert' 2 "$platz/start" 'git --namespace add -C "$ZIEL" add .env'
 probe 'Kontextwort nach Unterbefehl' 0 "$platz/start" 'git commit -m "$m" -- -C'
-probe 'Kontextwort nach Unterbefehl mit globaler Option' 0 "$platz/start" 'git --no-pager commit -m "$m" -- -C'
+probe 'Kontextwort nach Unterbefehl mit globaler Option' 2 "$platz/start" 'git --no-pager commit -m "$m" -- -C'
 probe 'Zielmuster gilt' 2 "$platz/start" "git -C '$platz/ziel' add ziel.dat"
 probe 'Startmuster gilt nicht' 0 "$platz/start" "git -C '$platz/ziel' add start.dat"
 probe 'mehrere relative -C' 2 "$platz/start" 'git -C ../ziel -C sub -C .. add .env'
@@ -112,7 +114,69 @@ probe 'Symlink mit ..' 2 "$platz/start" 'git -C ext/.. add .env'
 probe 'logisches cwd mit ..' 2 "$platz/start/ext" 'git -C .. add .env'
 probe 'git-dir/work-tree getrennt' 2 "$platz/start" "git --git-dir '$platz/ziel/.git' --work-tree '$platz/ziel' add .env"
 probe 'relative Kontextoptionen nach -C' 2 "$platz/start" 'git --git-dir=.git --work-tree=. -C ../ziel add .env'
-probe 'git-dir/work-tree harmlos' 0 "$platz/start" 'git -C ../ziel --git-dir=.git --work-tree=. add start.dat'
+probe 'git-dir/work-tree harmlos' 2 "$platz/start" 'git -C ../ziel --git-dir=.git --work-tree=. add start.dat'
 probe 'git-dir fehlt' 2 "$platz/start" 'git --git-dir=../fehlt --work-tree=../ziel add .env'
+# Fixrunde 2 zu #26: Positivliste. Alle Beispiele aus beiden Codex-Berichten.
+probe 'B4 Kommentar' 0 "$platz/start" 'git add ext # Beispiel GIT_DIR=x'
+probe 'B4 Kette mit -F GIT_DIR=x (bewusst: zusammengesetzt)' 2 "$platz/start" "true && git commit -F 'GIT_DIR=x'"
+probe 'N1 env -u HOME -S' 2 "$platz/start" "env -u HOME -S 'GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env'"
+probe 'N1 command env -S' 2 "$platz/start" "command env -S 'GIT_DIR=$B/.git GIT_WORK_TREE=$B git add .env'"
+probe 'N2 ANSI-C-Quoting' 2 "$platz/start" "env \$'GIT_\\x44IR=$B/.git' \$'GIT_WORK_\\x54REE=$B' git add .env"
+probe 'N3 Backslash im Programmwort' 2 "$platz/ziel" 'g\it add .env'
+probe 'N3 zusammengesetztes Programmwort in Kette' 2 "$platz/ziel" 'true && g"i"t add .env'
+probe 'N3 Zeilenfortsetzung zwischen git und add' 2 "$platz/ziel" 'git \
+add .env'
+probe 'N4 Klammer mit -C' 2 "$platz/start" "(git -C '$B' add .env)"
+probe 'N4 zusammengesetzt mit -C in Kette' 2 "$platz/start" "true && g\"i\"t -C '$B' add .env"
+# N5/AK2 im sauberen Startrepo: dort ist nichts verfolgt und nichts unverfolgt.
+probe 'N5 Pfad namens git nach --' 0 "$platz/start" 'git commit -m GIT_DIR=x -- git'
+probe 'N6 Kette mit GIT_D\IR in einfachen Quotes (bewusst: zusammengesetzt)' 2 "$platz/start" "true && git commit -m 'GIT_D\\IR=x'"
+probe 'N6 einzeln' 0 "$platz/start" "git commit -m 'GIT_D\\IR=x'"
+# Gegenproben (AK2).
+probe 'AK2 git status' 0 "$platz/ziel" 'git status'
+probe 'AK2 add harmlos' 0 "$platz/ziel" 'git add start.dat'
+probe 'AK2 Nachricht mit $ und ;' 0 "$platz/ziel" 'git commit -m "Fix: Preis $5; GIT_DIR=x"'
+probe 'AK2 Nachricht, dann Pfad' 0 "$platz/start" "git commit -m 'a' -- datei"
+probe 'AK2 -C Unterordner' 0 "$platz/ziel" 'git -C sub add .'
+# Was die Positivliste erlaubt.
+probe 'Nachricht per cat-Here-Document' 0 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
+Titel (Klammer) \"Zitat\" \$HOME \`x\` GIT_DIR=x
+
+Co-Authored-By: Beispiel <b@example.invalid>
+EOF
+)\""
+probe 'Nachricht per -F - und Here-Document' 0 "$platz/ziel" "git commit -q -F - <<'EOF'
+Text \$(nicht ausgefuehrt) GIT_DIR=x
+EOF"
+probe 'Kette nur aus git, danach push' 0 "$platz/ziel" 'git status && git add start.dat && git commit -m x && git push'
+probe 'Umleitung und Filter' 0 "$platz/ziel" 'git add start.dat 2>&1 | tail -3'
+# Was sie sperrt.
+probe 'Here-Document: Code nach erstem Begrenzer' 2 "$platz/ziel" "git commit -m \"\$(cat <<'EOF'
+x
+EOF
+git add .env
+EOF
+)\""
+probe 'Here-Document ohne quotierten Begrenzer' 2 "$platz/ziel" 'git commit -m "$(cat <<EOF
+$(git add .env)
+EOF
+)"'
+probe 'Substitution in der Nachricht' 2 "$platz/ziel" 'git commit -m "$(git add .env)"'
+probe 'Backtick in der Nachricht' 2 "$platz/ziel" 'git commit -m "`git add .env`"'
+probe 'Parameter mit Zuweisung in der Nachricht' 2 "$platz/ziel" 'git commit -m "${GIT_DIR:=x}"'
+probe 'GIT in Grossbuchstaben' 2 "$platz/ziel" 'GIT add .env'
+probe 'cd vor git add' 2 "$platz/start" "cd '$B' && git add .env"
+probe 'env -C vor git add' 2 "$platz/start" "env -C '$B' git add .env"
+probe 'aendernder git-Befehl vor add' 2 "$platz/start" "git checkout x && git -C '$B' add start.dat"
+probe 'git -c vor add' 2 "$platz/ziel" 'git -c core.excludesFile=x add start.dat'
+probe 'Pipe in Shell' 2 "$platz/ziel" 'git add start.dat | sh'
+probe 'git nur zitiert' 2 "$platz/start" 'grep -rn "git add" .'
+probe 'ANSI-C-Programmwort nach cd' 2 "$platz/start" "cd '$B'; \$'\\x67it' add .env"
+probe 'Zeilenfortsetzung im Programmwort nach cd' 2 "$platz/start" "cd '$B' && g\\
+it add .env"
+probe 'Variable als Programm mit add' 2 "$platz/start" 'cd x; $G add .env'
+probe 'Unbekannte add-Option' 2 "$platz/ziel" 'git add --pathspec-from-file=liste'
+probe 'Unbekannte commit-Option' 2 "$platz/ziel" 'git commit --pathspec-from-file=liste -m x'
+probe 'Lesender git-Befehl in Pipe' 0 "$platz/start" 'git log --oneline | grep -c commit'
 echo "Indexe nach jeder Probe leer und ohne Indexdatei; Fehler: $fehl"
 [ "$fehl" -eq 0 ]

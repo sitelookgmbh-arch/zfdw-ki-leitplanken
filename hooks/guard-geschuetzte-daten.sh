@@ -7,9 +7,15 @@
 # (`git add -A`, `git add .`, `git add -u`, `git commit -am`) taucht der
 # Dateiname im Befehl gar nicht auf — genau dort versagt jede textuelle Regel.
 # Der Guard misst deshalb mit `git add --dry-run`, was der Befehl tatsaechlich
-# stagen wuerde. Gemessen, nicht geschaetzt. Nennt ein schlichter Befehl
-# woertliche Pfade (`git add notiz.md`, `git commit -m x datei`), misst er nur
-# diese; alles, was er nicht sicher zerlegen kann, misst er breit wie bisher.
+# stagen wuerde. Gemessen, nicht geschaetzt.
+#
+# Positivliste (fail-closed): Gemessen wird nur die einfache Form
+#   git [-C <pfad>] add|commit …
+# ohne Vorsatz, ohne Quoting im Programmwort, ohne Variablen und Substitutionen
+# ausserhalb der Commit-Nachricht. Jede andere Zeile, die git und add/commit
+# nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist
+# ein Assistent; er kann umformulieren. Jede Erweiterung eines Shell-Parsers
+# oeffnet dagegen neue Luecken.
 #
 # Einbindung (.claude/settings.json):
 #   "hooks": { "PreToolUse": [ { "matcher": "Bash",
@@ -26,12 +32,6 @@
 # Schutzmuster: eine Zeile je glob-Muster, gesucht in dieser Reihenfolge:
 # .claude/geschuetzte-pfade, .codex/geschuetzte-pfade, .geschuetzte-pfade
 # (Kommentare mit #). Fehlt jede davon, gelten die Vorgaben unten.
-#
-# Bekannte Ueberdeckung: Der Guard unterscheidet nicht, ob "git add" ein Befehl
-# oder Teil eines Zitats ist. Liegt gleichzeitig eine geschuetzte Datei im
-# Arbeitsbaum, blockt er auch dann. Bewusst so — ein Fehlalarm kostet eine
-# Nachfrage, ein Datenabfluss kostet mehr. Wer das anders gewichtet, verschaerft
-# das Muster in der Zeile unten.
 #
 # Rueckgabe: 0 = durchlassen, 2 = blocken (Begruendung nach stderr).
 
@@ -56,104 +56,318 @@ VORGABE_MUSTER=(
 modus=hook
 [ "${1:-}" = "--staged" ] && modus=staged
 
-# Im Hook-Modus kommt der Werkzeugaufruf als JSON ueber stdin. Im Modus
-# --staged (git pre-commit) gibt es keinen Befehl zu lesen, nur den Index.
-if [ "$modus" = hook ]; then
-  eingabe=$(cat)
+# ---------------------------------------------------------------------------
+# Gemeinsam: Schutzmuster des Zielrepos laden und Kandidaten pruefen.
+# ---------------------------------------------------------------------------
+treffer=()
+musterdatei=".claude/geschuetzte-pfade"
 
-  # jq ist Pflicht — und zwar funktionierendes jq, nicht nur vorhandenes.
-  # Ohne jq laesst sich die Kommandozeile nicht sauber aus dem Werkzeug-Aufruf
-  # lesen; der Guard wuerde auf Rohtext raten und im Zweifel nichts finden. Ein
-  # Guard, der auf einem frisch aufgesetzten Rechner unbemerkt abgeschaltet ist,
-  # ist schlimmer als keiner — deshalb blockt er hier, statt still durchzulassen.
-  if ! jq --version >/dev/null 2>&1; then
-    {
-      echo "BLOCKIERT — Guard nicht einsatzfaehig: jq fehlt oder ist defekt."
-      echo "Ohne jq prueft dieser Hook nichts mehr, ohne dass es auffaellt."
-      echo "Installieren: brew install jq (macOS) bzw. apt install jq, dann erneut versuchen."
-    } >&2
-    exit 2
+# pruefe_kandidaten <repo-wurzel> <kandidaten, zeilenweise relativ zur Wurzel>
+pruefe_kandidaten() {
+  local wurzel="$1" kandidaten="$2" kandidat zeile pfad basis m muster
+  muster=()
+  musterdatei=".claude/geschuetzte-pfade"
+  for kandidat in .claude/geschuetzte-pfade .codex/geschuetzte-pfade .geschuetzte-pfade; do
+    if [ -f "$wurzel/$kandidat" ]; then musterdatei="$kandidat"; break; fi
+  done
+  if [ -f "$wurzel/$musterdatei" ]; then
+    while IFS= read -r zeile; do
+      zeile="${zeile%%#*}"
+      zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
+      [ -n "$zeile" ] && muster+=("$zeile")
+    done < "$wurzel/$musterdatei"
   fi
+  [ ${#muster[@]} -eq 0 ] && muster=("${VORGABE_MUSTER[@]}")
+  [ -z "$kandidaten" ] && return 0
+  while IFS= read -r pfad; do
+    [ -z "$pfad" ] && continue
+    pfad="${pfad%\"}"; pfad="${pfad#\"}"
+    basis="${pfad##*/}"
+    for m in "${muster[@]}"; do
+      # shellcheck disable=SC2053
+      if [[ "$pfad" == $m || "$basis" == $m ]]; then
+        treffer+=("$pfad")
+        break
+      fi
+    done
+  done <<< "$kandidaten"
+}
 
-  befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null)
-  [ -z "$befehl" ] && befehl="$eingabe"
-  # Wo der Befehl laeuft: Claude Code und Codex liefern das Feld cwd. Relative
-  # Pfade im Befehl gelten dort, nicht zwingend im Arbeitsverzeichnis des Hooks.
-  befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
-  mess_ort="$befehl_ort"
+melde_treffer() {
+  [ ${#treffer[@]} -eq 0 ] && exit 0
+  {
+    if [ "$modus" = staged ]; then echo "BLOCKIERT — geschuetzte Datei im Index:"; else echo "BLOCKIERT — geschuetzte Datei im Arbeitsbaum:"; fi
+    for t in "${treffer[@]}"; do echo "  - $t"; done
+    echo
+    if [ "$modus" = staged ]; then
+      echo "Sie liegt bereits im Index — dieser Commit wuerde sie aufnehmen."
+      echo "Aus dem Index nehmen: git restore --staged <datei>"
+    else
+      echo "Dieser Befehl koennte sie der Versionsverwaltung hinzufuegen."
+    fi
+    echo "Erst .gitignore ergaenzen oder die Datei aus dem Arbeitsbaum nehmen,"
+    echo "dann erneut versuchen. Schutzmuster: $musterdatei"
+  } >&2
+  exit 2
+}
 
-  # Nur Befehle interessieren, die etwas in die Versionsverwaltung bringen
-  # koennen: git add in jeder Form — und git commit, das mit -a oder mit
-  # Pfadangaben selbst stagt. GIT_VOR deckt globale Optionen vor dem
-  # Unterbefehl ab, auch solche mit Wert (`git -C <pfad> add`, `git -c k=v add`).
-  # Lieber eine Option zu viel als Wert lesen als einen git-Aufruf uebersehen.
-  # GIT_PROG: git auch mit Pfadpraefix (/usr/bin/git, ./git, ../bin/git) und in
-  # Anfuehrungszeichen ("/usr/bin/git", './git'); die Zerlegung liest sie dann.
-  GIT_PROG='([^[:space:];&|]*/)?["'"'"']?git["'"'"']?'
-  # Git auch direkt nach Klammer, Block, Negation oder Backtick ("(git add", "{ git add").
-  GIT_VOR='(^|[;&|(){}!`]|\s)'"$GIT_PROG"'\s+(-\S*(\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^-[:space:];&|]\S*))?\s+)*'
-  # Zeilenfortsetzungen (Backslash + Zeilenende) verbinden die Shell-Woerter; vor jeder
-  # Erkennung entfernen. Die entquotete Kopie (ohne " ' \) erkennt zusammengesetzte
-  # Schreibweisen wie g"i"t oder "GIT_DI""R=…" (fail-closed, nur fuer Erkennung).
-  befehl_zeile="${befehl//\\$'\n'/}"
-  befehl_entq=$(printf '%s' "$befehl_zeile" | tr -d "\"'\\\\")
-  # Expansionen werden nie ausgefuehrt. Sie koennen auch den Unterbefehl
-  # liefern; deshalb unabhaengig vom woertlichen git-Muster breit messen.
-  # Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
-  substitution=0
-  ohne_einfache=$(printf '%s' "$befehl_zeile" | sed "s/'[^']*'//g")
-  case "$ohne_einfache" in *['$`']*) substitution=1 ;; esac
-  [ "$substitution" -eq 1 ] \
-    || printf '%s' "$befehl_zeile" | grep -qE "${GIT_VOR}add(\s|$)" \
-    || printf '%s' "$befehl_zeile" | grep -qE "${GIT_VOR}commit(\s|$)" \
-    || printf '%s' "$befehl_entq" | grep -qE "${GIT_VOR}add(\s|$)" \
-    || printf '%s' "$befehl_entq" | grep -qE "${GIT_VOR}commit(\s|$)" \
-    || exit 0
-  case "$mess_ort" in
-    /*) [ -d "$mess_ort" ] || { echo "BLOCKIERT — cwd ist kein vorhandenes Verzeichnis." >&2; exit 2; } ;;
-    *) echo "BLOCKIERT — cwd fehlt oder ist ungueltig." >&2; exit 2 ;;
-  esac
+# Kandidaten: was der Befehl TATSAECHLICH stagen wuerde — gemessen mit
+# `git add --dry-run`, nicht geschaetzt mit `git status`.
+#   -u / --update / commit -a  -> nur bereits Verfolgtes
+#   alles andere               -> auch Unverfolgtes
+# Ohne diese Unterscheidung kommt ein Fehlalarm garantiert: `git add -u` bei
+# gleichzeitig herumliegender, unverfolgter .env. Und ein Guard, der grundlos
+# blockt, wird abgeschaltet — danach schuetzt er gar nichts mehr.
+# messe <ort> <wurzel> <messart> — nutzt mess_optionen und mess_pfade
+messe() {
+  local ort="$1" wurzel="$2" messart="$3" roh rc kandidaten
+  if [ "$messart" = gezielt ]; then
+    # Nur die Pfade des Befehls, gemessen dort, wo der Befehl laeuft. Ausgabe
+    # ist relativ zur Repo-Wurzel. Fehlt ein Pfad, scheitert der Trockenlauf.
+    roh=$(git -C "$ort" add --dry-run ${mess_optionen[@]+"${mess_optionen[@]}"} -- "${mess_pfade[@]}" 2>/dev/null); rc=$?
+  elif [ "$messart" = breit_u ]; then
+    roh=$(git -C "$wurzel" add -u --dry-run 2>/dev/null); rc=$?
+  else
+    roh=$(git -C "$wurzel" add -A --dry-run ${mess_optionen[@]+"${mess_optionen[@]}"} 2>/dev/null); rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    # Rueckfall nur bei echtem Fehlschlag (alter git, Sonderzustand, Pfad
+    # existiert nicht). Ein LEERES Messergebnis ist kein Fehlschlag, sondern
+    # die Aussage "nichts betroffen".
+    kandidaten=$(git -C "$wurzel" status --porcelain --untracked-files=all 2>/dev/null | sed 's/^...//' | sed 's/.* -> //')
+  else
+    # Zeilenformat: add 'pfad' / remove 'pfad'. Nur Hinzufuegen interessiert.
+    kandidaten=$(printf '%s\n' "$roh" | sed -n "s/^add '\(.*\)'$/\1/p")
+  fi
+  pruefe_kandidaten "$wurzel" "$kandidaten"
+}
+
+# ---------------------------------------------------------------------------
+# Modus --staged (git pre-commit): was schon im Index liegt.
+# ---------------------------------------------------------------------------
+if [ "$modus" = staged ]; then
+  repo_wurzel=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+  cd "$repo_wurzel" || exit 0
+  kandidaten=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
+  pruefe_kandidaten "$repo_wurzel" "$kandidaten"
+  melde_treffer
 fi
 
-# zerlege BEFEHL — zerlegt einen EINFACHEN Befehl in Woerter (Array tok).
-# Rueckgabe 1, sobald etwas nicht sicher zu lesen ist: Kette, Pipe, Umleitung,
-# Subshell, $Variable, $(…), Backticks, Backslash, Glob, Klammern, Tilde,
-# Kommentar, Zeilenumbruch ausserhalb von Anfuehrungszeichen. Bewusst eine
-# Positivliste: Was hier nicht ausdruecklich erlaubt ist, gilt als unlesbar —
-# Unlesbare Kontextwechsel blockieren; andere Formen werden breit gemessen.
-zerlege() {
-  local rest="$1" teil lauf wort="" begonnen=0
-  tok=()
-  # Stueckweise statt zeichenweise: bash 3.2 (macOS) braucht fuer ${s:i:1}
-  # lineare Zeit je Zugriff — bei langen Commit-Nachrichten waeren das Sekunden.
+# ---------------------------------------------------------------------------
+# Hook-Modus: der Werkzeugaufruf kommt als JSON ueber stdin.
+# ---------------------------------------------------------------------------
+eingabe=$(cat)
+
+# jq ist Pflicht — und zwar funktionierendes jq, nicht nur vorhandenes.
+# Ohne jq laesst sich die Kommandozeile nicht sauber aus dem Werkzeug-Aufruf
+# lesen; der Guard wuerde auf Rohtext raten und im Zweifel nichts finden. Ein
+# Guard, der auf einem frisch aufgesetzten Rechner unbemerkt abgeschaltet ist,
+# ist schlimmer als keiner — deshalb blockt er hier, statt still durchzulassen.
+if ! jq --version >/dev/null 2>&1; then
+  {
+    echo "BLOCKIERT — Guard nicht einsatzfaehig: jq fehlt oder ist defekt."
+    echo "Ohne jq prueft dieser Hook nichts mehr, ohne dass es auffaellt."
+    echo "Installieren: brew install jq (macOS) bzw. apt install jq, dann erneut versuchen."
+  } >&2
+  exit 2
+fi
+
+befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null)
+[ -z "$befehl" ] && befehl="$eingabe"
+# Wo der Befehl laeuft: Claude Code und Codex liefern das Feld cwd. Relative
+# Pfade im Befehl gelten dort, nicht zwingend im Arbeitsverzeichnis des Hooks.
+befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
+
+# --- Relevanz: ohne Parser, absichtlich grob (fail-closed) -----------------
+# Zeilenfortsetzungen (Backslash + Zeilenende) verbinden Shell-Woerter. Die lose
+# Kopie ohne " ' \ und in Kleinbuchstaben erkennt auch g"i"t, g\it und GIT
+# (macOS startet /usr/bin/GIT: das Dateisystem unterscheidet die Schreibung nicht).
+zeile="${befehl//\\$'\n'/}"
+lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z')
+# Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
+ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g")
+expansion=0
+case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
+WG='(^|[^a-z0-9_])'
+stagewort=0; git_stage=0
+printf '%s' "$lose" | grep -qE "${WG}(add|commit)([^a-z0-9_]|$)" && stagewort=1
+printf '%s' "$lose" | grep -qE "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" && git_stage=1
+# Weder git mit add/commit noch eine Expansion: nichts zu pruefen.
+[ "$git_stage" -eq 1 ] || [ "$expansion" -eq 1 ] || exit 0
+
+case "$befehl_ort" in
+  /*) [ -d "$befehl_ort" ] || { echo "BLOCKIERT — cwd ist kein vorhandenes Verzeichnis." >&2; exit 2; } ;;
+  *) echo "BLOCKIERT — cwd fehlt oder ist ungueltig." >&2; exit 2 ;;
+esac
+
+kontext_fehler() {
+  echo "BLOCKIERT — Git-Zielkontext nicht sicher aufloesbar." >&2
+  exit 2
+}
+
+positivliste_sperre() {
+  {
+    echo "BLOCKIERT — Befehl mit git add/commit ist kein einfacher git-Befehl."
+    echo "Gemessen wird nur: git [-C <pfad>] add|commit … — ohne Vorsatz (VAR=…, env,"
+    echo "command, cd …), ohne Quoting im Programmnamen, ohne \$, Backtick oder Klammern"
+    echo "ausserhalb der Commit-Nachricht (-m/-F)."
+    echo "Bitte als einfachen Befehl ohne Vorsatz ausfuehren: git add <pfad>"
+    echo "Verzeichnis per git -C <pfad>. Text, der git add/commit nur nennt, bitte in eine"
+    echo "Datei auslagern."
+  } >&2
+  exit 2
+}
+
+# --- Zerlegung (Positivliste) ----------------------------------------------
+# zerlege_zeile BEFEHL — Woerter und Operatoren, nichts wird ausgefuehrt.
+# Ergebnis: tok (Wort bzw. Operator), art (Merkmale), Rueckgabe 1 = nicht lesbar.
+# art: op = Operator (; && || | & NL), r = harmlose Umleitung, hd = Here-Document
+# mit quotiertem Begrenzer; sonst Merkmale eines Wortes:
+#   w = nur unquotierte sichere Zeichen   q = Anfuehrungszeichen
+#   g = unquotierter Glob (* ? [ ])       s = ( ) { } \ ` $ in Anfuehrungszeichen
+#   d = $name in doppelten Anfuehrungszeichen
+#   h = Commit-Nachricht "$(cat <<'EOF' … EOF )" (Begrenzer quotiert, Text woertlich)
+# Alles andere — $ und Backtick ohne Quotes, $( ${ und Backtick in "…", $'…',
+# Klammern, Bloecke, Backslash, andere Umleitungen — ist nicht lesbar.
+UMLEITUNGEN="2>&1 1>&2 >&2 &>/dev/null 1>/dev/null 2>/dev/null >/dev/null"
+DQ_HALT='["\\$`]'
+SONDER_MUSTER='*[$`(){}\\]*'
+KLAMMER_MUSTER='*[(){}]*'
+HEREDOC_KOPF='"$(cat <<'"'"
+
+merk_dazu() { case "$merk" in *"$1"*) ;; *) merk="$merk$1" ;; esac; }
+wort_beginnen() { if [ "$begonnen" -eq 0 ]; then begonnen=1; merk=""; fi; }
+wort_ende() {
+  if [ "$begonnen" -eq 1 ]; then
+    tok+=("$wort"); art+=("${merk:-w}"); wort=""; merk=""; begonnen=0
+  fi
+}
+op_dazu() { wort_ende; tok+=("$1"); art+=(op); }
+
+umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
+  local r teil d
+  for r in $UMLEITUNGEN; do
+    case "$rest" in
+      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); rest="${rest#"$r"}"; return 0 ;;
+    esac
+  done
+  case "$rest" in
+    "<<'"* | "<< '"*)
+      [ -z "$hd" ] || return 1
+      teil="${rest#<<}"; teil="${teil# }"; teil="${teil#\'}"
+      d="${teil%%\'*}"
+      case "$d" in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 1 ;; esac
+      case "$teil" in "$d'"*) ;; *) return 1 ;; esac
+      hd="$d"; tok+=("<<$d"); art+=(hd); rest="${teil#"$d'"}"; return 0 ;;
+  esac
+  return 1
+}
+
+heredoc_cat() { # "$(cat <<'D' … D )" als Ganzes; Text bis zur ersten Zeile D
+  local t d nach
+  t="${rest#"$HEREDOC_KOPF"}"
+  d="${t%%\'*}"
+  case "$d" in '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 1 ;; esac
+  t="${t#"$d"}"
+  case "$t" in "'"$'\n'*) t="${t:1}" ;; *) return 1 ;; esac
+  # Die Shell beendet den Text an der ERSTEN Zeile, die genau D ist.
+  case "$t" in *$'\n'"$d"$'\n'*) nach="${t#*$'\n'"$d"$'\n'}" ;; *) return 1 ;; esac
+  while :; do case "$nach" in [' '$'\t']*) nach="${nach:1}" ;; *) break ;; esac; done
+  case "$nach" in ')"'*) rest="${nach:2}" ;; *) return 1 ;; esac
+  merk_dazu h; wort="$wort<heredoc>"
+  return 0
+}
+
+zerlege_zeile() {
+  local zeile_rest="$1" lauf
+  rest="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""
+  tok=(); art=()
   while [ -n "$rest" ]; do
     case "$rest" in
-      [' '$'\t']*)
-        if [ "$begonnen" -eq 1 ]; then tok+=("$wort"); wort=""; begonnen=0; fi
-        rest="${rest:1}" ;;
-      "'"*)
-        teil="${rest:1}"
-        case "$teil" in *"'"*) ;; *) return 1 ;; esac
-        wort+="${teil%%\'*}"; begonnen=1; rest="${teil#*\'}" ;;
-      '"'*)
-        teil="${rest:1}"
-        case "$teil" in *'"'*) ;; *) return 1 ;; esac
-        lauf="${teil%%\"*}"
-        case "$lauf" in *['$`\']*) return 1 ;; esac
-        wort+="$lauf"; begonnen=1; rest="${teil#*\"}" ;;
-      [A-Za-z0-9._/@+,=:%-]*)
+      [' '$'\t']*) wort_ende; rest="${rest:1}" ;;
+      $'\n'*)
+        op_dazu NL; rest="${rest:1}"
+        if [ -n "$hd" ]; then
+          # Here-Document-Text bis zur Zeile, die genau der Begrenzer ist.
+          while :; do
+            [ -n "$rest" ] || return 1
+            lauf="${rest%%$'\n'*}"
+            if [ "$lauf" = "$hd" ]; then rest="${rest#"$lauf"}"; break; fi
+            case "$rest" in *$'\n'*) rest="${rest#*$'\n'}" ;; *) return 1 ;; esac
+          done
+          hd=""
+        fi ;;
+      ';;'* | '|&'*) return 1 ;;
+      '&&'* | '||'*) op_dazu "${rest:0:2}"; rest="${rest:2}" ;;
+      ';'* | '|'*) op_dazu "${rest:0:1}"; rest="${rest:1}" ;;
+      '&'*)
+        if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
+        op_dazu '&'; rest="${rest:1}" ;;
+      '#'*)
+        [ "$begonnen" -eq 0 ] || return 1
+        rest="${rest#"${rest%%$'\n'*}"}" ;;   # Kommentar bis Zeilenende
+      [0-9]*)
+        if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
-        wort+="$lauf"; begonnen=1; rest="${rest#"$lauf"}" ;;
+        wort_beginnen; wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
+      '<'* | '>'*)
+        if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
+        return 1 ;;
+      "'"*)
+        lauf="${rest:1}"
+        case "$lauf" in *"'"*) ;; *) return 1 ;; esac
+        lauf="${lauf%%\'*}"
+        wort_beginnen; merk_dazu q
+        case "$lauf" in $SONDER_MUSTER) merk_dazu s ;; esac
+        wort="$wort$lauf"; rest="${rest:1}"; rest="${rest#*\'}" ;;
+      '"'*)
+        wort_beginnen; merk_dazu q
+        if [ "${rest:0:${#HEREDOC_KOPF}}" = "$HEREDOC_KOPF" ]; then
+          heredoc_cat || return 1
+          continue
+        fi
+        rest="${rest:1}"
+        while :; do
+          lauf="${rest%%$DQ_HALT*}"
+          case "$lauf" in $KLAMMER_MUSTER) merk_dazu s ;; esac
+          wort="$wort$lauf"; rest="${rest#"$lauf"}"
+          case "$rest" in
+            '"'*) rest="${rest:1}"; break ;;
+            '\'*) merk_dazu s; wort="$wort${rest:1:1}"; rest="${rest:2}" ;;
+            '$('* | '${'*) return 1 ;;
+            '$'*) merk_dazu d; wort="$wort\$"; rest="${rest:1}" ;;
+            *) return 1 ;;   # Backtick oder kein schliessendes "
+          esac
+        done ;;
+      [A-Za-z._/@+,=:%-]*)
+        lauf="${rest%%[!A-Za-z0-9._/@+,=:%-]*}"
+        wort_beginnen; wort="$wort$lauf"; rest="${rest#"$lauf"}" ;;
+      ['*?']* | '['* | ']'*)
+        wort_beginnen; merk_dazu g; wort="$wort${rest:0:1}"; rest="${rest:1}" ;;
       *) return 1 ;;
     esac
   done
-  [ "$begonnen" -eq 1 ] && tok+=("$wort")
+  [ -z "$hd" ] || return 1
+  wort_ende
+  return 0
+}
+
+# --- Abschnitte (getrennt an ; && || | & Zeilenumbruch) ---------------------
+# Vor dem letzten add/commit der Zeile duerfen nur lesende git-Befehle stehen;
+# alles andere koennte Arbeitsbaum, Index oder Konfiguration vor der Messung
+# veraendern. Danach zusaetzlich die ueblichen Folgebefehle.
+NUR_LESEN=" status diff log show rev-parse ls-files fetch remote branch tag describe shortlog "
+DANACH="$NUR_LESEN push pull checkout switch merge rebase stash restore reset "
+FILTER=" head tail grep wc cat sort uniq cut "
+
+literal_ok() { # Wort j in w/f: keine Expansion, keine Sonderzeichen, kein GIT_
+  case "${f[$1]}" in *d* | *h* | *s*) return 1 ;; esac
+  case "${w[$1]}" in *GIT_*) return 1 ;; esac
   return 0
 }
 
 # Eine Pfadangabe, die gezielt gemessen werden darf: woertlich, ohne
 # git-Pathspec-Magie (:/, :(glob)…), ohne Platzhalter, nicht "." und nicht leer.
-# Alles andere misst der Guard breit.
 # Ausnahme: Nach einem gelesenen `git -C <pfad>` gilt "." als messbar. Dann
 # misst der Guard ohnehin im Zielverzeichnis, und "." ist genau dieses.
 gezielt_messbar() {
@@ -164,329 +378,226 @@ gezielt_messbar() {
   return 0
 }
 
-# messart: alt | breit_A | breit_u | gezielt | keine
-#   alt     — Befehl nicht sicher zerlegbar: Regeln wie vor der gezielten Messung
-#   gezielt — `git add|commit … -- <pfade>`: nur diese Pfade messen
-messart=alt
-mess_optionen=()
-pfade=()
-mit_c=0   # 1, wenn mindestens ein woertliches -C gelesen wurde
+pfad_dazu() { # Wort j als Pfad
+  case "${f[$1]}" in *g*) breit=1 ;; esac
+  gezielt_messbar "${w[$1]}" || breit=1
+  mess_pfade+=("${w[$1]}")
+}
 
-pruefe_add() { # wertet tok[2..] eines `git add` aus
-  local a nach_dd=0 zwang=0 nur_verfolgt=0 breit=0
-  for a in "${tok[@]:2}"; do
+lies_add() { # ab Wort j; setzt a_messart, mess_optionen, mess_pfade
+  local j=$1 a b k nach_dd=0 nur_verfolgt=0 alle=0 zwang=0
+  breit=0
+  for ((; j < n; j++)); do
+    literal_ok "$j" || return 1
+    a="${w[$j]}"
     if [ "$nach_dd" -eq 0 ]; then
       case "$a" in
         --) nach_dd=1; continue ;;
-        -f | --force) zwang=1; continue ;;
-        -u | --update) nur_verfolgt=1; continue ;;
-        -v | --verbose) continue ;;
-        -*) messart=alt; return ;;   # -A, --all, -p, -N, --pathspec-from-file …
+        --force) zwang=1; continue ;;
+        --update) nur_verfolgt=1; continue ;;
+        --all | --no-ignore-removal) alle=1; continue ;;
+        --verbose | --dry-run | --intent-to-add) continue ;;
+        --*) return 1 ;;   # --pathspec-from-file, -p … : nicht messbar
+        -?*)
+          b="${a#-}"
+          for ((k = 0; k < ${#b}; k++)); do
+            case "${b:k:1}" in
+              f) zwang=1 ;;
+              u) nur_verfolgt=1 ;;
+              A) alle=1 ;;
+              v | n | N) ;;
+              *) return 1 ;;
+            esac
+          done
+          continue ;;
       esac
     fi
-    gezielt_messbar "$a" || breit=1
-    pfade+=("$a")
+    pfad_dazu "$j"
   done
-  if [ "${#pfade[@]}" -eq 0 ] || [ "$breit" -eq 1 ]; then
-    if [ "$nur_verfolgt" -eq 1 ]; then messart=breit_u; else messart=breit_A; fi
-    return
+  if [ "$alle" -eq 1 ] || [ "$breit" -eq 1 ] || [ "${#mess_pfade[@]}" -eq 0 ]; then
+    if [ "$nur_verfolgt" -eq 1 ] && [ "$alle" -eq 0 ]; then a_messart=breit_u; else a_messart=breit_A; fi
+  else
+    a_messart=gezielt
+    [ "$nur_verfolgt" -eq 1 ] && mess_optionen+=(-u)
   fi
+  # -f nimmt auch Ignoriertes auf — gezielt wie breit.
   [ "$zwang" -eq 1 ] && mess_optionen+=(-f)
-  [ "$nur_verfolgt" -eq 1 ] && mess_optionen+=(-u)
-  messart=gezielt
+  return 0
 }
 
-pruefe_commit() { # wertet tok[2..] eines `git commit` aus
-  local a b j nach_dd=0 wert_folgt=0 alle=0 breit=0
-  for a in "${tok[@]:2}"; do
-    if [ "$wert_folgt" -eq 1 ]; then wert_folgt=0; continue; fi
-    if [ "$nach_dd" -eq 1 ]; then
-      gezielt_messbar "$a" || breit=1; pfade+=("$a"); continue
-    fi
+lies_commit() { # ab Wort j; Nachricht, Datei, Autor und Vorlage-Commit sind Daten
+  local j=$1 a b k nach_dd=0 wert=0 alle=0
+  breit=0
+  for ((; j < n; j++)); do
+    # Datenargument: wird nicht entquotet und nicht ausgewertet.
+    if [ "$wert" -eq 1 ]; then wert=0; continue; fi
+    if [ "$wert" -eq 2 ]; then wert=0; literal_ok "$j" || return 1; continue; fi
+    if [ "$nach_dd" -eq 1 ]; then literal_ok "$j" || return 1; pfad_dazu "$j"; continue; fi
+    a="${w[$j]}"
+    case "$a" in
+      --message=* | --file=* | --author=* | --reuse-message=* | --reedit-message=*) continue ;;
+      -[!-]*)
+        # Kurzoptionen; ein angehaengter Wert von m F C c ist Daten.
+        b="${a#-}"
+        for ((k = 0; k < ${#b}; k++)); do
+          case "${b:k:1}" in
+            a | p) alle=1 ;;
+            q | v | s | n | e | o | i | z) ;;
+            m | F | C | c) [ $((k + 1)) -lt ${#b} ] || wert=1; break ;;
+            t) [ $((k + 1)) -lt ${#b} ] || wert=2; literal_ok "$j" || return 1; break ;;
+            S | u) literal_ok "$j" || return 1; break ;;
+            *) return 1 ;;
+          esac
+        done
+        continue ;;
+    esac
+    literal_ok "$j" || return 1
     case "$a" in
       --) nach_dd=1 ;;
-      --all) alle=1 ;;
-      --pathspec-from-file | --pathspec-from-file=*) breit=1 ;;
-      # Optionen mit Wert im naechsten Wort. Eine hier fehlende Option wird als
-      # Pfad gelesen und gemessen — die sichere Richtung.
-      --message | --file | --reuse-message | --reedit-message | --fixup | --squash | \
-      --author | --date | --template | --cleanup | --trailer) wert_folgt=1 ;;
-      --*) ;;
-      -?*)
-        b="${a#-}"
-        for ((j = 0; j < ${#b}; j++)); do
-          case "${b:j:1}" in
-            a) alle=1 ;;
-            m | F | C | c | t) [ $((j + 1)) -lt ${#b} ] || wert_folgt=1; break ;;
-            S | u) break ;;   # optionaler Wert, nur angehaengt
-          esac
-        done ;;
-      *) gezielt_messbar "$a" || breit=1; pfade+=("$a") ;;
+      --all | --patch | --interactive) alle=1 ;;
+      --message | --file | --author | --reuse-message | --reedit-message) wert=1 ;;
+      --template | --date | --cleanup | --trailer | --fixup | --squash) wert=2 ;;
+      --template=* | --date=* | --cleanup=* | --trailer=* | --fixup=* | --squash=* | \
+        --gpg-sign=* | --untracked-files=*) ;;
+      --quiet | --verbose | --signoff | --no-signoff | --no-verify | --verify | --amend | \
+        --no-edit | --edit | --allow-empty | --allow-empty-message | --dry-run | --short | \
+        --branch | --porcelain | --long | --null | --status | --no-status | --reset-author | \
+        --no-post-rewrite | --only | --include | --no-gpg-sign | --gpg-sign | --untracked-files) ;;
+      -*) return 1 ;;   # --pathspec-from-file und Unbekanntes: nicht messbar
+      *) pfad_dazu "$j" ;;
     esac
   done
   # commit stagt nur bereits Verfolgtes: mit -a alles, mit Pfaden diese Pfade.
-  if [ "$alle" -eq 1 ] || [ "$breit" -eq 1 ]; then messart=breit_u
-  elif [ "${#pfade[@]}" -gt 0 ]; then mess_optionen+=(-u); messart=gezielt
-  else messart=keine
+  if [ "$alle" -eq 1 ] || [ "$breit" -eq 1 ]; then a_messart=breit_u
+  elif [ "${#mess_pfade[@]}" -gt 0 ]; then mess_optionen+=(-u); a_messart=gezielt
+  else a_messart=keine
   fi
+  return 0
 }
 
-kontext_fehler() {
-  echo "BLOCKIERT — Git-Zielkontext nicht sicher aufloesbar." >&2
-  exit 2
-}
-
-# normalisiere_git — macht aus tok einen Aufruf mit tok[0]=git, wenn der
-# Programmname git ist: auch mit Pfadpraefix (/usr/bin/git, ./git) und nach
-# vorangestelltem command, exec, env oder VAR=wert. Optionen dieser Vorsaetze
-# (env -i, command -p) liest er nicht; dann bleibt tok unveraendert, und der
-# Befehl laeuft wie bisher ueber die breite Messung bzw. die Sperre.
-# GIT_*-Zuweisungen sind hier schon gesperrt (siehe Pruefung davor).
-normalisiere_git() {
-  local vorsatz=1
-  while [ "${#tok[@]}" -gt 0 ] && [ "$vorsatz" -eq 1 ]; do
-    case "${tok[0]}" in
-      command | exec | [A-Za-z_]*=*) tok=("${tok[@]:1}") ;;
-      env)
-        tok=("${tok[@]:1}")
-        while [ "${#tok[@]}" -gt 0 ]; do
-          case "${tok[0]}" in
-            [A-Za-z_]*=*) tok=("${tok[@]:1}") ;;
-            *) break ;;
-          esac
-        done ;;
-      *) vorsatz=0 ;;
+# abschnitt_lesen <start> <ende> <nach_pipe> — liest einen Abschnitt.
+# Setzt a_unter (Unterbefehl, "" leer, "|filter"), a_ort, a_messart.
+abschnitt_lesen() {
+  local s=$1 e=$2 pipe=$3 i j ziel heredoc=0
+  w=(); f=(); mess_optionen=(); mess_pfade=()
+  a_unter=""; a_ort="$befehl_ort"; a_messart=keine; mit_c=0
+  for ((i = s; i < e; i++)); do
+    case "${art[$i]}" in
+      r) continue ;;
+      hd) heredoc=1; continue ;;
+    esac
+    w+=("${tok[$i]}"); f+=("${art[$i]}")
+  done
+  n=${#w[@]}
+  if [ "$n" -eq 0 ]; then [ "$heredoc" -eq 0 ]; return; fi
+  if [ "${w[0]}" != git ] || [ "${f[0]}" != w ]; then
+    # Nur lesende Filter hinter einer Pipe; alles andere ist ein Vorsatz.
+    [ "$pipe" -eq 1 ] && [ "$heredoc" -eq 0 ] && [ "${f[0]}" = w ] || return 1
+    case "$FILTER" in *" ${w[0]} "*) ;; *) return 1 ;; esac
+    for ((j = 1; j < n; j++)); do literal_ok "$j" || return 1; done
+    a_unter='|filter'; return 0
+  fi
+  j=1
+  while [ "$j" -lt "$n" ]; do
+    case "${w[$j]}" in
+      -C)
+        [ "${f[$j]}" = w ] && [ $((j + 1)) -lt "$n" ] || return 1
+        case "${f[$((j + 1))]}" in w | q) ;; *) return 1 ;; esac
+        literal_ok $((j + 1)) || return 1
+        # Nacheinander, relativ physisch vom vorherigen Ort; leeres -C aendert nichts.
+        ziel="${w[$((j + 1))]}"
+        case "$ziel" in
+          '') ziel="$a_ort" ;;
+          /*) ;;
+          *) ziel="$a_ort/$ziel" ;;
+        esac
+        ziel=$(cd -P "$ziel" 2>/dev/null && pwd -P) || kontext_fehler
+        a_ort="$ziel"; mit_c=1
+        j=$((j + 2)) ;;
+      -*) return 1 ;;   # -c, --git-dir, --work-tree, --namespace …: nicht in der Positivliste
+      *) break ;;
     esac
   done
-  case "${tok[0]:-}" in
-    git | */git) tok[0]=git; return 0 ;;
+  if [ "$j" -ge "$n" ]; then a_unter=git; [ "$heredoc" -eq 0 ]; return; fi
+  [ "${f[$j]}" = w ] || return 1
+  a_unter="${w[$j]}"
+  case "$a_unter" in
+    add) [ "$heredoc" -eq 0 ] || return 1; lies_add $((j + 1)) ;;
+    commit) lies_commit $((j + 1)) ;;
+    *)
+      [ "$heredoc" -eq 0 ] || return 1
+      for ((j = j + 1; j < n; j++)); do literal_ok "$j" || return 1; done ;;
   esac
-  return 1
 }
 
-if [ "$modus" = hook ]; then
-  # GIT_DIR, GIT_WORK_TREE & Co. verlegen den Zielkontext, ob als Zuweisung vor
-  # git (mit oder ohne env/command, quotiert oder nicht) oder als Zuweisung bzw.
-  # Export irgendwo in derselben Zeile. Nicht aufloesen, sondern sperren
-  # (fail-closed). Grenze: Was frueher in der Sitzung exportiert wurde, sieht der
-  # Guard nicht. Erfasst wird jede GIT_*-Variable, nicht nur eine feste Liste.
-  einfach=0
-  if [ "$substitution" -eq 0 ] && [ "$befehl_zeile" = "$befehl" ] && zerlege "$befehl"; then einfach=1; fi
-  if [ "$einfach" -eq 1 ]; then
-    # Einfacher Befehl: Woerter vor dem LETZTEN Wort, das ein Git-Programm ist, gelten
-    # als Vorsaetze; dort sperrt jede GIT_*-Zuweisung. So zaehlt ein Optionswert namens
-    # git (env -u git, sudo -u git) nicht als Ende. Eine Commit-Nachricht ist ein Wort
-    # und kein Git-Programm. env -S/--split-string baut eine neue Zeile: sperren.
-    letztes=-1; i=0
-    for wort in "${tok[@]}"; do
-      case "$wort" in git | */git) letztes=$i ;; esac
-      i=$((i + 1))
-    done
-    i=0
-    for wort in "${tok[@]}"; do
-      [ "$i" -lt "$letztes" ] || break
-      case "$wort" in
-        GIT_[A-Za-z0-9_]*=*) kontext_fehler ;;
-      esac
-      i=$((i + 1))
-    done
-    if [ "${tok[0]:-}" = env ]; then
-      for wort in "${tok[@]:1}"; do
-        case "$wort" in
-          -S* | --split-string*) kontext_fehler ;;
-          -*) ;;
-          *) break ;;
-        esac
-      done
-    fi
-  else
-    # Kette, Substitution oder unlesbar: jede GIT_*-Zuweisung und jeder Export
-    # eines GIT_*-Namens in der Zeile sperrt. Fehlalarm bei solchen Texten in
-    # einer Commit-Nachricht innerhalb einer Kette wird in Kauf genommen.
-    GIT_ENV_ZEILE='(^|[[:space:];&|(`"'"'"'])GIT_[A-Za-z0-9_]*\+?='
-    GIT_ENV_EXPORT='(^|[;&|(]|[[:space:]])(export|declare|typeset|local|readonly)([[:space:]]+[^;&|]*)?[[:space:]]GIT_[A-Za-z0-9_]*'
-    # Pruefung auf der Zeile ohne Fortsetzungen und auf der entquoteten Kopie (B1).
-    for zeile in "$befehl_zeile" "$befehl_entq"; do
-      if printf '%s' "$zeile" | grep -qE -- "$GIT_ENV_ZEILE" ||
-          printf '%s' "$zeile" | grep -qE -- "$GIT_ENV_EXPORT"; then
-        kontext_fehler
-      fi
-    done
-  fi
-  if [ "$einfach" -eq 1 ] && normalisiere_git; then
-    # Kontextoptionen in Reihenfolge lesen; niemals die Eingabe ausfuehren.
-    kontext=()
-    hat_kontext=0
-    wert_folgt=0
-    for wort in "${tok[@]:1}"; do
-      if [ "$wert_folgt" -eq 1 ]; then wert_folgt=0; continue; fi
-      case "$wort" in
-        -C|--git-dir|--git-dir=*|--work-tree|--work-tree=*) hat_kontext=1; break ;;
-        -c|--config-env|--namespace|--super-prefix) wert_folgt=1 ;;
-        -*) ;;
-        *) break ;; # Erst ein Wort ausserhalb eines Optionswerts ist der Unterbefehl.
-      esac
-    done
-    if [ "$hat_kontext" -eq 1 ]; then
-      while [ "${tok[1]:-}" != add ] && [ "${tok[1]:-}" != commit ]; do
-        case "${tok[1]:-}" in
-          -C)
-            [ "${#tok[@]}" -ge 3 ] || kontext_fehler
-            case "${tok[2]}" in
-              '') ziel="$befehl_ort" ;;
-              /*) ziel="${tok[2]}" ;;
-              *) ziel="$befehl_ort/${tok[2]}" ;;
-            esac
-            ziel=$(cd -P "$ziel" 2>/dev/null && pwd -P) || kontext_fehler
-            befehl_ort="$ziel"; mit_c=1
-            tok=(git "${tok[@]:3}") ;;
-          --git-dir | --work-tree)
-            [ "${#tok[@]}" -ge 3 ] && [ -n "${tok[2]}" ] || kontext_fehler
-            kontext+=("${tok[1]}=${tok[2]}")
-            tok=(git "${tok[@]:3}") ;;
-          --git-dir=* | --work-tree=*)
-            kontext+=("${tok[1]}"); tok=(git "${tok[@]:2}") ;;
-          -* | '') kontext_fehler ;;
-          *) break ;; # Anderer Unterbefehl: breit im aufgeloesten Kontext messen.
-        esac
-      done
-      mess_ort="$befehl_ort"
-      # Git loest relative --git-dir/--work-tree nach allen -C auf. Danach
-      # absolute Werte festhalten, damit auch Messungen im Stamm gleich bleiben.
-      if [ "${#kontext[@]}" -gt 0 ]; then
-        ziel_git=$(git -C "$mess_ort" "${kontext[@]}" rev-parse --absolute-git-dir 2>/dev/null) || kontext_fehler
-        ziel_baum=$(git -C "$mess_ort" "${kontext[@]}" rev-parse --show-toplevel 2>/dev/null) || kontext_fehler
-        export GIT_DIR="$ziel_git" GIT_WORK_TREE="$ziel_baum"
-      fi
-    fi
-    case "${tok[1]:-}" in
-      add) pruefe_add ;;
-      commit) pruefe_commit ;;
-    esac
-  else
-    # Nur unlesbare Git-Kontextoptionen sperren; Shell-Verhalten bleibt gleich.
-    # Optionen anderer Programme und Argumente nach dem Unterbefehl zaehlen
-    # nicht. Nur globale Optionen mit bekanntem Pflichtwert verbrauchen ein Wort.
-    GIT_KONTEXT_VOR='(^|[;&|]|\s)'"$GIT_PROG"'\s+(((-c|--config-env|--namespace|--super-prefix)\s+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|]+)|-[^[:space:];&|]*)\s+)*'
-    if printf '%s' "$befehl" | grep -qE -- "${GIT_KONTEXT_VOR}(-C|--git-dir|--work-tree)([=[:space:]]|$)"; then
-      kontext_fehler
-    fi
-  fi
-  # Nicht zerlegbar oder kein schlichtes `git add|commit`: messart bleibt alt.
-  [ "$messart" = keine ] && [ "${hat_kontext:-0}" -eq 0 ] && exit 0
-fi
-
-if [ "$modus" = hook ]; then
-  cd "$mess_ort" || { echo "BLOCKIERT — Wechsel nach cwd gescheitert; Befehl nicht messbar." >&2; exit 2; }
-fi
-repo_wurzel=$(git rev-parse --show-toplevel 2>/dev/null) || {
-  [ "$modus" = hook ] && { echo "BLOCKIERT — Repo aus cwd nicht bestimmbar; Befehl nicht messbar." >&2; exit 2; }
-  exit 0
-}
-cd "$repo_wurzel" || { [ "${hat_kontext:-0}" -eq 1 ] && kontext_fehler; exit 0; }
-[ "$messart" = keine ] && exit 0
-
-musterdatei=".claude/geschuetzte-pfade"
-for kandidat in .claude/geschuetzte-pfade .codex/geschuetzte-pfade .geschuetzte-pfade; do
-  if [ -f "$kandidat" ]; then musterdatei="$kandidat"; break; fi
-done
-muster=()
-if [ -f "$musterdatei" ]; then
-  while IFS= read -r zeile; do
-    zeile="${zeile%%#*}"
-    zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
-    [ -n "$zeile" ] && muster+=("$zeile")
-  done < "$musterdatei"
-fi
-[ ${#muster[@]} -eq 0 ] && muster=("${VORGABE_MUSTER[@]}")
-
-# Kandidaten: was der Befehl TATSAECHLICH stagen wuerde — gemessen mit
-# `git add --dry-run`, nicht geschaetzt mit `git status`. Der Unterschied ist
-# nicht kosmetisch: `git status` weiss nichts darueber, ob eine Datei vom
-# Befehl ueberhaupt erfasst wuerde, und beruecksichtigt .gitignore nicht.
-#
-#   -u / --update / commit -a  -> nur bereits Verfolgtes
-#   alles andere               -> auch Unverfolgtes
-#
-# Ohne diese Unterscheidung kommt ein Fehlalarm garantiert: `git add -u` bei
-# gleichzeitig herumliegender, unverfolgter .env. Und ein Guard, der grundlos
-# blockt, wird abgeschaltet — danach schuetzt er gar nichts mehr.
-if [ "$modus" = staged ]; then
-  # Was schon im Index liegt — hinzugefuegt oder geaendert.
-  kandidaten=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)
-else
-  if [ "$messart" = alt ]; then
-    # Wie vor der gezielten Messung: -u bzw. commit -a misst Verfolgtes, jedes
-    # andere git add alles, ein unlesbares git commit (Pfade moeglich) Verfolgtes.
-    if [ "$substitution" -eq 1 ]; then
-      messart=breit_A
-    elif printf '%s' "$befehl" | grep -qE "${GIT_VOR}add\s+(-u|--update)(\s|$)" \
-       || printf '%s' "$befehl" | grep -qE "${GIT_VOR}commit([^;&|]*)?\s-[A-Za-z]*a"; then
-      messart=breit_u
-    elif printf '%s' "$befehl" | grep -qE "${GIT_VOR}add(\s|$)"; then
-      messart=breit_A
-    else
-      messart=breit_u
-    fi
-  fi
-
-  if [ "$messart" = gezielt ] \
-     && [ "$(git -C "$befehl_ort" rev-parse --show-toplevel 2>/dev/null)" != "$repo_wurzel" ]; then
-    # Ohne Kontextoption bleibt die bisherige breite Messung erhalten.
-    if [ "${hat_kontext:-0}" -eq 1 ]; then kontext_fehler; fi
-    messart=breit_A
-  fi
-
-  if [ "$messart" = gezielt ]; then
-    # Nur die Pfade des Befehls, gemessen dort, wo der Befehl laeuft. Ausgabe
-    # ist relativ zur Repo-Wurzel. Fehlt ein Pfad, scheitert der Trockenlauf
-    # (rc != 0) — dann greift unten der Rueckfall auf den ganzen Arbeitsbaum.
-    roh=$(git -C "$befehl_ort" add --dry-run ${mess_optionen[@]+"${mess_optionen[@]}"} -- "${pfade[@]}" 2>/dev/null); rc=$?
-  elif [ "$messart" = breit_u ]; then
-    roh=$(git add -u --dry-run 2>/dev/null); rc=$?
-  else
-    roh=$(git add -A --dry-run 2>/dev/null); rc=$?
-  fi
-
-  if [ "$rc" -ne 0 ]; then
-    # Rueckfall nur bei echtem Fehlschlag (alter git, Sonderzustand, Pfad
-    # existiert nicht). Ein LEERES Messergebnis ist kein Fehlschlag, sondern
-    # die Aussage "nichts betroffen".
-    kandidaten=$(git status --porcelain --untracked-files=all 2>/dev/null | sed 's/^...//' | sed 's/.* -> //')
-  else
-    # Zeilenformat: add 'pfad' / remove 'pfad'. Nur Hinzufuegen interessiert.
-    kandidaten=$(printf '%s\n' "$roh" | sed -n "s/^add '\(.*\)'$/\1/p")
-  fi
-fi
-[ -z "$kandidaten" ] && exit 0
-
-treffer=()
-while IFS= read -r pfad; do
-  [ -z "$pfad" ] && continue
-  pfad="${pfad%\"}"; pfad="${pfad#\"}"
-  basis="${pfad##*/}"
-  for m in "${muster[@]}"; do
-    # shellcheck disable=SC2053
-    if [[ "$pfad" == $m || "$basis" == $m ]]; then
-      treffer+=("$pfad")
-      break
+# pruefe_zeile — 0, wenn die ganze Zeile aus erlaubten Abschnitten besteht.
+pruefe_zeile() {
+  local i k s=0 pipe=0 letzte=-1 anzahl=${#tok[@]}
+  abschn_s=(); abschn_e=(); abschn_p=(); abschn_u=()
+  for ((i = 0; i <= anzahl; i++)); do
+    if [ "$i" -eq "$anzahl" ] || [ "${art[$i]}" = op ]; then
+      abschn_s+=("$s"); abschn_e+=("$i"); abschn_p+=("$pipe")
+      if [ "$i" -lt "$anzahl" ] && [ "${tok[$i]}" = '|' ]; then pipe=1; else pipe=0; fi
+      s=$((i + 1))
     fi
   done
-done <<< "$kandidaten"
+  for ((k = 0; k < ${#abschn_s[@]}; k++)); do
+    abschnitt_lesen "${abschn_s[$k]}" "${abschn_e[$k]}" "${abschn_p[$k]}" || return 1
+    abschn_u+=("$a_unter")
+    case "$a_unter" in add | commit) letzte=$k ;; esac
+  done
+  for ((k = 0; k < ${#abschn_u[@]}; k++)); do
+    case "${abschn_u[$k]}" in
+      add | commit | '' | '|filter' | git) ;;
+      *)
+        if [ "$k" -lt "$letzte" ]; then
+          case "$NUR_LESEN" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac
+        else
+          case "$DANACH" in *" ${abschn_u[$k]} "*) ;; *) return 1 ;; esac
+        fi ;;
+    esac
+  done
+  return 0
+}
 
-[ ${#treffer[@]} -eq 0 ] && exit 0
+# --- Ablauf ----------------------------------------------------------------
+lesbar=0
+if zerlege_zeile "$befehl" && pruefe_zeile; then lesbar=1; fi
 
-{
-  if [ "$modus" = staged ]; then echo "BLOCKIERT — geschuetzte Datei im Index:"; else echo "BLOCKIERT — geschuetzte Datei im Arbeitsbaum:"; fi
-  for t in "${treffer[@]}"; do echo "  - $t"; done
-  echo
-  if [ "$modus" = staged ]; then
-    echo "Sie liegt bereits im Index — dieser Commit wuerde sie aufnehmen."
-    echo "Aus dem Index nehmen: git restore --staged <datei>"
-  else
-    echo "Dieser Befehl koennte sie der Versionsverwaltung hinzufuegen."
-  fi
-  echo "Erst .gitignore ergaenzen oder die Datei aus dem Arbeitsbaum nehmen,"
-  echo "dann erneut versuchen. Schutzmuster: $musterdatei"
-} >&2
-exit 2
+cd "$befehl_ort" || { echo "BLOCKIERT — Wechsel nach cwd gescheitert; Befehl nicht messbar." >&2; exit 2; }
+
+if [ "$lesbar" -eq 1 ]; then
+  # Jeden add/commit-Abschnitt in seinem eigenen Kontext messen.
+  for ((k = 0; k < ${#abschn_s[@]}; k++)); do
+    case "${abschn_u[$k]}" in add | commit) ;; *) continue ;; esac
+    abschnitt_lesen "${abschn_s[$k]}" "${abschn_e[$k]}" "${abschn_p[$k]}" || positivliste_sperre
+    [ "$a_messart" = keine ] && [ "$a_ort" = "$befehl_ort" ] && continue
+    wurzel=$(git -C "$a_ort" rev-parse --show-toplevel 2>/dev/null) || {
+      [ "$a_ort" = "$befehl_ort" ] || kontext_fehler
+      echo "BLOCKIERT — Repo aus cwd nicht bestimmbar; Befehl nicht messbar." >&2; exit 2
+    }
+    [ "$a_messart" = keine ] && continue
+    messe "$a_ort" "$wurzel" "$a_messart"
+  done
+  melde_treffer
+fi
+
+# Nicht als einfache Form lesbar. Nennt die Zeile git und add/commit, oder
+# add/commit zusammen mit einer Expansion bzw. einem Konstrukt, das einen Befehl
+# erst baut oder den Kontext verlegt: sperren.
+ROH_SPERRE='GIT_|\$'"'"'|--split-string|(^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])env[[:space:]]+(-[^[:space:]]*[[:space:]]+)*-[A-Za-z]*S|[(){}`]|\$\('
+if [ "$git_stage" -eq 1 ] \
+   || { [ "$stagewort" -eq 1 ] && { [ "$expansion" -eq 1 ] || printf '%s' "$zeile" | grep -qE -- "$ROH_SPERRE"; }; }; then
+  positivliste_sperre
+fi
+
+# Uebrig: eine Expansion ohne sichtbares add/commit (auch x=$(git rev-parse HEAD)).
+# Was sie liefert, ist unbekannt; breit messen im Repo aus cwd (wie bisher).
+# Grenze: Ein Unterbefehl, der erst durch die Expansion entsteht, wird nur im Repo
+# aus cwd gemessen, nicht in einem Ziel, das dieselbe Zeile per cd/-C waehlt.
+repo_wurzel=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "BLOCKIERT — Repo aus cwd nicht bestimmbar; Befehl nicht messbar." >&2; exit 2
+}
+mess_optionen=()
+messe "$repo_wurzel" "$repo_wurzel" breit_A
+melde_treffer

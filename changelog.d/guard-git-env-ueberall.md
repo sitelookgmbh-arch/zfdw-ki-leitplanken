@@ -1,9 +1,7 @@
 Security
-- **`GIT_*`-Variablen überall in der Zeile:** Bei `git add`/`git commit` sperrt der Guard jetzt auch:
-  - quotierte und zusammengesetzte Zuweisungen (`env "GIT_DIR=…" git add`, `export "GIT_DI""R=…"`);
-  - Zuweisungen vor `command`/`env`/`sudo`, auch nach einem Optionswert `git` (`env -u git …`), sowie `+=` und `env -S`;
-  - in Ketten jede Zuweisung oder jeden Export eines `GIT_*`-Namens (`export`, `declare -x`, `typeset -x`, `export GIT_DIR` ohne Wert).
-  - Bisher endeten diese Formen mit Exit 0.
-- **Vorfilter:** Er erkennt Git auch direkt nach `(`, `{`, `!` und einem Backtick, über Zeilenfortsetzungen hinweg und als `g"i"t`.
-- **Weniger Fehlalarme:** Ein `$` in einfachen Anführungszeichen gilt nicht mehr als Substitution. `GIT_DIR=x` in der Commit-Nachricht eines **einfachen** Befehls sperrt nicht mehr.
-- **Verbleibende Fehlalarme** (Ketten, Kommentare, `-F`-Dateinamen) und Grenzen (frühere Exporte, `eval`, `source`, `bash -c`, `xargs`, Here-Strings) stehen in `hooks/README.md`.
+- **Guard auf Positivliste umgebaut (fail-closed):** Gemessen wird nur noch die einfache Form `git [-C <pfad>] add|commit …` ohne Vorsatz, ohne Quoting im Programmwort und ohne `$`, Backtick oder Klammern außerhalb der Commit-Nachricht. Jede andere Zeile, die `git` und `add`/`commit` nennt, sperrt mit Exit 2 und nennt die einfache Form als Ausweg. Damit sind auch alle bekannten Umgehungen aus zwei Gegenprüfungen geschlossen, die bisher mit Exit 0 durchliefen: `env -S` nach Optionen, `$'…'`-Quoting, `g\it`, `g"i"t`, Zeilenfortsetzungen, `(git -C … add)`, `cd`/`env -C` vor `git add`, `GIT` in Großbuchstaben (macOS startet `/usr/bin/GIT`).
+- **Commit-Nachricht als Daten:** Die Werte von `-m`, `-F`, `-c`, `-C` und `--author` werden nicht mehr entquotet oder ausgewertet (`git commit -m "Preis $5; GIT_DIR=x"` sperrt nicht). `$(…)`, `${…}` und Backticks darin sperren, weil die Shell sie ausführt; erlaubt sind `-m "$(cat <<'EOF' … EOF )"` und `-F - <<'EOF'` mit quotiertem Begrenzer.
+- **`git add -f` breit:** `git add -f .` und `git add -fA` messen jetzt mit `-f` und erfassen eine ignorierte `.env`. Bisher endeten sie mit Exit 0.
+- **Ketten:** Jeder `add`/`commit`-Abschnitt wird in seinem eigenen Kontext gemessen (`git add a && git -C ../b add c`). Vor dem letzten `add`/`commit` sind nur lesende git-Befehle erlaubt.
+- **Bewusste Fehlalarme** (Vorsätze, `cd … &&`, Subshells, Text, der `git add` nur nennt) und Grenzen (frühere Exporte, Aliase, Skripte) stehen in `hooks/README.md`.
+- **Tests:** 112 Kontextproben (alle Beispiele beider Berichte), Verhaltensvergleich nach Befehl, Fixture-Zustand und Anzahl, 31 Mutanten im Rot-Beweis.

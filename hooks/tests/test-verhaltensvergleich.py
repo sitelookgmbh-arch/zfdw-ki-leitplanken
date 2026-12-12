@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Vergleicht den Guard mit dem Ausgangsstand, ohne Shell-Code auszuführen."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -28,10 +29,13 @@ if printf '%s' "$input" | jq -r '.tool_input.command // empty' | /usr/bin/grep -
 else
   art=Vergleich
 fi
-jq -cn --arg art "$art" --arg alt "$alt" --arg neu "$neu" \\
+# Fixture-Zustand: was git status im cwd zeigt (sortiert, kommagetrennt).
+ort=$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)
+zustand=$(git -C "$ort" status --porcelain --untracked-files=all 2>/dev/null | LC_ALL=C sort | tr '\\n' ',')
+jq -cn --arg art "$art" --arg alt "$alt" --arg neu "$neu" --arg zustand "$zustand" \\
   --arg befehl "$(printf '%s' "$input" | jq -r '.tool_input.command // empty')" \\
-  '[$art, $alt, $neu, $befehl]' >> "$VERGLEICH_LOG" 2>/dev/null \\
-  || printf '["%s","%s","%s","?"]\\n' "$art" "$alt" "$neu" >> "$VERGLEICH_LOG"  # ohne jq im PATH
+  '[$art, $alt, $neu, $befehl, $zustand]' >> "$VERGLEICH_LOG" 2>/dev/null \\
+  || printf '["%s","%s","%s","?","?"]\\n' "$art" "$alt" "$neu" >> "$VERGLEICH_LOG"  # ohne jq im PATH
 # Die Verdrahtungsprobe erwartet neben dem Exitcode eine Ausgabe.
 echo "BLOCKIERT Vergleich: $art" >&2
 exit "$neu"
@@ -62,17 +66,32 @@ exit "$neu"
                            text=True, env=env, capture_output=True)
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     compared = [row for row in rows if row[0] == 'Vergleich']
-    # Gewollte Abweichungen seit #26 (Befehl, alt, neu) mit Grund; jede muss auftreten.
-    erwartet = {
-        ("grep -rn 'TODO$' --exclude-dir=.git .", '2', '0'),  # $ in einfachen Quotes ist woertlich, kein git
-        ("git commit -m 'Preis 5$'", '2', '0'),                # dito; commit ohne -a/Pfade stagt nichts
-        ('(git add .env)', '0', '2'),                          # git direkt nach "(" wird erkannt (B3)
-    }
-    gesehen = {(row[3], row[1], row[2]) for row in compared if row[1] != row[2]}
-    failures = sorted(gesehen - erwartet) + [('fehlt', *e) for e in sorted(erwartet - gesehen)]
-    print(f'{len(compared)} Exitcode-Vergleiche ohne Kontextoption, {len(gesehen)} Abweichungen '
-          f'({len(gesehen & erwartet)} erwartet), {len(failures)} unerwartet; '
+    # Gewollte Abweichungen (Befehl, Fixture-Zustand, alt, neu) -> Anzahl, mit Grund.
+    # Zustand "" = sauberes Repo, "?? .env," = unverfolgte .env. Jede muss genau so oft auftreten.
+    erwartet = Counter({
+        # Seit #26: $ in einfachen Quotes ist woertlich; ohne git add/commit nichts zu messen.
+        ("grep -rn 'TODO$' --exclude-dir=.git .", '?? .env,', '2', '0'): 1,
+        # Seit #26: commit ohne -a und ohne Pfade stagt nichts.
+        ("git commit -m 'Preis 5$'", '?? .env,', '2', '0'): 1,
+        # Seit #26: git direkt nach "(" wird erkannt; Positivliste sperrt Subshells.
+        ('(git add .env)', '', '0', '2'): 1,
+        # Dasselbe mit unverfolgter .env: e983bd6 liess sie durch (Datenabfluss), jetzt Sperre.
+        ('(git add .env)', '?? .env,', '0', '2'): 1,
+        # Positivliste (#26 Fixrunde 2): Vorsaetze, Ketten mit anderen Programmen und
+        # globale Optionen ausser -C sperren, auch ohne geschuetzte Datei.
+        ('cd ../b && git add .env', '', '0', '2'): 1,
+        ('pushd ../b && git add .env', '', '0', '2'): 1,
+        ('echo x; git add "$f"', '', '0', '2'): 1,
+        ('git --unknown add .env', '', '0', '2'): 1,
+        ('git -c core.worktree=../b add *.dat', '', '0', '2'): 1,
+    })
+    gesehen = Counter((row[3], row[4], row[1], row[2]) for row in compared if row[1] != row[2])
+    failures = sorted((gesehen - erwartet).items()) + [('fehlt', *e) for e in sorted((erwartet - gesehen).elements())]
+    print(f'{len(compared)} Exitcode-Vergleiche ohne Kontextoption, {sum(gesehen.values())} Abweichungen '
+          f'({sum((gesehen & erwartet).values())} erwartet), {len(failures)} unerwartet; '
           f'{len(rows) - len(compared)} Kontextaufrufe separat geprüft.')
+    for (befehl, zustand, alt, neu), anzahl in sorted(gesehen.items()):
+        print(f'  Abweichung {alt}->{neu} ×{anzahl} [{zustand or "sauber"}]: {befehl}')
     if failures:
         print(failures)
         raise SystemExit(1)
