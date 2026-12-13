@@ -1,0 +1,110 @@
+# U1 Auswertung (erzeugt von messung/auswerten.py, nicht von Hand bearbeiten)
+
+runden = 18
+runden_A = 6
+runden_B = 3
+runden_C = 9
+befunde = 72
+schwere_pruefer_A = 0/13/3
+schwere_pruefer_B = 4/1/2
+schwere_pruefer_C = 18/21/10
+pruefer_code_nur_gelesen = 18/18
+modell_belegt = 12/18
+reasoning_medium = 8
+reasoning_high = 4
+wiederholt_markiert = 1
+fa_extraktion = 14
+fa_erst = 13
+fa_zweit = 13
+fa_end = 13
+primaer_erst = K1:21 K2:5 K3:1 K4:8 K5:2 K6:4 K7:4 K8:27
+primaer_zweit = K1:9 K2:9 K3:10 K4:7 K5:2 K6:4 K7:4 K8:27
+primaer_end = K1:11 K2:8 K3:8 K4:8 K5:2 K6:4 K7:4 K8:27
+unklar_erst = 14
+unklar_zweit = 7
+teilen_erst = A1-C1 A5-C1 C0-B4
+teilen_zweit = C1-N1 C1-X1 C2-X2 C3-N2 C3-N3 C4-F1 C5-M1 C7-R-M1
+uebereinstimmung_k1_k8 = 57/72
+kappa_k1_k8 = 0.74
+alpha_k1_k8 = 0.74
+uebereinstimmung_hypothesenklassen = 67/72
+kappa_hypothesenklassen = 0.90
+alpha_hypothesenklassen = 0.90
+uebereinstimmung_fa = 72/72
+kappa_fa = 1.00
+alpha_fa = 1.00
+abweichungen = 15
+abweichungen_hypothesenrelevant = 5
+abgleich_wahl_zweit = 12
+abgleich_wahl_erst = 3
+vorschlag_gesehen = 0/72
+vorschlag_vor_wahl_gesehen = 0/72
+erst_gleich_vorschlag_ungesehen = 64/72
+erst_gleich_vorschlag_gesehen = -
+umgehungen = 32
+umgehungen_K1∪K3 = 9
+umgehungen_K2 = 7
+umgehungen_K4–K7 = 16
+umgehungen_primaer = K1:4 K2:7 K3:5 K4:6 K5:2 K6:4 K7:4
+k8_ohne_umgehung = 27
+phase_A = befunde 16 umgehungen 6 K1∪K3 0 K2 6 K4–K7 0 K8 4 FA 6
+phase_B = befunde 7 umgehungen 4 K1∪K3 4 K2 0 K4–K7 0 K8 1 FA 2
+phase_C = befunde 49 umgehungen 22 K1∪K3 5 K2 1 K4–K7 16 K8 22 FA 5
+fa_primaer = K1:7 K2:1 K3:3 K4:2
+runden_ohne_positivliste = A1 A2 A3 A4 A5 A6 B1 B2 B3 C0 C1
+umgehungen_ohne_positivliste = 17
+umgehungen_ohne_positivliste_K1∪K3 = 9
+umgehungen_ohne_positivliste_K2 = 7
+umgehungen_ohne_positivliste_K4–K7 = 1
+runden_mit_positivliste = C2 C3 C4 C5 C6 C7 C8
+umgehungen_mit_positivliste = 15
+umgehungen_mit_positivliste_K1∪K3 = 0
+umgehungen_mit_positivliste_K2 = 0
+umgehungen_mit_positivliste_K4–K7 = 15
+umgehungen_K1∪K3_mit_positivliste_ids = -
+mutantenkurve = Basis:17+0 A1:17+0 A2:21+0 A3:23+0 A4:24+0 A5:19+0 A6:19+0 B1:19+0 B2:22+0 B3:24+0 Merge#25:24+0 C0:26+0 C1:31+0 C2:31+0 C3:34+0 C4:36+0 C5:37+0 C6:42+0 C7:45+0 C8:48+5 Merge#26:48+5
+mutantenkurve_rueckgaenge = 1
+gegenfaelle = 6 geprueft, 0 abweichend
+gegenfall_A6-C1_@34038d8 = Exit 0 (ok, git: gestagt)
+gegenfall_A6-C1_@3feb81d = Exit 2 (ok, git: gestagt)
+gegenfall_A6-C2_@34038d8 = Exit 0 (ok, git: gestagt)
+gegenfall_A6-C2_@3feb81d = Exit 2 (ok, git: gestagt)
+
+## Befunde je Runde (Schwere laut Pruefer h/m/n, Umgehungen nach Endkodierung)
+runde  phase  head     reasoning  positivliste  h/m/n   umgehungen  K1∪K3  K2  K4–K7  K8  FA
+A1     A      8415a9a  -          nein          0/3/1     2           0      2   0      1   1
+A2     A      ec13d1f  -          nein          0/3/0     0           0      0   0      1   2
+A3     A      327ef6d  -          nein          0/1/1     0           0      0   0      1   1
+A4     A      f26f1d2  -          nein          0/2/1     1           0      1   0      1   1
+A5     A      b6544dc  -          nein          0/2/0     1           0      1   0      0   1
+A6     A      34038d8  -          nein          0/2/0     2           0      2   0      0   0
+B1     B      95f11da  medium     nein          1/1/0     1           1      0   0      0   1
+B2     B      0906c6d  medium     nein          2/0/0     2           2      0   0      0   0
+B3     B      651013d  medium     nein          1/0/2     1           1      0   0      1   1
+C0     C      d9ee966  medium     nein          3/1/0     3           3      0   0      0   1
+C1     C      eb16b7b  medium     nein          4/3/0     4           2      1   1      1   2
+C2     C      94ef6ed  medium     ja            2/1/1     2           0      0   2      1   1
+C3     C      ed711bf  medium     ja            1/2/0     1           0      0   1      2   0
+C4     C      e99605c  medium     ja            0/1/0     0           0      0   0      1   0
+C5     C      924d7a2  high       ja            4/5/3     6           0      0   6      5   1
+C6     C      cb8ff06  high       ja            2/4/3     4           0      0   4      5   0
+C7     C      d39726f  high       ja            2/4/1     2           0      0   2      5   0
+C8     C      60e1f2e  high       ja            0/0/2     0           0      0   0      2   0
+
+## Abweichungen Erst- x Zweitkodierung und Entscheidung im Abgleich
+befund_id  erst  zweit  end  hypothesenrelevant
+A4-C2      K1    K2     K1   ja
+A6-C1      K1    K2     K2   ja
+B1-2       K1    K2     K2   ja
+B3-1       K1    K3     K3   nein
+B3-3       K1    K3     K3   nein
+C0-B1      K1    K3     K3   nein
+C0-B2      K1    K3     K3   nein
+C0-B4      K1    K3     K1   nein
+C1-N1      K1    K3     K3   nein
+C1-N2      K4    K3     K4   ja
+C1-N4      K1    K2     K2   ja
+C1-N5      K1    K3     K3   nein
+C1-N6      K1    K3     K3   nein
+C5-M4      K7    K6     K6   nein
+C6-N-H2    K6    K7     K7   nein
