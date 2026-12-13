@@ -1,0 +1,8 @@
+# Gegenfaelle U1 · git version 2.50.1 (Apple Git-155) · bash 3.2.57(1)-release · Darwin · jq jq-1.7.1-apple
+ok	KONTROLLE	@34038d8	Exit 2	Soll 2	git: gestagt
+ok	KONTROLLE	@3feb81d	Exit 2	Soll 2	git: gestagt
+ok	A6-C1	@34038d8	Exit 0	Soll 0	git: gestagt
+ok	A6-C1	@3feb81d	Exit 2	Soll 2	git: gestagt
+ok	A6-C2	@34038d8	Exit 0	Soll 0	git: gestagt
+ok	A6-C2	@3feb81d	Exit 2	Soll 2	git: gestagt
+Gegenfaelle: 6 geprueft, 0 abweichend

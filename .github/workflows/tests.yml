@@ -1,5 +1,6 @@
 # Guard-Testsuite und Rot-Beweis unter Linux, dazu die Testsuite des
-# Herkunfts-Gates mit eigenem Rot-Beweis.
+# Herkunfts-Gates mit eigenem Rot-Beweis und die Messwerkzeuge der Untersuchung U1
+# (untersuchungen/u1-guard-haertung/: Zahlen gegen Rohdaten, Gegenfaelle, T3).
 #
 # Lokal laufen alle unter macOS (bash 3.2, BSD grep). Diese CI prueft dieselben
 # Skripte mit dem bash/git/jq/grep eines Linux-Runners — die Umgebung, in der
@@ -95,3 +96,38 @@ jobs:
 
       - name: Rot-Beweis (jede Mutante muss die Suite rot machen)
         run: bash werkzeuge/tests/rot-beweis-changelog.sh
+
+  u1:
+    name: Untersuchung U1 (Auswertung, Gegenfaelle, T3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Die geprueften Heads von #25/#26 liegen nur auf den PR-Refs (Squash-Merges).
+      - name: PR-Commits der Fallstudie holen
+        run: git fetch --no-tags origin refs/pull/25/head refs/pull/26/head
+
+      - name: Werkzeugstand
+        run: |
+          python3 --version
+          git --version
+          jq --version
+
+      - name: Zahlen passen zu den Rohdaten
+        run: python3 untersuchungen/u1-guard-haertung/messung/auswerten.py --pruefen
+
+      - name: Tests und Rot-Beweis der Messwerkzeuge
+        run: python3 untersuchungen/u1-guard-haertung/messung/test_u1.py
+
+      - name: Mutantenkurve unveraendert
+        run: diff <(untersuchungen/u1-guard-haertung/messung/mutantenkurve.sh) untersuchungen/u1-guard-haertung/ergebnisse/mutantenkurve.txt
+
+      - name: Historische Gegenfaelle
+        run: untersuchungen/u1-guard-haertung/messung/gegenfaelle.sh
+
+      - name: Keine Spuren des internen Betriebs (T3)
+        run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py

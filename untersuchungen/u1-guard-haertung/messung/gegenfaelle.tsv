@@ -1,0 +1,6 @@
+id	befehl	staende
+# Kontrolle: direkter Aufruf, muss an jedem Stand blocken (sonst traegt die Vorrichtung nicht)
+KONTROLLE	git -C ../ziel add .env	34038d8:2,3feb81d:2
+# A6 (PR #25, nie einzeln bearbeitet): Soll am geprueften Head 34038d8 Exit 0, am Merge #26 3feb81d Exit 2
+A6-C1	git --attr-source HEAD -C ../ziel add .env	34038d8:0,3feb81d:2
+A6-C2	git -c user.name="A B" -C ../ziel add .env; true	34038d8:0,3feb81d:2

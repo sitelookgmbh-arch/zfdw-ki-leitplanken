@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Tests der U1-Messwerkzeuge. Jeder Rot-Fall veraendert eine Kopie und muss rot werden.
+
+Aufruf:  python3 untersuchungen/u1-guard-haertung/messung/test_u1.py
+"""
+import csv
+import importlib.util
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HIER = pathlib.Path(__file__).resolve().parent
+U1 = HIER.parent
+
+
+def lade(name):
+    spec = importlib.util.spec_from_file_location(name, HIER / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+auswerten = lade("auswerten")
+
+
+def lauf(skript, *args, cwd=None):
+    return subprocess.run([sys.executable, "-I", str(skript), *map(str, args)],
+                          capture_output=True, text=True, cwd=cwd)
+
+
+class Kopie:
+    """Kopie von untersuchungen/u1-guard-haertung/ in einem Temp-Verzeichnis."""
+
+    def __enter__(self):
+        self.tmp = tempfile.mkdtemp()
+        self.u1 = pathlib.Path(self.tmp) / "u1"
+        shutil.copytree(U1, self.u1)
+        return self.u1
+
+    def __exit__(self, *a):
+        shutil.rmtree(self.tmp)
+
+
+def ersetze_feld(pfad, befund_id, feld, wert):
+    with open(pfad, newline="", encoding="utf-8") as f:
+        r = list(csv.DictReader(f))
+        kopf = list(r[0].keys())
+    for z in r:
+        if z["befund_id"] == befund_id:
+            z[feld] = wert
+    with open(pfad, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=kopf, lineterminator="\n")
+        w.writeheader()
+        w.writerows(r)
+
+
+class Kappa(unittest.TestCase):
+    def test_gleich(self):
+        self.assertEqual(auswerten.kappa(list("aabb"), list("aabb"))[2], 1.0)
+
+    def test_bekannter_wert(self):
+        # 20 Einheiten, po = 0,7, pe = 0,5 -> kappa = 0,4
+        a = list("AAAAAAAAAABBBBBBBBBB")
+        b = list("AAAAAAABBBBBBBBBBAAA")
+        g, n, k = auswerten.kappa(a, b)
+        self.assertEqual((g, n), (14, 20))
+        self.assertAlmostEqual(k, 0.4)
+
+    def test_alpha_bekannter_wert(self):
+        # Von Hand aus der Definition gerechnet (nominal, keine fehlenden Werte):
+        # 4 Einheiten, 1 Abweichung (b/c). n = 8, Werte a:4 b:3 c:1;
+        # beobachtete Nicht-Uebereinstimmung 2, erwartete 2*(4*3 + 4*1 + 3*1) = 38.
+        a, b = list("aabb"), list("aabc")
+        self.assertAlmostEqual(auswerten.alpha_nominal(a, b), 1 - 7 * 2 / 38)
+        self.assertEqual(auswerten.alpha_nominal(list("ab"), list("ab")), 1.0)
+
+    def test_hypothesenklassen(self):
+        self.assertEqual([auswerten.hyp(k) for k in ("K1", "K3", "K2", "K5", "K8")],
+                         ["K1∪K3", "K1∪K3", "K2", "K4–K7", "K8"])
+
+
+def kennzahlen():
+    werte = {}
+    for z in (U1 / "ergebnisse/auswertung.txt").read_text(encoding="utf-8").splitlines():
+        if " = " in z and not z.startswith("#"):
+            a, b = z.split(" = ", 1)
+            werte[a] = b
+    return werte
+
+
+class Bericht(unittest.TestCase):
+    """Jede Zahl im Bericht muss der Auswertung entsprechen (Zahlen nicht von Hand)."""
+
+    def test_zahlen_im_bericht(self):
+        k = kennzahlen()
+        text = (U1 / "README.md").read_text(encoding="utf-8")
+        text = re.sub(r"\s+", " ", re.sub(r"(?m)^> ?", "", text))
+        de = lambda x: x.replace(".", ",")
+        ph = {p: dict(zip(*[iter(k[f"phase_{p}"].split())] * 2)) for p in "ABC"}
+        kurve = k["mutantenkurve"].split()
+        erwartet = [
+            f"{k['runden']} Review-Runden",
+            f"fanden am Guard dieses Repos {k['befunde']} Befunde, darunter {k['umgehungen']} Umgehungen",
+            f"in {len(k['runden_mit_positivliste'].split())} weiteren Runden {k['umgehungen_mit_positivliste']} Umgehungen",
+            f"{k['runden']} Runden (A {k['runden_A']}, B {k['runden_B']}, C {k['runden_C']}), {k['befunde']} Befunde",
+            f"A {k['schwere_pruefer_A']}, B {k['schwere_pruefer_B']}, C {k['schwere_pruefer_C']}",
+            f"K1–K8: {k['uebereinstimmung_k1_k8']}, κ = {de(k['kappa_k1_k8'])} (Krippendorffs α = {de(k['alpha_k1_k8'])})",
+            f"K4–K7 / K8: {k['uebereinstimmung_hypothesenklassen']}, κ = {de(k['kappa_hypothesenklassen'])} (α = {de(k['alpha_hypothesenklassen'])})",
+            f"bei FA: {k['uebereinstimmung_fa']}, κ = {de(k['kappa_fa'])}",
+            f"Von {k['abweichungen']} Abweichungen betreffen {k['abweichungen_hypothesenrelevant']} die Hypothesenklassen",
+            f"{k['abgleich_wahl_zweit']}-mal die Klasse des Zweitkodierers und behielt {k['abgleich_wahl_erst']}-mal",
+            f"{k['umgehungen']} Umgehungen, {k['k8_ohne_umgehung']} Befunde ohne Umgehung (K8: Nachweis und Doku), {k['fa_end']} Fehlalarme",
+            f"K1∪K3 {k['umgehungen_K1∪K3']}, K2 {k['umgehungen_K2']}, K4–K7 {k['umgehungen_K4–K7']}",
+            f"| {k['umgehungen_ohne_positivliste']} | {k['umgehungen_ohne_positivliste_K1∪K3']} | {k['umgehungen_ohne_positivliste_K2']} | {k['umgehungen_ohne_positivliste_K4–K7']} |",
+            f"| {k['umgehungen_mit_positivliste']} | {k['umgehungen_mit_positivliste_K1∪K3']} | {k['umgehungen_mit_positivliste_K2']} | {k['umgehungen_mit_positivliste_K4–K7']} |",
+            k["gegenfaelle"].replace("geprueft", "geprüft"),
+            f"Phase A (Claude prüft, PR #25): {ph['A']['befunde']} Befunde, {ph['A']['umgehungen']} Umgehungen",
+            f"{ph['A']['FA']} Fehlalarme. Phase B",
+            f"Phase B (Codex, PR #25): {ph['B']['befunde']} Befunde, {ph['B']['umgehungen']} Umgehungen",
+            f"Phase C (Codex, PR #26): {ph['C']['befunde']} Befunde, {ph['C']['umgehungen']} Umgehungen, davon K4–K7 {ph['C']['K4–K7']}",
+            f"von {kurve[0].split(':')[1].split('+')[0]} im Ausgangsstand auf {kurve[-1].split(':')[1].replace('+', ' + ')}",
+            f"Vor der Wahl gesehen: {k['vorschlag_vor_wahl_gesehen']}",
+            f"in {k['erst_gleich_vorschlag_ungesehen']} Fällen",
+            f"{k['fa_extraktion']} Fälle); maßgeblich ist FA in der Endkodierung ({k['fa_end']})",
+        ]
+        for phrase in erwartet:
+            with self.subTest(phrase[:50]):
+                self.assertIn(phrase, text)
+        self.assertEqual(ph["A"]["umgehungen"], ph["A"]["K2"], "Bericht sagt: Phase A alle K2")
+        self.assertEqual(ph["B"]["umgehungen"], ph["B"]["K1∪K3"], "Bericht sagt: Phase B alle K1∪K3")
+        self.assertEqual(k["mutantenkurve_rueckgaenge"], "1", "Bericht sagt: faellt einmal")
+
+
+class Endkodierung(unittest.TestCase):
+    def test_abweichung_ohne_abgleich_bricht_ab(self):
+        e = {"X": {"primaer": "K1", "sekundaer": "", "fa": "nein"}}
+        z = {"X": {"primaer": "K2", "sekundaer": "", "fa": "nein"}}
+        with self.assertRaises(SystemExit):
+            auswerten.endkodierung(e, z, {})
+
+    def test_sekundaer_aus_begruendung(self):
+        e = {"X": {"primaer": "K4", "sekundaer": "", "fa": "nein"}}
+        z = {"X": {"primaer": "K3", "sekundaer": "K4", "fa": "nein"}}
+        a = {"X": {"end": "K4", "begruendung": "nach Prüfkette K4 vor K3 (K3 sekundär)."}}
+        r = auswerten.endkodierung(e, z, a)[0]
+        self.assertEqual((r["primaer"], r["sekundaer"], r["quelle"]), ("K4", "K3", "abgleich"))
+
+
+class Pruefen(unittest.TestCase):
+    def test_stand_im_repo_ist_gruen(self):
+        r = lauf(HIER / "auswerten.py", "--pruefen")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_rot_wenn_kodierung_veraendert(self):
+        # Eine Kennzahl verschiebt sich (teilen_erst), die Endkodierung bleibt rechenbar.
+        with Kopie() as u1:
+            ersetze_feld(u1 / "rohdaten/kodierung-erst.csv", "A1-C2", "zaehleinheit", "teilen")
+            r = lauf(u1 / "messung/auswerten.py", "--pruefen")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("auswertung.txt", r.stdout)
+
+    def test_abbruch_bei_neuer_abweichung_ohne_abgleich(self):
+        with Kopie() as u1:
+            ersetze_feld(u1 / "rohdaten/kodierung-erst.csv", "C5-H1", "primaer", "K8")
+            r = lauf(u1 / "messung/auswerten.py", "--pruefen")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Abweichung ohne Abgleich: C5-H1", r.stderr)
+
+    def test_rot_wenn_rohdatum_ohne_pruefsumme(self):
+        with Kopie() as u1:
+            p = u1 / "rohdaten/kodierbuch.md"
+            p.write_text(p.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            r = lauf(u1 / "messung/auswerten.py", "--pruefen")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("SHA256SUMS", r.stdout)
+
+    def test_rot_wenn_runden_zaehlung_abweicht(self):
+        with Kopie() as u1:
+            p = u1 / "rohdaten/runden.csv"
+            t = p.read_text(encoding="utf-8").replace(",code_gelesen,0,3,1,", ",code_gelesen,0,4,1,", 1)
+            p.write_text(t, encoding="utf-8")
+            r = lauf(u1 / "messung/auswerten.py", "--pruefen")
+            self.assertNotEqual(r.returncode, 0)
+
+
+BEISPIELEXPORT = (
+    "befund_id,runde,phase,primaer,sekundaer,fa,unklar,zaehleinheit,freitext,"
+    "vorschlag_gesehen,primaer_vor_vorschlag,gefolgt,verwaist\n"
+    "C0-B1,C0,C,K3,,nein,nein,,,vor_wahl,,nein,\n"
+    "C5-M1,C5,C,K7,,nein,ja,teilen,\"zwischen K6 und K7, Freitext mit Komma\",nach_wahl,K6,ja,\n"
+    "A1-C3,A1,A,K1,,ja,nein,,,nein,,,\n"
+)
+
+
+class Uebernehmen(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def export(self, text):
+        p = self.tmp / "export.csv"
+        p.write_bytes(text.encode("utf-8"))
+        return p
+
+    def test_beispielexport_byte_gleich(self):
+        q = self.export(BEISPIELEXPORT)
+        z = self.tmp / "ziel.csv"
+        r = lauf(HIER / "kodierung_uebernehmen.py", q, z)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(z.read_bytes(), q.read_bytes())
+
+    def test_unvollstaendig_mit_schalter_rot(self):
+        z = self.tmp / "ziel.csv"
+        r = lauf(HIER / "kodierung_uebernehmen.py", self.export(BEISPIELEXPORT), z, "--vollstaendig")
+        self.assertEqual(r.returncode, 1)
+        self.assertFalse(z.exists())
+
+    def test_fehlerhafte_exporte_rot(self):
+        faelle = {
+            "Klasse K9": BEISPIELEXPORT.replace("C0-B1,C0,C,K3", "C0-B1,C0,C,K9"),
+            "doppelte ID": BEISPIELEXPORT + "A1-C3,A1,A,K1,,ja,nein,,,nein,,,\n",
+            "unbekannte ID": BEISPIELEXPORT.replace("A1-C3,A1", "Z9-X9,A1"),
+            "vorschlag_gesehen": BEISPIELEXPORT.replace(",vor_wahl,", ",vielleicht,"),
+            "fa leer": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja", "A1-C3,A1,A,K1,,"),
+        }
+        for name, text in faelle.items():
+            with self.subTest(name):
+                z = self.tmp / "ziel.csv"
+                r = lauf(HIER / "kodierung_uebernehmen.py", self.export(text), z)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertFalse(z.exists())
+
+
+class T3(unittest.TestCase):
+    def test_stand_ohne_treffer(self):
+        r = lauf(HIER / "t3_pruefen.py")
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_rot_bei_internen_spuren(self):
+        # Die Proben werden zur Laufzeit zusammengesetzt, damit diese Datei selbst sauber bleibt.
+        proben = ["/Us" + "ers/jemand/x", "2612" + "13_AB-CD_thema.md", "a" * 32,
+                  "su" + "do -n -u x", "Lib" + "rary/Logs/x"]
+        for probe in proben:
+            with self.subTest(probe[:12]), Kopie() as u1:
+                (u1 / "rohdaten/notiz.md").write_text(f"Text {probe} Ende\n", encoding="utf-8")
+                r = lauf(u1 / "messung/t3_pruefen.py", u1)
+                self.assertEqual(r.returncode, 1, r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

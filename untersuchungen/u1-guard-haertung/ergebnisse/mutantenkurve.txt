@@ -1,0 +1,22 @@
+punkt,commit,mutanten_guard,mutanten_werkzeug
+Basis,e983bd6,17,0
+A1,8415a9a,17,0
+A2,ec13d1f,21,0
+A3,327ef6d,23,0
+A4,f26f1d2,24,0
+A5,b6544dc,19,0
+A6,34038d8,19,0
+B1,95f11da,19,0
+B2,0906c6d,22,0
+B3,651013d,24,0
+Merge #25,9e8ca17,24,0
+C0,d9ee966,26,0
+C1,eb16b7b,31,0
+C2,94ef6ed,31,0
+C3,ed711bf,34,0
+C4,e99605c,36,0
+C5,924d7a2,37,0
+C6,cb8ff06,42,0
+C7,d39726f,45,0
+C8,60e1f2e,48,5
+Merge #26,3feb81d,48,5

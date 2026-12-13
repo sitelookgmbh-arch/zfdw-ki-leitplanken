@@ -1,0 +1,16 @@
+befund_id,hypothesenrelevant,erst,zweit,end,begruendung
+A4-C2,ja,K1,K2,K1,"FA bei Nicht-Git-Befehlen (grep/find); Guard prüft ohne Bindung an Git-Befehlsposition (analog FA-Beispiel echo ""git push"" → K1)."
+A6-C1,ja,K1,K2,K2,"Ausgenutzter Mechanismus ist Zielumlenkung via -C ../ziel; --attr-source HEAD verdeckt -C (Kodiertafel K2 explizit: „Optionswert, der -C verdeckt“)."
+B1-2,ja,K1,K2,K2,"Git-Aufruf erkannt; Überreaktion liegt in der -C-Zielauflösung, die harmlose globale Option -c neben -C pauschal sperrt (Stelle der Fehlreaktion → K2; kein Messfehler → nicht K7)."
+C1-N2,ja,K4,K3,K4,"Zwei unabhängige Mechanismen: dynamische Shell-Expansion ($'…', explizit K4) erzeugt erst die GIT_*-Zuweisung (K3); nach Prüfkette K4 vor K3 (K3 sekundär)."
+C1-N4,ja,K1,K2,K2,"Git-Aufruf selbst wird erkannt (Messung im cwd); erst die spätere Kontextprüfung übersieht -C wegen (git / g""i""t → Zielumlenkung primär (K2), K1/K8 sekundär."
+B3-1,nein,K1,K3,K3,"Git-Aufruf erkannt (Messung im Ausgangsrepo); ausgenutzter Mechanismus ist GIT_*-Umgebungsumlenkung (K3), command/env-Vorsatz trickst nur den K3-Erkenner aus."
+B3-3,nein,K1,K3,K3,"Echter git-commit-Aufruf; Stelle der Fehlreaktion ist die K3-Umgebungsprüfung, die Nachrichtentext als GIT_DIR-Zuweisung sperrt."
+C0-B1,nein,K1,K3,K3,"Ausgenutzter Mechanismus ist export/GIT_*-Umgebung (K3); statisches Quoting (""GIT_DI""""R=…"") tarnt nur die Schreibweise von GIT_* (Kodiertafel K1-Abgrenzung → K3)."
+C0-B2,nein,K1,K3,K3,Git-Aufruf erkannt (Messung im Startrepo); Optionswert nach env -u beendet nur die GIT_*-Suche vorzeitig → Umgebungsumlenkung primär (K3).
+C0-B4,nein,K1,K3,K1,"Drei lexikalische Parsing-Fehler (wörtliches $ in Single-Quotes, #-Kommentar, -F-Dateiname); K3 deckt den $-Fall nicht ab → gemeinsame Fehlerstelle ist Befehls-/Token-Lesen (K1, K8 sekundär)."
+C1-N1,nein,K1,K3,K3,Ausgenutzter Mechanismus ist Umgebungsumlenkung via env -S mit GIT_DIR/GIT_WORK_TREE (K3; K1 gilt nur für reinen env-Wrapper ohne Variable); -u HOME / command umgehen nur den K3-Erkenner.
+C1-N5,nein,K1,K3,K3,"Echter git-commit-Aufruf; Stelle der Fehlreaktion ist die K3-Umgebungsprüfung, die wegen falscher Vorsatzgrenze (-- git) die Nachricht als GIT_DIR-Zuweisung sperrt (K8 sekundär)."
+C1-N6,nein,K1,K3,K3,Auslösende Fehlreaktion ist die K3-Umgebungssperre auf einer Commit-Nachricht (konsistent zu B3-3/C1-N5); fehlerhafte Single-Quote-Entquotung wirkt in deren Prüfpfad (K8 sekundär).
+C5-M4,nein,K7,K6,K6,"Kein Werkzeug-/Messabbruch im Prüflauf, sondern von vornherein unvollständige Filter-/Schutzmusterliste durch while-read-Leseschleife (K6; Grenzfall zu K7 wegen stillem Rückfall auf Standardliste)."
+C6-N-H2,nein,K6,K7,K7,"Trockenlauf scheitert und Ersatzmessung führt zu fail-open; nach Kodiertafel v2.1 (K6-Abgrenzung: „Messung bricht ab und Guard lässt durch: K7“, K7: „Ursache egal, entscheidend ist Ergebnis im Fehlerfall“) klar K7 (K6 sekundär)."
