@@ -316,6 +316,28 @@ class T3(unittest.TestCase):
                 r = lauf(u1 / "messung/t3_pruefen.py", u1)
                 self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_logpfad_hinter_link(self):
+        # Fixrunde 3: Der Link endet an einer Linkgrenze; ein lokaler Logpfad danach bleibt sichtbar.
+        log = "/var/" + "log/app.log"
+        link = "https://example.org"
+        proben = {
+            "Markdown-Link, Code": f"[Doku]({link})`{log}`",
+            "HTML-Attribut": f'<a href="{link}">{log}</a>',
+            "CSV": f'"{link}","{log}"',
+            "file-URL": f"[Doku]({link})file://{log}",
+        }
+        t3 = lade("t3_pruefen")
+        for name, probe in proben.items():
+            with self.subTest(name):
+                self.assertEqual(t3.klassen(probe), ["Logpfad"])
+
+    def test_relative_logpfade_nicht_erfasst(self):
+        # Reichweite laut Doku: nur absolute Pfade.
+        t3 = lade("t3_pruefen")
+        for probe in ("var/" + "log/x", "./" + "logs/x", "../" + "log"):
+            with self.subTest(probe):
+                self.assertNotIn("Logpfad", t3.klassen(probe))
+
     def test_rot_bei_dateiname(self):
         with Kopie() as u1:
             (u1 / "rohdaten" / ("2612" + "13_AB-CD_thema.bin")).write_bytes(b"x")

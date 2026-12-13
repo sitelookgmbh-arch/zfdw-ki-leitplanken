@@ -190,9 +190,11 @@ Kodierseite selbst ist nicht Teil der Veröffentlichung.
 - **Rolle der Forschenden:** Der Erstkodierer hat die Aufträge gestellt und über die Korrekturen
   entschieden; die Seite, die gebaut hat, schreibt diesen Bericht.
 - **T3 ist eine konservative Hilfsprüfung, kein Herkunftsbeweis.** `messung/t3_pruefen.py` sucht
-  Muster (auch URL-kodiert, als HTML-Entity, JSON-escaped und mit Backslash). Die Klasse Logpfad
-  trifft jeden lokalen Pfad mit dem Segment `log` oder `logs`, also auch allgemeine Beispiele;
-  http(s)-Links sind ausgenommen. Ein Treffer belegt keine interne Herkunft, null Treffer belegen
+  Muster (auch URL-kodiert, als HTML-Entity, JSON-escaped und mit Backslash). Normalisiert wird in
+  höchstens vier Stufen. Die Klasse Logpfad trifft absolute Pfade mit dem Segment `log` oder `logs`
+  (auch hinter `file://`), also auch allgemeine Beispiele; relative Pfade (`var/log`, `./logs`,
+  `../log`) trifft sie nicht. http(s)-Links sind ausgenommen; ein Link endet an Leerraum oder an
+  einem Begrenzer wie `)`, `"` oder `>`, ein Pfad direkt dahinter wird weiter geprüft. Ein Treffer belegt keine interne Herkunft, null Treffer belegen
   nicht ihre Abwesenheit. Maßgeblich bleibt das Herkunfts-Gate mit der privaten Begriffsliste.
 - **„Kein hoch/mittel“** am Ende heißt nur, dass das letzte Review nichts mehr meldete. 53
   erkannte Mutanten belegen 53 Fehlerarten, keine Abwesenheit unbekannter Umgehungen.

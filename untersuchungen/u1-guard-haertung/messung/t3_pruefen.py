@@ -10,13 +10,15 @@ lokaler Schritt).
 
 Geprueft werden Inhalte (Textendungen) und Dateinamen (alle Dateien), ohne Ruecksicht auf
 Gross- und Kleinschreibung. Jede Zeile wird zusaetzlich normalisiert geprueft, bis sich nichts
-mehr aendert: URL-dekodiert (%2F, %2f, auch doppelt kodiert), HTML-Entities aufgeloest (&#47;,
+mehr aendert, hoechstens vier Stufen: URL-dekodiert (%2F, %2f, auch doppelt kodiert), HTML-Entities aufgeloest (&#47;,
 &#x2F;, &sol;), JSON-escaped Schraegstriche (\/) und Backslash-Pfade (C:\Users\..., a\b) als /.
 
 Grenze: T3 ist eine konservative Hilfspruefung, kein Herkunftsbeweis. Die Klasse Logpfad trifft
-jeden lokalen Pfad mit dem Segment log oder logs (auch /var/log ohne Schraegstrich am Ende),
-also auch allgemeine Beispiele; http(s)-URLs sind ausgenommen. Massgeblich bleibt das
-Herkunfts-Gate mit der privaten Begriffsliste.
+absolute Pfade mit dem Segment log oder logs (/var/log, /var/log/app.log, auch hinter file://),
+also auch allgemeine Beispiele. Relative Pfade (var/log, ./logs, ../log) trifft sie nicht.
+http(s)-Links sind ausgenommen; ein Link endet an Leerraum oder an ) ] " ' < > ` , ;, ein
+lokaler Pfad direkt dahinter wird weiter geprueft. Massgeblich bleibt das Herkunfts-Gate mit der
+privaten Begriffsliste.
 
 Aufruf:  python3 t3_pruefen.py [PFAD ...]
          Standard: untersuchungen/ und changelog.d/ (Bericht samt Changelog-Fragment)
@@ -38,8 +40,9 @@ MUSTER = {
     "Rueckgabepfad": r"\brueckgabe/",
 }
 KOMPILIERT = {k: re.compile(m, re.IGNORECASE) for k, m in MUSTER.items()}
-# Oeffentliche Links sind kein Logpfad (https://example.org/docs/logs/setup).
-URL = re.compile(r"\bhttps?:/{2}\S*", re.IGNORECASE)
+# Oeffentliche Links sind kein Logpfad (https://example.org/docs/logs/setup). Der Link endet an
+# einer Linkgrenze, damit ein lokaler Pfad direkt dahinter nicht mit verschwindet.
+URL = re.compile(r"\bhttps?:/{2}[^\s)\]\"'<>`,;]*", re.IGNORECASE)
 ENDUNGEN = {".md", ".csv", ".txt", ".json", ".py", ".sh", ".tsv", ".yml", ".yaml"}
 
 
