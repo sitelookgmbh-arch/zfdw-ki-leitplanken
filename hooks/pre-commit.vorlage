@@ -16,7 +16,7 @@
 # Schicht 3 (CI-Scan als Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
 #
 # Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Ebenso, wenn
-# .gitleaks.toml fehlt oder leer ist, wenn sie Pfad-Ausnahmen enthaelt, und wenn die
+# .gitleaks.toml fehlt oder leer ist, wenn sie ausserhalb der Positivliste liegt, und wenn die
 # Kanarienprobe (erfundener Token ueber stdin) mit der Konfiguration nicht anschlaegt. Bewusst ohne Scanner bzw. ohne Pfadregeln
 # nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit … Dann laeuft der Guard
 # trotzdem, und eine laute Warnung steht auf stderr.
@@ -91,27 +91,95 @@ else
   exit 1
 fi
 
-# Pfad-Ausnahmen (#28 Fixrunde 2, B2): "paths" in einer Allowlist (global oder je Regel)
-# laesst Funde in passenden Dateien still fallen; die Kanarienprobe sieht das nicht.
-# "[extend] path" zieht eine ungepruefte fremde Konfiguration nach. Gleiche Pruefung wie
-# hooks/ci-secret-scan.sh (ausnahmen). Bewusst grob: lieber Fehlalarm als Luecke.
-ausnahmen() {
-  awk -v q="'" '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s); sub(/#.*/, "", s); sek = s }
-    $0 ~ ("(^|[{,[:space:]])[\"" q "]?paths[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": Pfad-Ausnahme (paths)" }
-    sek == "[extend]" && $0 ~ ("^[[:space:]]*[\"" q "]?path[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": [extend] path (fremde Konfiguration)" }
+# Positivliste der Konfiguration (#28 Fixrunde 3, B2), gleiche Regeln wie
+# hooks/ci-secret-scan.sh (konfig_pruefen): Ein TOML-Parser liest .gitleaks.toml; erlaubt sind
+# nur title, [extend] mit genau useDefault = true und [[rules]] mit id, description, path. Jeder
+# andere Schluessel blockiert mit seinem Pfad (Allowlists nehmen Funde still aus, [extend] path
+# zieht eine ungepruefte Konfiguration nach). Der Parser normalisiert alle Schreibweisen.
+# Ohne Python mit tomllib (macOS bringt oft nur 3.9) gilt eine grobe Textsperre, die eher zu
+# viel sperrt: jedes "allowlist", jedes \u/\U-Escape, jedes "extend" ausser der Zeile
+# [extend] mit useDefault = true darunter, jedes "path" ausser "path = …" in einer
+# [[rules]]-Regel. LEITPLANKEN_TOML_TEXT=1 erzwingt die Textsperre (fuer die Tests).
+read -r -d '' POSITIVLISTE_PY <<'PY' || true
+import sys, tomllib
+try:
+    with open(sys.argv[1], "rb") as f:
+        d = tomllib.load(f)
+except Exception as e:
+    print("  nicht lesbar als TOML: " + (str(e).splitlines() or ["?"])[0])
+    sys.exit(1)
+fehler = []
+for k, v in d.items():
+    if k == "title":
+        if not isinstance(v, str):
+            fehler.append("title (kein Text)")
+    elif k == "extend":
+        if not isinstance(v, dict):
+            fehler.append("extend (keine Tabelle)")
+        else:
+            fehler += ["extend." + x for x in v if x != "useDefault"]
+            if v.get("useDefault") is not True:
+                fehler.append("extend.useDefault (nicht true)")
+    elif k == "rules":
+        if not isinstance(v, list):
+            fehler.append("rules (keine Liste von Tabellen)")
+            continue
+        for i, r in enumerate(v):
+            if not isinstance(r, dict):
+                fehler.append("rules[%d] (keine Tabelle)" % i)
+                continue
+            for x, w in r.items():
+                if x not in ("id", "description", "path"):
+                    fehler.append("rules[%d].%s" % (i, x))
+                elif not isinstance(w, str):
+                    fehler.append("rules[%d].%s (kein Text)" % (i, x))
+            if "id" not in r:
+                fehler.append("rules[%d]: id fehlt" % i)
+    else:
+        fehler.append(k)
+if "extend" not in d:
+    fehler.append("extend fehlt (verlangt: [extend] mit useDefault = true)")
+for x in fehler:
+    print("  " + x)
+sys.exit(1 if fehler else 0)
+PY
+toml_python() {
+  local p
+  for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import tomllib' >/dev/null 2>&1 && { echo "$p"; return 0; }
+  done
+  return 1
+}
+textsperre() {
+  awk '
+    /^[[:space:]]*(#.*)?$/ { next }
+    { z = $0; l = tolower(z) }
+    /^[[:space:]]*\[/ { s = z; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s); sek = s }
+    z ~ /\\[uU]/ { print "  Zeile " NR ": Escape \\u/\\U"; next }
+    index(l, "allowlist") { print "  Zeile " NR ": allowlist"; next }
+    index(l, "extend") { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "[extend]") print "  Zeile " NR ": extend (nur [extend] erlaubt)"; next }
+    sek == "[extend]" { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "useDefault=true") print "  Zeile " NR ": in [extend] nur useDefault = true"; next }
+    index(l, "path") {
+      if (sek == "[[rules]]" && z ~ /^[[:space:]]*path[[:space:]]*=/ && !index(substr(l, index(l, "=") + 1), "path")) next
+      print "  Zeile " NR ": path ausserhalb von path = … in einer [[rules]]-Regel"
+    }
   ' "$1"
 }
 if [ ${#konfig[@]} -gt 0 ]; then
-  treffer=$(ausnahmen "${konfig[1]}")
+  if [ "${LEITPLANKEN_TOML_TEXT:-}" != 1 ] && py=$(toml_python); then
+    pruefweg="Positivliste (TOML-Parser $py)"
+    treffer=$("$py" -I -c "$POSITIVLISTE_PY" "${konfig[1]}" 2>&1) || true
+  else
+    pruefweg="Textsperre (kein Python mit tomllib)"
+    treffer=$(textsperre "${konfig[1]}")
+  fi
   if [ -n "$treffer" ]; then
     {
-      echo "BLOCKIERT — pre-commit: .gitleaks.toml enthaelt Pfad-Ausnahmen; Funde in passenden"
-      echo "Dateien fielen still weg:"
+      echo "BLOCKIERT — pre-commit: .gitleaks.toml ausserhalb der Positivliste ($pruefweg):"
       echo "$treffer"
-      echo "Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow oder"
-      echo ".gitleaksignore), nicht ueber Pfade."
+      echo "Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id, description, path."
+      echo "Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow oder .gitleaksignore),"
+      echo "nicht ueber die Konfiguration."
     } >&2
     exit 1
   fi

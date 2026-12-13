@@ -4,16 +4,17 @@
 # (hooks/ci-secret-scan.yml.vorlage) ruft nur diese Unterbefehle auf.
 #
 #   pruefsumme DATEI SHA256      Binary gegen den fest eingetragenen SHA-256 pruefen
-#   kanarie KONFIG               Konfiguration ohne Pfad-Ausnahmen (paths in einer Allowlist,
-#                                [extend] path), und ein zur Laufzeit erfundener Token ueber
-#                                stdin MUSS mit ihr erkannt werden (faengt leere Konfiguration,
+#   kanarie KONFIG               Konfiguration in der Positivliste (TOML-Parser, kein
+#                                unbekannter Schluessel), und ein zur Laufzeit erfundener Token
+#                                ueber stdin MUSS mit ihr erkannt werden (faengt leere Konfiguration,
 #                                abgeschaltete Standardregeln, defekten Scanner)
 #   selbsttest KONFIG            Temp-Repo mit erfundenem Token und .env: beide muessen
 #                                gefunden werden, geprueft ueber Datei und Regel-ID
 #   scan KONFIG EREIGNIS BASIS KOPF VORHER NACHHER
 #                                neue Commits scannen, Merge-Diffs eingeschlossen (-m);
-#                                flacher Klon, fehlende Kopf-Revision, Pfad-Ausnahmen und zu
-#                                wenig gescannte Commits sperren
+#                                flacher Klon, Grafts/Replace-Refs, fehlende Kopf-Revision,
+#                                Konfiguration ausserhalb der Positivliste und zu wenig
+#                                gescannte Commits sperren
 #
 # Rueckgabe: 0 = in Ordnung; 1 = Fund oder Pruefung gescheitert; 2 = falscher Aufruf.
 # Kein Geheimnis liegt im Repo: Token entstehen zur Laufzeit und landen nirgends.
@@ -35,30 +36,77 @@ pruefsumme() { # DATEI SOLL
   echo "Pruefsumme ok: $2"
 }
 
-# Pfad-Ausnahmen (#28 Fixrunde 2, B2): Eine Allowlist mit "paths" (global oder je Regel,
-# [allowlist] wie [[allowlists]]) laesst Funde in passenden Dateien still fallen; die
-# Kanarienprobe ueber stdin und der Selbsttest sehen das nicht. "[extend] path" zieht eine
-# fremde Konfiguration nach, die hier niemand prueft. Beides blockiert. Fuer einzelne
-# Testzeilen bleibt der zeilengenaue Weg (gitleaks:allow bzw. .gitleaksignore).
-# Bewusst grob: Auch ein "paths =" in einem Beschreibungstext blockiert (Fehlalarm statt Luecke).
+# Positivliste der Konfiguration (#28 Fixrunde 3, B2): Ein TOML-Parser liest .gitleaks.toml;
+# erlaubt ist nur die Struktur, die diese Vorlagen nutzen. Jeder andere Schluessel auf
+# irgendeiner Ebene blockiert mit seinem Pfad: Allowlists (paths, commits, regexes …) nehmen
+# Funde still aus, [extend] path zieht eine ungepruefte fremde Konfiguration nach. Der Parser
+# normalisiert Schreibweisen (Punkt-Schluessel, Anfuehrungszeichen, Escapes), deshalb ist das
+# eine Positivliste und keine Liste verbotener Schreibweisen. Wer eine eigene Inhaltsregel
+# braucht, erweitert die Liste hier und im pre-commit-Hook — bewusst, im Review.
 # Grenze: Die eingebaute Standardkonfiguration (useDefault) bringt eigene Pfad-Ausnahmen mit
-# (hooks/README.md, "Gruen heisst geprueft"); die sieht diese Pruefung nicht.
-ausnahmen() { # KONFIG
-  local treffer
-  treffer=$(awk -v q="'" '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s); sub(/#.*/, "", s); sek = s }
-    $0 ~ ("(^|[{,[:space:]])[\"" q "]?paths[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": Pfad-Ausnahme (paths)" }
-    sek == "[extend]" && $0 ~ ("^[[:space:]]*[\"" q "]?path[\"" q "]?[[:space:]]*=") { print "  Zeile " NR ": [extend] path (fremde Konfiguration)" }
-  ' "$1")
-  [ -z "$treffer" ] || fehler "Konfiguration $1 enthaelt Pfad-Ausnahmen; Funde in passenden Dateien fielen still weg:
+# (hooks/README.md, "Pfad-Ausnahmen"); die sieht diese Pruefung nicht.
+read -r -d '' POSITIVLISTE_PY <<'PY' || true
+import sys, tomllib
+try:
+    with open(sys.argv[1], "rb") as f:
+        d = tomllib.load(f)
+except Exception as e:
+    print("  nicht lesbar als TOML: " + (str(e).splitlines() or ["?"])[0])
+    sys.exit(1)
+fehler = []
+for k, v in d.items():
+    if k == "title":
+        if not isinstance(v, str):
+            fehler.append("title (kein Text)")
+    elif k == "extend":
+        if not isinstance(v, dict):
+            fehler.append("extend (keine Tabelle)")
+        else:
+            fehler += ["extend." + x for x in v if x != "useDefault"]
+            if v.get("useDefault") is not True:
+                fehler.append("extend.useDefault (nicht true)")
+    elif k == "rules":
+        if not isinstance(v, list):
+            fehler.append("rules (keine Liste von Tabellen)")
+            continue
+        for i, r in enumerate(v):
+            if not isinstance(r, dict):
+                fehler.append("rules[%d] (keine Tabelle)" % i)
+                continue
+            for x, w in r.items():
+                if x not in ("id", "description", "path"):
+                    fehler.append("rules[%d].%s" % (i, x))
+                elif not isinstance(w, str):
+                    fehler.append("rules[%d].%s (kein Text)" % (i, x))
+            if "id" not in r:
+                fehler.append("rules[%d]: id fehlt" % i)
+    else:
+        fehler.append(k)
+if "extend" not in d:
+    fehler.append("extend fehlt (verlangt: [extend] mit useDefault = true)")
+for x in fehler:
+    print("  " + x)
+sys.exit(1 if fehler else 0)
+PY
+toml_python() { # erster Interpreter mit tomllib (Python >= 3.11)
+  local p
+  for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import tomllib' >/dev/null 2>&1 && { echo "$p"; return 0; }
+  done
+  return 1
+}
+konfig_pruefen() { # KONFIG
+  local py treffer
+  py=$(toml_python) || fehler "kein Python mit tomllib (>= 3.11) — Konfiguration $1 nicht pruefbar"
+  treffer=$("$py" -I -c "$POSITIVLISTE_PY" "$1" 2>&1) || fehler "Konfiguration $1 ausserhalb der Positivliste:
 $treffer
-Einzelne Testzeilen zeilengenau ausnehmen (gitleaks:allow, .gitleaksignore), nicht ueber Pfade."
+Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id, description, path.
+Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow, .gitleaksignore), nicht ueber die Konfiguration."
 }
 
 kanarie() { # KONFIG
   [ -s "$1" ] || fehler "Kanarienprobe: Konfiguration $1 fehlt oder ist leer"
-  ausnahmen "$1"
+  konfig_pruefen "$1"
   local rc=0
   printf 'token = "%s" # Kanarie, erfunden\n' "$(erfunden)" \
     | gitleaks stdin --no-banner --redact --config "$1" >/dev/null 2>&1 || rc=$?
@@ -98,7 +146,19 @@ scan() { # KONFIG EREIGNIS BASIS KOPF VORHER NACHHER
   # Historie; beide Zahlen stimmten, der Bereich waere trotzdem unvollstaendig.
   [ "$(git rev-parse --is-shallow-repository)" = false ] \
     || fehler "flacher Klon — vollstaendige Historie noetig (actions/checkout mit fetch-depth: 0)"
-  ausnahmen "$konfig"
+  # Grafts und Replace-Refs (#28 Fixrunde 3, B1): Sie aendern die Elternstruktur, die rev-list
+  # und Scanner gemeinsam sehen, ohne dass der Klon flach ist (gemessen: Replace-Graft auf den
+  # Kopf, rev-list 4 -> 1). Jede Quelle dafuer blockiert. Partial Clone (--filter) ist nicht
+  # abgedeckt (hooks/README.md, "Bereich in der CI").
+  local var
+  for var in GIT_GRAFT_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS; do
+    ! env | grep -q "^$var=" || fehler "$var ist gesetzt — die Historie koennte veraendert gelesen werden"
+  done
+  [ ! -e "$(git rev-parse --git-path info/grafts)" ] \
+    || fehler "Grafts vorhanden ($(git rev-parse --git-path info/grafts)) — die Historie koennte verkuerzt gelesen werden"
+  [ -z "$(git replace -l)" ] \
+    || fehler "Replace-Refs vorhanden (git replace -l) — die Historie koennte veraendert gelesen werden"
+  konfig_pruefen "$konfig"
   [ -n "$bis" ] && git rev-parse --verify -q "$bis^{commit}" >/dev/null \
     || fehler "Kopf-Revision '$bis' fehlt im Checkout — nichts ist geprueft"
   if [ -n "$von" ] && ! git rev-parse --verify -q "$von^{commit}" >/dev/null; then

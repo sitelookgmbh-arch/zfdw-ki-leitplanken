@@ -78,7 +78,7 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
 |---|---|---|---|---|
 | **1 Werkzeug-Guard** (`PreToolUse`, `guard-geschuetzte-daten.sh`) | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden, gemessen per Trockenlauf | Befehle außerhalb des Assistenten-Werkzeugs; eine schon gestagte Datei bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Befehl im Terminal oder in einem Skript | Schicht 2 |
 | **2 pre-commit** (`pre-commit.vorlage`: Guard `--staged`, dann gitleaks; dazu `pre-merge-commit.vorlage`) | lokale Commits über `git commit` und Merges, die Git ohne Konflikt selbst abschließt (beides getestet): geschützte Pfade im Index und Inhaltsmuster wie Tokens und Schlüssel | Commits ohne installierte Hooks; Wege, die keinen dieser beiden Hooks auslösen: Cherry-Pick und Rebase ohne Konflikt (Proben W12, W12b), ebenso `git commit-tree` (einmal gemessen mit git 2.50.1, nicht in der Suite); Inhalte, für die der Scanner kein Muster hat | `git commit --no-verify`, `git merge --no-verify`; `LEITPLANKEN_SCANNER=optional` (nur der Scanner bzw. die Pfadregeln entfallen, mit Warnung; der Guard läuft) | Schicht 3 |
-| **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | die Commits eines Pull Requests (`base..head`) und eines Pushes auf `main` (`before..after`), Merge-Commits mit ihrem Diff, egal mit welchem lokalen Werkzeug sie entstanden (Pfade und Inhalte); fehlt die Basis im Checkout (etwa nach einem Force-Push), die ganze Historie bis zum Kopf — vorausgesetzt, der Klon ist vollständig; ein flacher Klon bricht ab; Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
+| **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | die Commits eines Pull Requests (`base..head`) und eines Pushes auf `main` (`before..after`), Merge-Commits mit ihrem Diff, egal mit welchem lokalen Werkzeug sie entstanden (Pfade und Inhalte); fehlt die Basis im Checkout (etwa nach einem Force-Push), die ganze Historie bis zum Kopf — vorausgesetzt, der Klon ist vollständig; ein flacher Klon oder Grafts/Replace-Refs brechen ab; Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
 
 - **Pfade in Schicht 2 und 3:** Die Standardregeln von gitleaks sehen keine Pfade; eine `.env` mit
   harmlosem Inhalt fällt ihnen nicht auf (Probe). Deshalb spiegelt `.gitleaks.toml` die Muster aus
@@ -89,27 +89,46 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   Ausweg ist ausdrücklich: `LEITPLANKEN_SCANNER=optional`; jeder andere Wert lockert nichts.
 - **Grün heißt geprüft — soweit die Proben reichen:** Vor jedem Scan muss ein zur Laufzeit
   erfundener Token mit derselben Konfiguration erkannt werden (Kanarienprobe, lokal und in der CI).
-  Das fängt eine leere Konfiguration, abgeschaltete Standardregeln und einen defekten Scanner
-  (Proben W7, W8, C5). In der CI kommt ein Selbsttest dazu, der Token (Regel `github-pat`) und
+  Das fängt eine leere Konfiguration, per `path` entwertete Inhaltsregeln und einen defekten
+  Scanner (Proben W7, W8, C5); abgeschaltete Standardregeln sperrt schon die Positivliste (W8b). In der CI kommt ein Selbsttest dazu, der Token (Regel `github-pat`) und
   `.env` (Pfadregel) getrennt nachweist (C6). Eine Regel, die nur für andere Tokenformate
   ausfällt, fangen beide nicht.
-- **Pfad-Ausnahmen:** Eine Allowlist mit `paths` in `.gitleaks.toml` (global oder je Regel) ließe
-  Funde in passenden Dateien still fallen, und weder Kanarienprobe noch Selbsttest sähen es.
-  pre-commit und CI blockieren deshalb jede solche Konfiguration, ebenso `[extend] path` (eine
-  fremde, ungeprüfte Konfiguration) (W13, C9). Eine einzelne Testzeile nimmt man zeilengenau aus:
-  Kommentar `gitleaks:allow` oder Fingerprint in `.gitleaksignore` (gitleaks-README).
-  **Grenze:** Die eingebaute Standardkonfiguration, die `useDefault = true` einbindet, bringt
-  eigene Pfad-Ausnahmen mit, und die sieht diese Prüfung nicht. Gemessen mit gitleaks 8.30.1: Ein
-  erfundener Token blieb unentdeckt in `package-lock.json`, `yarn.lock`, `poetry.lock`,
-  `Pipfile.lock`, `gradle.lockfile`, `go.mod`, `go.sum`, `node_modules/…`, `.png`, `.jpg`,
-  `.svg`, `.pdf`, `.woff2` und `gitleaks.toml`/`.gitleaks.toml`; gefunden in `app.ts`,
-  `Cargo.lock`, `composer.lock`, `vendor/…` und `.min.js`. Für `package-lock.json` hält C10 das
-  fest. Wer diese Dateien schützen muss, bräuchte eine Konfiguration ohne `useDefault`, mit
-  eigenen Inhaltsregeln (nicht geprobt).
+- **Positivliste der Konfiguration:** Eine Allowlist in `.gitleaks.toml` (etwa mit `paths`) ließe
+  Funde still fallen, und weder Kanarienprobe noch Selbsttest sähen es; `[extend] path` zöge eine
+  fremde, ungeprüfte Konfiguration nach. Statt verbotene Schreibweisen aufzuzählen, liest ein
+  TOML-Parser (`tomllib`, Python ≥ 3.11) die Datei, und erlaubt ist nur, was diese Vorlagen nutzen:
+  `title`, `[extend]` mit genau `useDefault = true`, `[[rules]]` mit `id`, `description` und
+  `path`. Jeder andere Schlüssel blockiert mit seinem Pfad; der Parser normalisiert Punkt-Schlüssel,
+  Anführungszeichen und Escapes. In der CI ist das Pflicht (W14, C11: sieben Schreibweisen aus der
+  Codex-Prüfung, alle blockiert). Lokal sucht der Hook `python3` bis `python3.11` mit `tomllib`;
+  macOS bringt oft nur Python 3.9 mit. Ohne `tomllib` gilt eine grobe Textsperre, die eher zu viel
+  sperrt: jedes `allowlist`, jedes `\u`/`\U`-Escape, jedes `extend` außer `[extend]` mit
+  `useDefault = true`, jedes `path` außer `path = …` in einer `[[rules]]`-Regel (W15; eigene
+  Konfiguration und Vorlage gehen durch, W16). Eine einzelne Testzeile nimmt man zeilengenau aus:
+  Kommentar `gitleaks:allow` oder Fingerprint in `.gitleaksignore` (gitleaks-README). Wer eine
+  eigene Inhaltsregel braucht, erweitert die Positivliste in beiden Hooks, sichtbar im Review.
+  **Grenze, geerbte Ausnahmen:** Die eingebaute Standardkonfiguration, die `useDefault = true`
+  einbindet, nimmt selbst Pfade aus, und die sieht diese Prüfung nicht. In gitleaks 8.30.1 sind
+  es 25 Pfadmuster in der globalen Allowlist (u. a. Lockfiles, Binär-, Bild- und
+  Schriftformate, `node_modules/`, bestimmte `vendor/`-Pfade, bekannte Bibliotheken wie
+  `jquery.min.js`, `gitleaks.toml`), dazu Pfad-Ausnahmen in drei einzelnen Regeln. Nachlesen:
+  `config/gitleaks.toml` im gitleaks-Repo am Tag der eingesetzten Version, Abschnitt
+  `[[allowlists]]` (für 8.30.1:
+  https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml). C10 ist nur eine
+  Beispielprobe: Sie überwacht `package-lock.json` und wird rot, wenn gitleaks dort etwas ändert.
+  In einer einmaligen Probe wurde derselbe Token in `vendor/x.txt` und `x.min.js` gefunden; das
+  gilt nicht für die ausgenommenen `vendor/`-Unterpfade und Bibliotheksnamen. Wer solche Dateien
+  schützen muss, bräuchte eine Konfiguration ohne `useDefault`, mit eigenen Inhaltsregeln (nicht
+  geprobt; die Positivliste müsste dafür erweitert werden).
 - **Bereich in der CI:** Der Scan setzt einen vollständigen Klon voraus (`fetch-depth: 0`); in
   einem flachen Klon bricht er ab, weil `git rev-list` und Scanner dort dieselbe verkürzte
   Historie sähen und sich trotz Lücke einig wären (C8: Token in einem Zwischen-Commit, Klon mit
-  Tiefe 1). Fehlt die Kopf-Revision, blockiert der Scan. Fehlt die Basis (etwa nach einem
+  Tiefe 1). Aus demselben Grund bricht er ab, wenn Grafts oder Replace-Refs die Elternstruktur
+  ändern können: `GIT_GRAFT_FILE`, `GIT_REPLACE_REF_BASE` oder `GIT_NO_REPLACE_OBJECTS` gesetzt,
+  `info/grafts` vorhanden oder `git replace -l` nicht leer (C8b Graft, C8c Replace-Ref: D wird zur
+  Wurzel, der Klon ist nicht flach). Nicht abgedeckt ist ein Partial Clone (`--filter`): Er
+  verkürzt nicht die Elternhistorie, lädt aber Inhalte erst bei Bedarf nach; ein Scan darin ist
+  nicht geprobt. Fehlt die Kopf-Revision, blockiert der Scan. Fehlt die Basis (etwa nach einem
   Force-Push), scannt er die ganze Historie bis zum Kopf statt zu blockieren: Ein Force-Push ist
   auf Arbeitsbranches normal, und im vollständigen Klon lässt mehr scannen keine Lücke, nur mehr
   Laufzeit. Merge-Commits gehen mit ihrem Diff ein (`-m`), sodass ein Token, der erst bei der

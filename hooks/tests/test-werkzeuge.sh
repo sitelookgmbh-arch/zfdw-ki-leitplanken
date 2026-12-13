@@ -49,6 +49,37 @@ braucht_scanner() { # name -> 0, wenn gitleaks da ist
 }
 # Erfundener Schluessel im Format eines GitHub-Tokens, nur zur Laufzeit erzeugt.
 erfunden() { printf 'ghp_%s' "$(openssl rand -hex 18)"; }
+# Die sieben Gegenfaelle aus der Codex-Pruefung zu #28 Fixrunde 2 (B2), je als vollstaendige,
+# gueltige TOML-Datei: Kopf aus dem Fall, Regeln aus der Repo-Konfiguration. faelle_bauen ZIEL
+# legt ZIEL/fall1.toml … fall7.toml an.
+FAELLE_NAMEN=('allowlist.paths (Punkt-Schluessel)' '[[allowlists]] Paths' '[[allowlists]] "paths"' \
+  '["extend"] path' 'extend = { path = … }' 'extend.path' '[extend] Path')
+faelle_bauen() {
+  local ziel="$1" regeln i=0 kopf
+  regeln=$(sed -n '/^# Muster:/,$p' "$TOML_REPO")
+  while IFS= read -r kopf; do
+    i=$((i + 1))
+    printf 'title = "Gegenfall %s"\n%b\n%s\n' "$i" "$kopf" "$regeln" > "$ziel/fall$i.toml"
+  done <<'FAELLE'
+allowlist.paths = ['''^src/''']\n[extend]\nuseDefault = true
+[extend]\nuseDefault = true\n[[allowlists]]\nPaths = ['''^src/''']
+[extend]\nuseDefault = true\n[[allowlists]]\n"pa\\u0074hs" = ['''^src/''']
+["extend"]\nuseDefault = true\npath = "fremd.toml"
+extend = { useDefault = true, path = "fremd.toml" }
+extend.useDefault = true\nextend.path = "fremd.toml"
+[extend]\nuseDefault = true\nPath = "fremd.toml"
+FAELLE
+}
+# Konfiguration in der Positivliste, deren Inhaltsregeln fuer ghp_-Tokens per path entwertet sind:
+# Kanarie und Selbsttest muessen sie bemerken (die Positivliste allein nicht).
+entwertet() {
+  cat "${1:-$TOML_REPO}"
+  local r
+  for r in github-pat generic-api-key; do
+    printf "\n[[rules]]\nid = \"%s\"\ndescription = \"entwertet\"\npath = '''^nie-vorhanden$'''\n" "$r"
+  done
+}
+toml_python_da() { local p; for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import tomllib' >/dev/null 2>&1 && return 0; done; return 1; }
 
 # --- Teil W: pre-commit.vorlage -------------------------------------------------
 # Ein Repo mit Guard, Hook, Musterdatei und Scanner-Konfiguration; Commits laufen echt.
@@ -107,7 +138,12 @@ if neues_repo; then
     commit_probe 'W7 leere .gitleaks.toml: blockiert' blockiert '.gitleaks.toml fehlt oder ist leer' mit
     printf '[extend]\nuseDefault = false\n' > "$R/.gitleaks.toml"
     iso git -C "$R" add konfig.txt
-    commit_probe 'W8 Standardregeln aus: Kanarienprobe blockiert' blockiert 'Kanarienprobe nicht erkannt' mit
+    commit_probe 'W8b Standardregeln aus: Positivliste blockiert' blockiert 'ausserhalb der Positivliste' mit
+    # W8: Konfiguration in der Positivliste, aber die Inhaltsregeln fuer das Kanarienformat sind
+    # per path entwertet (Regel-ID der Standardkonfiguration, erbt den Regex, verlangt einen Pfad).
+    entwertet >"$R/.gitleaks.toml"
+    iso git -C "$R" add konfig.txt
+    commit_probe 'W8 Inhaltsregeln per path entwertet: Kanarienprobe blockiert' blockiert 'Kanarienprobe nicht erkannt' mit
     rm -f "$R/konfig.txt" "$R/.gitleaks.toml"
     printf 'c\n' > "$R/c.md"; iso git -C "$R" add c.md
     commit_probe 'W10 .gitleaks.toml fehlt: blockiert' blockiert '.gitleaks.toml fehlt oder ist leer' mit
@@ -118,8 +154,26 @@ if neues_repo; then
     # src/app.ts still weg (Kanarie ueber stdin bleibt gruen).
     printf "\n[[allowlists]]\npaths = ['''^src/''']\n" >> "$R/.gitleaks.toml"
     mkdir -p "$R/src"; printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$R/src/app.ts"; iso git -C "$R" add src/app.ts
-    commit_probe 'W13 Pfad-Ausnahme in .gitleaks.toml: blockiert' blockiert 'enthaelt Pfad-Ausnahmen' mit
+    commit_probe 'W13 Pfad-Ausnahme in .gitleaks.toml: blockiert' blockiert 'ausserhalb der Positivliste' mit
     rm -rf "$R/src"; cp "$platz/toml.sicher" "$R/.gitleaks.toml"
+    # #28 Fixrunde 3 B2: die sieben Codex-Gegenfaelle, lokal ueber den TOML-Parser (W14, wenn ein
+    # Python mit tomllib da ist) und ueber die Textsperre (W15, erzwungen). W16: eigene
+    # Konfiguration und Vorlage gehen durch die Textsperre.
+    mkdir -p "$platz/faelle"; faelle_bauen "$platz/faelle"
+    for i in 1 2 3 4 5 6 7; do
+      if toml_python_da; then
+        cp "$platz/faelle/fall$i.toml" "$R/.gitleaks.toml"; printf 'w14-%s\n' "$i" > "$R/w14.md"; iso git -C "$R" add w14.md
+        commit_probe "W14 Parser, Gegenfall $i ${FAELLE_NAMEN[$((i-1))]}: blockiert" blockiert 'ausserhalb der Positivliste (Positivliste' mit
+      fi
+      cp "$platz/faelle/fall$i.toml" "$R/.gitleaks.toml"; printf 'w15-%s\n' "$i" > "$R/w15.md"; iso git -C "$R" add w15.md
+      commit_probe "W15 Textsperre, Gegenfall $i ${FAELLE_NAMEN[$((i-1))]}: blockiert" blockiert 'ausserhalb der Positivliste (Textsperre' mit LEITPLANKEN_TOML_TEXT=1
+    done
+    toml_python_da || echo "uebersprungen: W14 (kein Python mit tomllib)"
+    cp "$platz/toml.sicher" "$R/.gitleaks.toml"; printf 'w16\n' > "$R/w16.md"; iso git -C "$R" add w16.md
+    commit_probe 'W16 Textsperre, eigene Konfiguration: Commit' 0 '' mit LEITPLANKEN_TOML_TEXT=1
+    cp "$TOML_VORLAGE" "$R/.gitleaks.toml"; printf 'w16b\n' > "$R/w16b.md"; iso git -C "$R" add w16b.md
+    commit_probe 'W16 Textsperre, gitleaks.toml.vorlage: Commit' 0 '' mit LEITPLANKEN_TOML_TEXT=1
+    cp "$platz/toml.sicher" "$R/.gitleaks.toml"
     # #28 B6: automatischer Merge-Commit (kein Konflikt) laeuft ueber pre-merge-commit.
     # Ein Seitenzweig bringt einen erfundenen Token (am Hook vorbei committet).
     basis=$(iso git -C "$R" symbolic-ref --short HEAD)
@@ -272,7 +326,9 @@ if braucht_scanner 'C5–C10 CI-Skript mit Scanner'; then
   printf '[extend]\nuseDefault = false\n' > "$platz/aus.toml"
   lauf_ci 'C5 Kanarie mit .gitleaks.toml' 0 'Kanarienprobe ok' "$platz" kanarie "$TOML_REPO"
   lauf_ci 'C5 Kanarie leere Konfiguration' rot 'fehlt oder ist leer' "$platz" kanarie "$platz/leer.toml"
-  lauf_ci 'C5 Kanarie Standardregeln aus' rot 'Kanarienprobe nicht erkannt' "$platz" kanarie "$platz/aus.toml"
+  lauf_ci 'C5 Kanarie Standardregeln aus: Positivliste' rot 'ausserhalb der Positivliste' "$platz" kanarie "$platz/aus.toml"
+  entwertet > "$platz/entwertet.toml"
+  lauf_ci 'C5 Kanarie Inhaltsregeln per path entwertet' rot 'Kanarienprobe nicht erkannt' "$platz" kanarie "$platz/entwertet.toml"
   # C6 Selbsttest: getrennte Nachweise je Datei und Regel-ID (B4). Mit abgeschalteten
   # Standardregeln findet die Pfadregel .env weiter, der Token fehlt -> rot.
   { printf '[extend]\nuseDefault = false\n'; sed -n '/^# Muster:/,$p' "$TOML_REPO"; } > "$platz/nur-pfade.toml"
@@ -328,6 +384,15 @@ if braucht_scanner 'C5–C10 CI-Skript mit Scanner'; then
   if iso git clone -q --depth 1 "file://$H" "$platz/historie-flach" 2>/dev/null; then
     lauf_ci 'C8 flacher Klon (Tiefe 1): Abbruch statt gruen' rot 'flacher Klon' "$platz/historie-flach" scan .gitleaks.toml pull_request "$ha" "$hd" "" ""
   else fehl 'C8 Fixture: flacher Klon nicht herstellbar'; fi
+  # C8b/C8c Grafts und Replace-Refs (#28 Fixrunde 3, B1): D wird zur Wurzel, der Klon ist nicht
+  # flach; rev-list und Scanner saehen nur D.
+  iso git clone -q "file://$H" "$platz/historie-graft" 2>/dev/null || fehl 'C8b Fixture: Klon nicht herstellbar'
+  mkdir -p "$(iso git -C "$platz/historie-graft" rev-parse --absolute-git-dir)/info"
+  printf '%s\n' "$hd" > "$(iso git -C "$platz/historie-graft" rev-parse --absolute-git-dir)/info/grafts"
+  lauf_ci 'C8b Graft macht D zur Wurzel: Abbruch statt gruen' rot 'Grafts vorhanden' "$platz/historie-graft" scan .gitleaks.toml pull_request "$ha" "$hd" "" ""
+  iso git clone -q "file://$H" "$platz/historie-replace" 2>/dev/null || fehl 'C8c Fixture: Klon nicht herstellbar'
+  iso git -C "$platz/historie-replace" replace --graft "$hd" || fehl 'C8c Fixture: replace --graft gescheitert'
+  lauf_ci 'C8c Replace-Ref macht D zur Wurzel: Abbruch statt gruen' rot 'Replace-Refs vorhanden' "$platz/historie-replace" scan .gitleaks.toml pull_request "$ha" "$hd" "" ""
   # C9 Pfad-Ausnahmen (#28 Fixrunde 2, B2): global und je Regel, Kanarie und Scan.
   P="$platz/ausnahme"; iso git init -q --template= "$P"
   { cat "$TOML_REPO"; printf "\n[[allowlists]]\npaths = ['''^src/''']\n"; } > "$P/.gitleaks.toml"
@@ -337,9 +402,15 @@ if braucht_scanner 'C5–C10 CI-Skript mit Scanner'; then
   mkdir -p "$P/src"; printf 'token = "%s" # ERFUNDEN\n' "$(erfunden)" > "$P/src/app.ts"
   iso git -C "$P" add src/app.ts; iso git -C "$P" commit -q -m token
   pkopf=$(iso git -C "$P" rev-parse HEAD)
-  lauf_ci 'C9 Scan mit globaler Pfad-Ausnahme, Token in src/app.ts: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$P" scan .gitleaks.toml pull_request "$pbasis" "$pkopf" "" ""
-  lauf_ci 'C9 Kanarie mit globaler Pfad-Ausnahme: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$platz" kanarie "$P/.gitleaks.toml"
-  lauf_ci 'C9 Kanarie mit Pfad-Ausnahme je Regel: blockiert' rot 'enthaelt Pfad-Ausnahmen' "$platz" kanarie "$platz/regel-ausnahme.toml"
+  lauf_ci 'C9 Scan mit globaler Pfad-Ausnahme, Token in src/app.ts: blockiert' rot 'ausserhalb der Positivliste' "$P" scan .gitleaks.toml pull_request "$pbasis" "$pkopf" "" ""
+  lauf_ci 'C9 Kanarie mit globaler Pfad-Ausnahme: blockiert' rot 'ausserhalb der Positivliste' "$platz" kanarie "$P/.gitleaks.toml"
+  lauf_ci 'C9 Kanarie mit Pfad-Ausnahme je Regel: blockiert' rot 'ausserhalb der Positivliste' "$platz" kanarie "$platz/regel-ausnahme.toml"
+  # C11 die sieben Codex-Gegenfaelle in der CI (Positivliste mit TOML-Parser); die Vorlage geht durch.
+  mkdir -p "$platz/faelle-ci"; faelle_bauen "$platz/faelle-ci"
+  for i in 1 2 3 4 5 6 7; do
+    lauf_ci "C11 Gegenfall $i ${FAELLE_NAMEN[$((i-1))]}: blockiert" rot 'ausserhalb der Positivliste' "$platz" kanarie "$platz/faelle-ci/fall$i.toml"
+  done
+  lauf_ci 'C11 gitleaks.toml.vorlage in der Positivliste' 0 'Kanarienprobe ok' "$platz" kanarie "$TOML_VORLAGE"
   # C10 dokumentiert die Grenze (hooks/README.md, "Gruen heisst geprueft"): Die eingebaute
   # Standardkonfiguration nimmt u. a. package-lock.json aus; die Ausnahmen-Pruefung sieht das
   # nicht. Wird dieser Fall rot, hat gitleaks die Liste geaendert: Doku anpassen.

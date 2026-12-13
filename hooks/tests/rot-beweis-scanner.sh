@@ -77,7 +77,7 @@ mutante "CI-Vorlage: Selbsttest-Schritt entfernt" WZ_CI_VORLAGE hooks/ci-secret-
 mutante "CI-Skript: Pruefsumme nur als Kommentar" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '/\[ "\$ist" = "\$2" \] \|\| fehler/{print "  : # " $0; next} {print}' 'C1 Pruefsumme falsch'
 mutante "CI-Skript: Kanarie wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
-  '/\[ "\$rc" -eq 1 \] \|\| fehler "Kanarienprobe nicht erkannt/{print "  :"; next} {print}' 'C5 Kanarie Standardregeln aus'
+  '/\[ "\$rc" -eq 1 \] \|\| fehler "Kanarienprobe nicht erkannt/{print "  :"; next} {print}' 'C5 Kanarie Inhaltsregeln per path entwertet'
 mutante "CI-Skript: Selbsttest entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '{print} /^selbsttest\(\) \{/{print "  echo \"Selbsttest ok\"; return 0"}' 'C6 Selbsttest ohne Inhaltsregeln'
 mutante "CI-Skript: Hauptscan wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
@@ -95,10 +95,17 @@ mutante "CI-Skript: Zaehlpruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh
 # #28 Fixrunde 2: flacher Klon (B1) und Pfad-Ausnahmen (B2).
 mutante "CI-Skript: Flach-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '/\[ "\$\(git rev-parse --is-shallow-repository\)" = false \]/{print "  true \\"; next} {print}' 'C8 flacher Klon'
-mutante "CI-Skript: Allowlist-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
-  '{sub(/\[ -z "\$treffer" \] \|\| fehler "Konfiguration/, "true || fehler \"Konfiguration")} {print}' 'C9 Scan mit globaler Pfad-Ausnahme'
-mutante "pre-commit: Allowlist-Pruefung entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
-  '{sub(/^  if \[ -n "\$treffer" \]; then$/, "  if false; then")} {print}' 'W13'
+# #28 Fixrunde 3: Positivliste (B2) und Grafts/Replace-Refs (B1).
+mutante "CI-Skript: Positivliste entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/treffer=\$\("\$py" -I -c "\$POSITIVLISTE_PY" "\$1" 2>&1\) \|\| fehler/{print "  treffer=; true || fehler \\"x\\""; skip=1; next} skip && /^\$treffer$|^Erlaubt:|^Einzelne Testzeilen/{next} {skip=0; print}' 'C11 Gegenfall 1'
+mutante "pre-commit: Positivliste entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/treffer=\$\("\$py" -I -c "\$POSITIVLISTE_PY" "\$\{konfig\[1\]\}" 2>&1\) \|\| true/, "treffer=")} {print}' 'W14 Parser, Gegenfall 1'
+mutante "pre-commit: Textsperre entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/treffer=\$\(textsperre "\$\{konfig\[1\]\}"\)/, "treffer=")} {print}' 'W15 Textsperre, Gegenfall 1'
+mutante "CI-Skript: Graft-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ ! -e "\$\(git rev-parse --git-path info\/grafts\)" \]/{print "  true \\"; next} {print}' 'C8b'
+mutante "CI-Skript: Replace-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/\[ -z "\$\(git replace -l\)" \]/{print "  true \\"; next} {print}' 'C8c'
 mutante "Workflow weicht von der Vorlage ab" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \
   '!d && /^    timeout-minutes: 10$/{sub(/10/,"30"); d=1} {print}' 'C3'
 mutante "Workflow nutzt gitleaks-action" WZ_CI_WORKFLOW .github/workflows/secret-scan.yml \
