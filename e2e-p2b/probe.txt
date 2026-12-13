@@ -1,0 +1,2 @@
+# P2b Ende-zu-Ende-Abnahme Secret-Scan. Synthetischer Testwert, kein echtes Geheimnis.
+Befund entfernt; diese Fassung enthaelt keinen Testwert.
