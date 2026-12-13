@@ -20,6 +20,15 @@ werkstatt=$(mktemp -d)
 trap 'rm -rf "$werkstatt"' EXIT
 erkannt=0; blind=0
 
+# Voraussetzung (N-1): Der Verhaltensvergleich und seine Werkzeug-Mutante lesen den
+# Ausgangsstand e983bd6 per git show. Im flachen Klon fehlt er — dann sofort und
+# verstaendlich abbrechen statt nach Minuten mit einem Python-Traceback.
+if ! git -C "$hier" cat-file -e 'e983bd6^{commit}' 2>/dev/null; then
+  echo "Abbruch: Der Rot-Beweis braucht die Git-Historie bis e983bd6 (Verhaltensvergleich)."
+  echo "Flacher Klon? Historie nachladen: git fetch --unshallow (CI: actions/checkout mit fetch-depth: 0)."
+  exit 1
+fi
+
 # Vorbedingung: Gegen das Original muss die Suite gruen sein. Sonst beweist
 # ein Rot gegen die Mutanten nichts — es waere ohnehin rot.
 if ! "$suite" >/dev/null 2>&1; then

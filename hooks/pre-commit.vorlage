@@ -1,20 +1,202 @@
 #!/usr/bin/env bash
-# git pre-commit-Hook: derselbe Guard, aber gegen den Index statt gegen einen Befehl.
+# git pre-commit-Hook: Schicht 2 von drei (hooks/README.md, "Drei Schichten").
 #
-# Greift bei jedem Commit — egal ob Mensch, Claude Code, Codex, Cursor oder Copilot
-# committet. Einbau: nach .git/hooks/pre-commit kopieren, ausfuehrbar machen.
-# Sucht den Guard dort, wo die Einbauanleitungen ihn ablegen.
+#   1. Derselbe Guard, aber gegen den Index statt gegen einen Befehl (--staged):
+#      Pfade nach geschuetzte-pfade.
+#   2. Ein Secret-Scanner gegen den Index: Inhalte (Tokens, Schluessel) und die
+#      Pfadregeln aus .gitleaks.toml (hooks/gitleaks.toml.vorlage).
 #
-# Umgehbar mit `git commit --no-verify` — deshalb ersetzt er den PreToolUse-Hook
-# nicht, sondern ergaenzt ihn: Der eine greift vor dem Befehl, der andere davor,
-# dass etwas Geschichte wird.
+# Greift bei `git commit` — egal ob Mensch, Claude Code, Codex, Cursor oder Copilot
+# committet. Einen Merge, den Git ohne Konflikt selbst abschliesst, sieht dieser Hook nicht;
+# dafuer pre-merge-commit.vorlage mitinstallieren (ruft diesen Hook auf). Einbau: nach
+# .git/hooks/pre-commit kopieren, ausfuehrbar machen; dazu .gitleaks.toml in die
+# Repo-Wurzel. Sucht den Guard dort, wo die Einbauanleitungen ihn ablegen.
+#
+# Umgehbar mit `git commit --no-verify` bzw. `git merge --no-verify` — deshalb gibt es
+# Schicht 3 (CI-Scan als Pflicht-Check, hooks/ci-secret-scan.yml.vorlage).
+#
+# Fehlt der Scanner, blockiert der Hook (fail-closed, wie der Guard ohne jq). Ebenso, wenn
+# .gitleaks.toml fehlt oder leer ist, wenn sie ausserhalb der Positivliste liegt, und wenn die
+# Kanarienprobe (erfundener Token ueber stdin) mit der Konfiguration nicht anschlaegt. Bewusst ohne Scanner bzw. ohne Pfadregeln
+# nur ausdruecklich: LEITPLANKEN_SCANNER=optional git commit … Dann laeuft der Guard
+# trotzdem, und eine laute Warnung steht auf stderr.
 
+set -u
 wurzel=$(git rev-parse --show-toplevel) || exit 1
-for guard in .claude/hooks .codex/hooks .githooks; do
-  if [ -x "$wurzel/$guard/guard-geschuetzte-daten.sh" ]; then
-    exec "$wurzel/$guard/guard-geschuetzte-daten.sh" --staged
+
+# --- 1. Guard (--staged) ------------------------------------------------------
+guard=""
+for ort in .claude/hooks .codex/hooks .githooks; do
+  if [ -x "$wurzel/$ort/guard-geschuetzte-daten.sh" ]; then
+    guard="$wurzel/$ort/guard-geschuetzte-daten.sh"; break
   fi
 done
-echo "pre-commit: guard-geschuetzte-daten.sh nicht gefunden — Commit blockiert." >&2
-echo "Erwartet unter .claude/hooks/, .codex/hooks/ oder .githooks/." >&2
-exit 1
+if [ -z "$guard" ]; then
+  echo "pre-commit: guard-geschuetzte-daten.sh nicht gefunden — Commit blockiert." >&2
+  echo "Erwartet unter .claude/hooks/, .codex/hooks/ oder .githooks/." >&2
+  exit 1
+fi
+"$guard" --staged || exit $?
+
+# --- 2. Secret-Scanner --------------------------------------------------------
+# Genau diese Funktionen austauschen, wenn ein anderer Scanner eingesetzt wird. Hinweis:
+# Betterleaks (vom selben Team) hat ein eigenes Konfigurationsformat; eine Umstellung
+# braucht eine eigene Pruefung, auch der Pfadregeln.
+konfig=()
+scanner_staged() {
+  gitleaks git --staged --redact --no-banner ${konfig[@]+"${konfig[@]}"} "$wurzel"
+}
+# Kanarienprobe (#28 B2): Ein zur Laufzeit erfundener Token ueber stdin MUSS mit derselben
+# Konfiguration erkannt werden. Sonst prueft der Scan nichts, ohne dass es auffaellt: leere
+# Konfiguration, abgeschaltete Standardregeln, defekter oder falscher Scanner.
+kanarie() {
+  local rc=0
+  printf 'token = "ghp_%s" # Kanarie, erfunden\n' "$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')" \
+    | gitleaks stdin --no-banner --redact ${konfig[@]+"${konfig[@]}"} >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+}
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  if [ "${LEITPLANKEN_SCANNER:-}" = optional ]; then
+    {
+      echo "WARNUNG — pre-commit: gitleaks fehlt; Inhalte werden NICHT gescannt"
+      echo "(LEITPLANKEN_SCANNER=optional). Der Guard hat die Pfade geprueft."
+    } >&2
+    exit 0
+  fi
+  {
+    echo "BLOCKIERT — pre-commit: Secret-Scanner gitleaks fehlt."
+    echo "Ohne Scanner prueft dieser Hook keine Inhalte, ohne dass es auffaellt."
+    echo "Installieren: brew install gitleaks (macOS) oder Release-Binary von"
+    echo "https://github.com/gitleaks/gitleaks/releases, dann erneut committen."
+    echo "Bewusst ohne Scanner: LEITPLANKEN_SCANNER=optional git commit …"
+  } >&2
+  exit 1
+fi
+
+# Konfiguration mit den Pfadregeln: fehlt sie oder ist sie leer, blockieren (#28 B2).
+if [ -s "$wurzel/.gitleaks.toml" ]; then
+  konfig=(--config "$wurzel/.gitleaks.toml")
+elif [ "${LEITPLANKEN_SCANNER:-}" = optional ]; then
+  {
+    echo "WARNUNG — pre-commit: .gitleaks.toml fehlt oder ist leer; nur die Standardregeln"
+    echo "von gitleaks laufen, die Pfadregeln nicht (LEITPLANKEN_SCANNER=optional)."
+  } >&2
+else
+  {
+    echo "BLOCKIERT — pre-commit: .gitleaks.toml fehlt oder ist leer."
+    echo "Vorlage: hooks/gitleaks.toml.vorlage nach .gitleaks.toml kopieren."
+    echo "Bewusst ohne Pfadregeln: LEITPLANKEN_SCANNER=optional git commit …"
+  } >&2
+  exit 1
+fi
+
+# Positivliste der Konfiguration (#28 Fixrunde 3, B2), gleiche Regeln wie
+# hooks/ci-secret-scan.sh (konfig_pruefen): Ein TOML-Parser liest .gitleaks.toml; erlaubt sind
+# nur title, [extend] mit genau useDefault = true und [[rules]] mit id, description, path. Jeder
+# andere Schluessel blockiert mit seinem Pfad (Allowlists nehmen Funde still aus, [extend] path
+# zieht eine ungepruefte Konfiguration nach). Der Parser normalisiert alle Schreibweisen.
+# Ohne Python mit tomllib (macOS bringt oft nur 3.9) gilt eine grobe Textsperre, die eher zu
+# viel sperrt: jedes "allowlist", jedes \u/\U-Escape, jedes "extend" ausser der Zeile
+# [extend] mit useDefault = true darunter, jedes "path" ausser "path = …" in einer
+# [[rules]]-Regel. LEITPLANKEN_TOML_TEXT=1 erzwingt die Textsperre (fuer die Tests).
+read -r -d '' POSITIVLISTE_PY <<'PY' || true
+import sys, tomllib
+try:
+    with open(sys.argv[1], "rb") as f:
+        d = tomllib.load(f)
+except Exception as e:
+    print("  nicht lesbar als TOML: " + (str(e).splitlines() or ["?"])[0])
+    sys.exit(1)
+fehler = []
+for k, v in d.items():
+    if k == "title":
+        if not isinstance(v, str):
+            fehler.append("title (kein Text)")
+    elif k == "extend":
+        if not isinstance(v, dict):
+            fehler.append("extend (keine Tabelle)")
+        else:
+            fehler += ["extend." + x for x in v if x != "useDefault"]
+            if v.get("useDefault") is not True:
+                fehler.append("extend.useDefault (nicht true)")
+    elif k == "rules":
+        if not isinstance(v, list):
+            fehler.append("rules (keine Liste von Tabellen)")
+            continue
+        for i, r in enumerate(v):
+            if not isinstance(r, dict):
+                fehler.append("rules[%d] (keine Tabelle)" % i)
+                continue
+            for x, w in r.items():
+                if x not in ("id", "description", "path"):
+                    fehler.append("rules[%d].%s" % (i, x))
+                elif not isinstance(w, str):
+                    fehler.append("rules[%d].%s (kein Text)" % (i, x))
+            if "id" not in r:
+                fehler.append("rules[%d]: id fehlt" % i)
+    else:
+        fehler.append(k)
+if "extend" not in d:
+    fehler.append("extend fehlt (verlangt: [extend] mit useDefault = true)")
+for x in fehler:
+    print("  " + x)
+sys.exit(1 if fehler else 0)
+PY
+toml_python() {
+  local p
+  for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import tomllib' >/dev/null 2>&1 && { echo "$p"; return 0; }
+  done
+  return 1
+}
+textsperre() {
+  awk '
+    /^[[:space:]]*(#.*)?$/ { next }
+    { z = $0; l = tolower(z) }
+    /^[[:space:]]*\[/ { s = z; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s); sek = s }
+    z ~ /\\[uU]/ { print "  Zeile " NR ": Escape \\u/\\U"; next }
+    index(l, "allowlist") { print "  Zeile " NR ": allowlist"; next }
+    index(l, "extend") { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "[extend]") print "  Zeile " NR ": extend (nur [extend] erlaubt)"; next }
+    sek == "[extend]" { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "useDefault=true") print "  Zeile " NR ": in [extend] nur useDefault = true"; next }
+    index(l, "path") {
+      if (sek == "[[rules]]" && z ~ /^[[:space:]]*path[[:space:]]*=/ && !index(substr(l, index(l, "=") + 1), "path")) next
+      print "  Zeile " NR ": path ausserhalb von path = … in einer [[rules]]-Regel"
+    }
+  ' "$1"
+}
+if [ ${#konfig[@]} -gt 0 ]; then
+  if [ "${LEITPLANKEN_TOML_TEXT:-}" != 1 ] && py=$(toml_python); then
+    pruefweg="Positivliste (TOML-Parser $py)"
+    treffer=$("$py" -I -c "$POSITIVLISTE_PY" "${konfig[1]}" 2>&1) || true
+  else
+    pruefweg="Textsperre (kein Python mit tomllib)"
+    treffer=$(textsperre "${konfig[1]}")
+  fi
+  if [ -n "$treffer" ]; then
+    {
+      echo "BLOCKIERT — pre-commit: .gitleaks.toml ausserhalb der Positivliste ($pruefweg):"
+      echo "$treffer"
+      echo "Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id, description, path."
+      echo "Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow oder .gitleaksignore),"
+      echo "nicht ueber die Konfiguration."
+    } >&2
+    exit 1
+  fi
+fi
+
+if ! kanarie; then
+  {
+    echo "BLOCKIERT — pre-commit: Kanarienprobe nicht erkannt. Ein erfundener Token blieb mit"
+    echo "dieser Konfiguration unentdeckt; der Scan waere wirkungslos (Standardregeln aus?"
+    echo "falsche Konfiguration? defekter Scanner?)."
+  } >&2
+  exit 1
+fi
+
+if ! scanner_staged; then
+  echo "BLOCKIERT — pre-commit: Der Secret-Scanner meldet Funde (oben, geschwaerzt) oder ist gescheitert." >&2
+  echo "Datei aus dem Index nehmen (git restore --staged <datei>) oder Inhalt bereinigen." >&2
+  exit 1
+fi
+exit 0

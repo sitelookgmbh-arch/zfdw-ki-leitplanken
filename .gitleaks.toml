@@ -1,0 +1,88 @@
+# gitleaks-Konfiguration dieses Repos (Schicht 2 und 3, Selbstanwendung).
+# Abgeleitet aus hooks/gitleaks.toml.vorlage. Dieses Repo hat keine eigene
+# .claude/geschuetzte-pfade; es gelten die Vorgaben des Guards (VORGABE_MUSTER in
+# hooks/guard-geschuetzte-daten.sh). Die Pfadregeln spiegeln deshalb genau diese Liste,
+# geprueft vom Abgleichtest (hooks/tests/test-werkzeuge.sh, Teil A).
+
+title = "zfdw-ki-leitplanken: Standardregeln plus Vorgabemuster des Guards"
+
+[extend]
+useDefault = true
+
+# Muster: *.env
+[[rules]]
+id = "geschuetzter-pfad-stern-env"
+description = "Geschuetzte Datei (Muster *.env)"
+path = '''\.env$'''
+
+# Muster: .env
+[[rules]]
+id = "geschuetzter-pfad-env"
+description = "Geschuetzte Datei (Muster .env)"
+path = '''(^|/)\.env$'''
+
+# Muster: .env.*
+[[rules]]
+id = "geschuetzter-pfad-env-punkt"
+description = "Geschuetzte Datei (Muster .env.*)"
+path = '''^\.env\.|(^|/)\.env\.[^/]*$'''
+
+# Muster: *.pem
+[[rules]]
+id = "geschuetzter-pfad-pem"
+description = "Geschuetzte Datei (Muster *.pem)"
+path = '''\.pem$'''
+
+# Muster: *.key
+[[rules]]
+id = "geschuetzter-pfad-key"
+description = "Geschuetzte Datei (Muster *.key)"
+path = '''\.key$'''
+
+# Muster: *.p12
+[[rules]]
+id = "geschuetzter-pfad-p12"
+description = "Geschuetzte Datei (Muster *.p12)"
+path = '''\.p12$'''
+
+# Muster: *.pfx
+[[rules]]
+id = "geschuetzter-pfad-pfx"
+description = "Geschuetzte Datei (Muster *.pfx)"
+path = '''\.pfx$'''
+
+# Muster: id_rsa*
+[[rules]]
+id = "geschuetzter-pfad-id-rsa"
+description = "Geschuetzte Datei (Muster id_rsa*)"
+path = '''^id_rsa|(^|/)id_rsa[^/]*$'''
+
+# Muster: *secrets*
+[[rules]]
+id = "geschuetzter-pfad-secrets"
+description = "Geschuetzte Datei (Muster *secrets*)"
+path = '''secrets'''
+
+# Muster: *credentials*
+[[rules]]
+id = "geschuetzter-pfad-credentials"
+description = "Geschuetzte Datei (Muster *credentials*)"
+path = '''credentials'''
+
+# Muster: .herkunft-begriffe
+[[rules]]
+id = "geschuetzter-pfad-herkunft-begriffe"
+description = "Geschuetzte Datei (Muster .herkunft-begriffe)"
+path = '''(^|/)\.herkunft-begriffe$'''
+
+# Muster: shared/data/*
+[[rules]]
+id = "geschuetzter-pfad-shared-data"
+description = "Geschuetzte Datei (Muster shared/data/*)"
+path = '''^shared/data/'''
+
+# Muster: seed/real/*
+[[rules]]
+id = "geschuetzter-pfad-seed-real"
+description = "Geschuetzte Datei (Muster seed/real/*)"
+path = '''^seed/real/'''

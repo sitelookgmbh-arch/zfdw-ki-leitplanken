@@ -97,6 +97,9 @@ chmod +x .claude/hooks/*.sh
 cp hooks/settings.json.vorlage .claude/settings.json
 cp hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade
 cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
+cp hooks/gitleaks.toml.vorlage .gitleaks.toml   # Scanner-Konfiguration für Schicht 2 und 3
+brew install gitleaks                            # ohne Scanner blockiert der pre-commit
 hooks/tests/test-guard.sh
 hooks/tests/rot-beweis.sh   # zeigt, dass die Suite einen kaputten Guard bemerkt
 ```
@@ -104,11 +107,18 @@ hooks/tests/rot-beweis.sh   # zeigt, dass die Suite einen kaputten Guard bemerkt
 Beide gehören zusammen. Der Werkzeug-Guard prüft den **Befehl** des Assistenten: Er blockt
 `git add` und `git commit -a`, die eine geschützte Datei erfassen würden. Ein schlichtes
 `git commit -m …` über eine Datei, die schon im Index liegt, lässt er durch — das fängt erst der
-pre-commit-Hook, der den **Index** prüft. Beide sind lokal und mit `git commit --no-verify` bzw.
-an der Shell des Assistenten vorbei umgehbar. Die Schicht darüber liegt auf dem Server:
-Secret-Scanning mit Push-Schutz und verpflichtende Statuschecks vor dem Merge. Zusammen senken die
-drei das Risiko; eine Sperre gegen jeden Datenabfluss ist keine davon
-(siehe [hooks/README.md](hooks/README.md#grenzen)).
+pre-commit-Hook, der den **Index** prüft und zusätzlich einen Secret-Scanner über die Inhalte
+laufen lässt. Beide sind lokal umgehbar. Die dritte Schicht liegt auf dem Server
+(`hooks/ci-secret-scan.yml.vorlage`, dazu Push Protection und Branch-Schutz). Zusammen senken die
+drei das Risiko; eine Sperre gegen jeden Datenabfluss ist keine davon:
+
+| Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
+|---|---|---|---|---|
+| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
+| **2 pre-commit** (Guard `--staged` + gitleaks; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt sowie `git commit-tree` (lösen weder pre-commit noch pre-merge-commit aus); Inhalte ohne bekanntes Muster | `--no-verify`; `LEITPLANKEN_SCANNER=optional` (nur Scanner bzw. Pfadregeln, mit Warnung) | Schicht 3 |
+| **3 Server** (CI-Check `secret-scan`, Push Protection, Branch-Schutz) | Commits in PRs und auf `main` samt Merge-Diffs, egal mit welchem Werkzeug entstanden; bei fehlender Basis die ganze Historie (nur im vollständigen Klon; flacher Klon, Grafts oder Replace-Refs brechen ab) | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
+
+Einzelheiten, Belege und Quellen: [hooks/README.md — Drei Schichten](hooks/README.md#drei-schichten).
 
 Dann die Schutzmuster auf dein Projekt setzen. Die Vorgaben decken Secrets ab, **nicht deine
 Kundendaten**.
@@ -148,7 +158,7 @@ und schreibt. Werkzeugabhängig sind nur die Stellen, an denen sich das Werkzeug
 |---|---|---|---|
 | Anweisungsdatei | `CLAUDE.md` | `AGENTS.md` — Inhalt der Vorlage 1:1 übertragbar | `AGENTS.md` wird von den meisten gelesen |
 | Guard vor dem Befehl | `PreToolUse` in `.claude/settings.json` | `PreToolUse` in `.codex/hooks.json` — gleiches Eingabeformat, gleicher Exit-Code, **derselbe Guard ohne Änderung** | — |
-| Guard vor dem Commit | `hooks/pre-commit.vorlage` → `.git/hooks/pre-commit` | ebenso | ebenso — greift bei jedem, der committet |
+| Guard vor dem Commit | `hooks/pre-commit.vorlage` → `.git/hooks/pre-commit`, dazu `pre-merge-commit.vorlage` | ebenso | ebenso — greift bei `git commit` und automatischen Merges, egal wer sie auslöst |
 | Slash-Commands | `.claude/commands/` | als Prompt-Datei verwendbar | als Prompt-Datei verwendbar |
 | Ausgang sperren ([10](methode/10_Fremdtext-ist-Daten.md)) | `permissions` deny/ask | Sandbox- und Freigabestufen | je nach Werkzeug |
 
@@ -169,14 +179,17 @@ Hooks aus `.codex/hooks.json` lädt Codex nur, wenn das Projekt als vertrauensw�
 ist (laut Codex-Doku); sonst ist der Guard dort schlicht nicht aktiv.
 
 **Jeder andere Assistent — und jeder Mensch:** den Guard ablegen (`.claude/hooks/`,
-`.codex/hooks/` oder `.githooks/`) und den pre-commit-Hook einhängen:
+`.codex/hooks/` oder `.githooks/`) und den pre-commit-Hook einhängen, dazu pre-merge-commit für
+Merges, die Git ohne Konflikt selbst abschließt:
 
 ```bash
 cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
 ```
 
 Der pre-commit-Hook prüft den Index statt eines Befehls (`guard-geschuetzte-daten.sh --staged`)
-und greift damit unabhängig davon, wer committet. Er ist mit `git commit --no-verify` umgehbar —
+und greift damit unabhängig davon, wer `git commit` aufruft. Cherry-Pick und Rebase ohne Konflikt
+sowie `git commit-tree` lösen ihn nicht aus, und er ist mit `--no-verify` umgehbar —
 deshalb ergänzt er den Werkzeug-Hook, statt ihn zu ersetzen: Der eine greift vor dem Befehl, der
 andere, bevor etwas Geschichte wird.
 

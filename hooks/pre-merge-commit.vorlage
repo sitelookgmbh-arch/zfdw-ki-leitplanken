@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# git pre-merge-commit-Hook: Teil von Schicht 2 (hooks/README.md, "Drei Schichten").
+#
+# Schliesst Git einen Merge ohne Konflikt selbst ab, laeuft NICHT pre-commit, sondern dieser
+# Hook (githooks(5), pre-merge-commit). Ohne ihn kaeme ein automatischer Merge-Commit an
+# Guard und Scanner vorbei. Er ruft deshalb denselben pre-commit-Hook auf; der prueft den
+# Index mit dem Merge-Ergebnis.
+#
+# Einbau: nach .git/hooks/pre-merge-commit kopieren, ausfuehrbar machen — neben
+# pre-commit.vorlage als .git/hooks/pre-commit. Umgehbar mit `git merge --no-verify`;
+# das faengt Schicht 3.
+
+set -u
+hook=$(git rev-parse --git-path hooks/pre-commit) || exit 1
+if [ ! -x "$hook" ]; then
+  echo "BLOCKIERT — pre-merge-commit: $hook fehlt oder ist nicht ausfuehrbar." >&2
+  echo "pre-commit.vorlage als .git/hooks/pre-commit installieren." >&2
+  exit 1
+fi
+exec "$hook"
