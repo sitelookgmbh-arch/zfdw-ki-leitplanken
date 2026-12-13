@@ -1,0 +1,2 @@
+# P2b Ende-zu-Ende-Abnahme Secret-Scan. Synthetischer Testwert, kein echtes Geheimnis.
+p2b_test_api_key = "48C84ZENwz9121udIULgYre8qnWM99W8"
