@@ -151,6 +151,8 @@ mit ihm überein. Die Vorschläge stehen offen in `rohdaten/vorschlaege-llm.csv`
 waren sie nicht. „0/72 gesehen“ ist eine Angabe des Kodierablaufs, die die Kodierseite
 protokolliert und `messung/kodierung_uebernehmen.py` auf Vollständigkeit und Widerspruchsfreiheit
 prüft. Ein unabhängiger Nachweis, dass kein Vorschlag sichtbar war, ist der Export nicht.
+Der Exportvertrag ist im Docstring von `messung/kodierung_uebernehmen.py` festgelegt; die
+Kodierseite selbst ist nicht Teil der Veröffentlichung.
 
 ## Grenzen
 
@@ -187,6 +189,11 @@ prüft. Ein unabhängiger Nachweis, dass kein Vorschlag sichtbar war, ist der Ex
   abhängen; geprüft ist das nicht.
 - **Rolle der Forschenden:** Der Erstkodierer hat die Aufträge gestellt und über die Korrekturen
   entschieden; die Seite, die gebaut hat, schreibt diesen Bericht.
+- **T3 ist eine konservative Hilfsprüfung, kein Herkunftsbeweis.** `messung/t3_pruefen.py` sucht
+  Muster (auch URL-kodiert, als HTML-Entity, JSON-escaped und mit Backslash). Die Klasse Logpfad
+  trifft jeden lokalen Pfad mit dem Segment `log` oder `logs`, also auch allgemeine Beispiele;
+  http(s)-Links sind ausgenommen. Ein Treffer belegt keine interne Herkunft, null Treffer belegen
+  nicht ihre Abwesenheit. Maßgeblich bleibt das Herkunfts-Gate mit der privaten Begriffsliste.
 - **„Kein hoch/mittel“** am Ende heißt nur, dass das letzte Review nichts mehr meldete. 53
   erkannte Mutanten belegen 53 Fehlerarten, keine Abwesenheit unbekannter Umgehungen.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T3-Pruefung: findet Spuren des internen Betriebs im Veroeffentlichungsumfang von U1.
+r"""T3-Pruefung: findet Spuren des internen Betriebs im Veroeffentlichungsumfang von U1.
 
 Veroeffentlicht werden Befunde, Fundstellen im oeffentlichen Repo, Modellnamen und Versionen.
 Nicht veroeffentlicht werden interne Ablagen, Lauf- und Materialkennungen, Benutzer- und
@@ -9,12 +9,20 @@ zusaetzlich das Herkunfts-Gate mit seiner privaten Begriffsliste (werkzeuge/herk
 lokaler Schritt).
 
 Geprueft werden Inhalte (Textendungen) und Dateinamen (alle Dateien), ohne Ruecksicht auf
-Gross- und Kleinschreibung und zusaetzlich URL-dekodiert (%2F, %2f, auch doppelt kodiert).
+Gross- und Kleinschreibung. Jede Zeile wird zusaetzlich normalisiert geprueft, bis sich nichts
+mehr aendert: URL-dekodiert (%2F, %2f, auch doppelt kodiert), HTML-Entities aufgeloest (&#47;,
+&#x2F;, &sol;), JSON-escaped Schraegstriche (\/) und Backslash-Pfade (C:\Users\..., a\b) als /.
+
+Grenze: T3 ist eine konservative Hilfspruefung, kein Herkunftsbeweis. Die Klasse Logpfad trifft
+jeden lokalen Pfad mit dem Segment log oder logs (auch /var/log ohne Schraegstrich am Ende),
+also auch allgemeine Beispiele; http(s)-URLs sind ausgenommen. Massgeblich bleibt das
+Herkunfts-Gate mit der privaten Begriffsliste.
 
 Aufruf:  python3 t3_pruefen.py [PFAD ...]
          Standard: untersuchungen/ und changelog.d/ (Bericht samt Changelog-Fragment)
 Exit 0 = kein Treffer, 1 = Treffer (Datei:Zeile und Musterklasse), 2 = Pfad fehlt.
 """
+import html
 import pathlib
 import re
 import sys
@@ -22,7 +30,7 @@ import urllib.parse
 
 MUSTER = {
     "Benutzerpfad": r"/Users/[^/\s]+/|/home/[^/\s]+/|~/Library/|\bLibrary/Logs\b",
-    "Logpfad": r"(?<![\w.-])/(?:[^/\s]+/)*logs?/",
+    "Logpfad": r"(?<![\w.\\-])/(?:[^/\s]+/)*logs?(?![\w-])",
     "Uebergabedatei": r"\b\d{6}_[A-Z]{2}-[A-Z]{2,4}_",
     "Lauf-ID": r"\b\d{6}-\d{6}-[a-z0-9-]+-[0-9a-f]{8}\b",
     "Materialkennung": r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])",
@@ -30,14 +38,22 @@ MUSTER = {
     "Rueckgabepfad": r"\brueckgabe/",
 }
 KOMPILIERT = {k: re.compile(m, re.IGNORECASE) for k, m in MUSTER.items()}
+# Oeffentliche Links sind kein Logpfad (https://example.org/docs/logs/setup).
+URL = re.compile(r"\bhttps?:/{2}\S*", re.IGNORECASE)
 ENDUNGEN = {".md", ".csv", ".txt", ".json", ".py", ".sh", ".tsv", ".yml", ".yaml"}
 
 
+def normalisiere(text: str) -> str:
+    """Eine Stufe: HTML-Entities, URL-Kodierung, JSON-escaped und Backslash-Schraegstriche."""
+    text = urllib.parse.unquote(html.unescape(text))
+    return text.replace("\\/", "/").replace("\\", "/")
+
+
 def varianten(text: str):
-    """Text plus seine URL-dekodierten Formen (bis zu drei Stufen, bis nichts mehr aendert)."""
+    """Text plus seine normalisierten Formen (bis zu vier Stufen, bis nichts mehr aendert)."""
     yield text
-    for _ in range(3):
-        neu = urllib.parse.unquote(text)
+    for _ in range(4):
+        neu = normalisiere(text)
         if neu == text:
             return
         text = neu
@@ -48,7 +64,8 @@ def klassen(text: str):
     gefunden = []
     for form in varianten(text):
         for klasse, m in KOMPILIERT.items():
-            if klasse not in gefunden and m.search(form):
+            ziel = URL.sub(" ", form) if klasse == "Logpfad" else form
+            if klasse not in gefunden and m.search(ziel):
                 gefunden.append(klasse)
     return gefunden
 

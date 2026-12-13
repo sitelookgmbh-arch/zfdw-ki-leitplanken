@@ -248,6 +248,16 @@ class Uebernehmen(unittest.TestCase):
             "vor_wahl mit Vorwahl": BEISPIELEXPORT.replace(",vor_wahl,,nein,", ",vor_wahl,K2,nein,"),
             "vor_wahl ohne gefolgt": BEISPIELEXPORT.replace(",vor_wahl,,nein,", ",vor_wahl,,,"),
             "nach_wahl ohne Vorwahl": BEISPIELEXPORT.replace(",nach_wahl,K6,ja,", ",nach_wahl,,ja,"),
+            # N1 Fixrunde 2: CSV-Struktur. Doppelter Kopf liess DictReader den letzten Wert nehmen.
+            # Die letzte Spalte wiederholt vorschlag_gesehen; A1-C3 hat zuerst vor_wahl, zuletzt nein.
+            "Spalte doppelt": BEISPIELEXPORT.replace(",gefolgt,verwaist\n", ",gefolgt,vorschlag_gesehen\n")
+                                            .replace(",vor_wahl,,nein,\n", ",vor_wahl,,nein,vor_wahl\n")
+                                            .replace(",nach_wahl,K6,ja,\n", ",nach_wahl,K6,ja,nach_wahl\n")
+                                            .replace(",nein,,,nein,,,\n", ",nein,,,vor_wahl,,,nein\n"),
+            "Zeile abgeschnitten": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja,nein,,,nein,,,",
+                                                          "A1-C3,A1,A,K1,,ja,nein,,,nein"),
+            "Zeile mit Zusatzzellen": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja,nein,,,nein,,,",
+                                                             "A1-C3,A1,A,K1,,ja,nein,,,nein,,,,x"),
         }
         for name, text in faelle.items():
             with self.subTest(name):
@@ -281,12 +291,30 @@ class T3(unittest.TestCase):
             "Uebergabedatei klein": "2612" + "13_ab-cd_thema.md",
             "Lauf-ID grosses Hex": "261213-101010-lauf-x-" + "ABCDEF12",
             "Logpfad": "/var/" + "log/app.log",
+            # Fixrunde 2: HTML-Entities, Windows-, JSON-escaped und Backslash-Pfade; Logpfad ohne /.
+            "Benutzerpfad HTML numerisch": "&#47;Us" + "ers&#47;jemand&#47;x",
+            "Benutzerpfad HTML benannt": "&sol;Us" + "ers&sol;jemand&sol;x",
+            "Benutzerpfad Windows": "C:\\Us" + "ers\\jemand\\x",
+            "Benutzerpfad JSON-escaped": "\\/Us" + "ers\\/jemand\\/x",
+            "Rueckgabepfad Backslash": "rueck" + "gabe\\datei.txt",
+            "Logpfad ohne Schraegstrich": "/var/" + "log",
         }
         for name, probe in proben.items():
             with self.subTest(name), Kopie() as u1:
                 (u1 / "rohdaten/notiz.md").write_text(f"Text {probe} Ende\n", encoding="utf-8")
                 r = lauf(u1 / "messung/t3_pruefen.py", u1)
                 self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_oeffentliche_links_kein_logpfad(self):
+        # Logpfad ist konservativ, aber http(s)-Links (auch JSON-escaped) sind ausgenommen.
+        # Zur Laufzeit zusammengesetzt, damit die Rotprobe gegen die Vorfassung nicht an dieser
+        # Datei selbst rot wird (die Vorfassung traf jeden Link mit dem Segment logs).
+        for probe in ("https://example.org/docs/" + "logs/setup",
+                      "https:\\/\\/example.org\\/docs\\/" + "logs\\/setup"):
+            with self.subTest(probe), Kopie() as u1:
+                (u1 / "rohdaten/notiz.md").write_text(f"Text {probe} Ende\n", encoding="utf-8")
+                r = lauf(u1 / "messung/t3_pruefen.py", u1)
+                self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_rot_bei_dateiname(self):
         with Kopie() as u1:

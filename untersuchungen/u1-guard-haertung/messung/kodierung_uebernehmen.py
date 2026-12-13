@@ -6,6 +6,8 @@ Das Skript prueft sie und kopiert sie Byte fuer Byte. Danach steht ihr SHA-256 i
 messung/SHA256SUMS (nach `auswerten.py --pruefsummen`).
 
 Geprueft wird:
+- Struktur: jeder Spaltenname kommt genau einmal vor; jede Zeile hat genau so viele Zellen wie
+  die Kopfzeile (zu wenige und zu viele sind ein Fehler; Leerzeilen werden uebersprungen)
 - Kopfzeile enthaelt befund_id, primaer, fa
 - jede befund_id kommt genau einmal vor und steht in rohdaten/befunde.csv
 - primaer ist K1..K8; sekundaer ist leer oder K1..K8; fa ist ja/nein
@@ -61,8 +63,16 @@ def pruefe(roh: bytes, befunde: set, vollstaendig: bool) -> list:
         text = roh.decode("utf-8")
     except UnicodeDecodeError:
         return ["Datei ist kein UTF-8"]
-    leser = csv.DictReader(io.StringIO(text, newline=""))
-    kopf = leser.fieldnames or []
+    zeilen = [z for z in csv.reader(io.StringIO(text, newline="")) if z]
+    kopf = zeilen[0] if zeilen else []
+    for name in sorted({s for s in kopf if kopf.count(s) > 1}):
+        fehler.append(f"Spalte doppelt: {name}")
+    for n, z in enumerate(zeilen[1:], start=2):
+        if len(z) != len(kopf):
+            fehler.append(f"Zeile {n}: {len(z)} Zellen, Kopfzeile hat {len(kopf)}")
+    if fehler:
+        return fehler
+    leser = [dict(zip(kopf, z)) for z in zeilen[1:]]
     for pflicht in ("befund_id", "primaer", "fa", "vorschlag_gesehen", "primaer_vor_vorschlag", "gefolgt"):
         if pflicht not in kopf:
             fehler.append(f"Spalte fehlt: {pflicht}")

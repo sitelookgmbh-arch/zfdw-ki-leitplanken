@@ -6,6 +6,8 @@ Added
   Krippendorffs α, eingeordnet nach Krippendorffs Schwellen); sieben Kennzahlen übernimmt es aus
   gespeicherten Messergebnissen. Dazu Mutantenkurve und historische Gegenfälle als Skripte (ein
   Gegenfall zählt nur mit belegter Wirkung in einer isolierten Vorrichtung), eine T3-Prüfung
-  gegen Spuren des internen Betriebs (auch Dateinamen, Groß-/Kleinschreibung und URL-Kodierung,
-  Umfang einschließlich `changelog.d/`) und ein CI-Job `u1`. Vorlage für weitere Untersuchungen:
+  gegen Spuren des internen Betriebs (auch Dateinamen, Groß-/Kleinschreibung, URL-Kodierung,
+  HTML-Entities, JSON-escaped und Backslash-Pfade, Umfang einschließlich `changelog.d/`; eine
+  konservative Hilfsprüfung, kein Herkunftsbeweis), eine Strukturprüfung der Kodierexporte
+  (eindeutige Spaltennamen, gleiche Zeilenbreite) und ein CI-Job `u1`. Vorlage für weitere Untersuchungen:
   `untersuchungen/VORLAGE.md`.
