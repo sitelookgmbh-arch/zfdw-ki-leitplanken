@@ -76,7 +76,7 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
 
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
-| **1 Werkzeug-Guard** (`PreToolUse`, `guard-geschuetzte-daten.sh`) | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden, gemessen per Trockenlauf | Befehle außerhalb des Assistenten-Werkzeugs; eine schon gestagte Datei bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Befehl im Terminal oder in einem Skript | Schicht 2 |
+| **1 Werkzeug-Guard** (`PreToolUse`, `guard-geschuetzte-daten.sh`) | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden, gemessen per Trockenlauf | Befehle außerhalb des Assistenten-Werkzeugs; geschützte Dateien, die schon unverändert im Index liegen (bei jedem Befehl); Geheimnisse in harmlos benannten Dateien | Befehl im Terminal oder in einem Skript | Schicht 2 |
 | **2 pre-commit** (`pre-commit.vorlage`: Guard `--staged`, dann gitleaks; dazu `pre-merge-commit.vorlage`) | lokale Commits über `git commit` und Merges, die Git ohne Konflikt selbst abschließt (beides getestet): geschützte Pfade im Index und Inhaltsmuster wie Tokens und Schlüssel | Commits ohne installierte Hooks; Wege, die keinen dieser beiden Hooks auslösen: Cherry-Pick und Rebase ohne Konflikt (Proben W12, W12b), ebenso `git commit-tree` (einmal gemessen mit git 2.50.1, nicht in der Suite); Inhalte, für die der Scanner kein Muster hat | `git commit --no-verify`, `git merge --no-verify`; `LEITPLANKEN_SCANNER=optional` (nur der Scanner bzw. die Pfadregeln entfallen, mit Warnung; der Guard läuft) | Schicht 3 |
 | **3 Server** (Check `secret-scan` aus `ci-secret-scan.yml.vorlage`, GitHub Push Protection, Branch-Schutz) | die Commits eines Pull Requests (`base..head`) und eines Pushes auf `main` (`before..after`), Merge-Commits mit ihrem Diff, egal mit welchem lokalen Werkzeug sie entstanden (Pfade und Inhalte); fehlt die Basis im Checkout (etwa nach einem Force-Push), die ganze Historie bis zum Kopf — vorausgesetzt, der Klon ist vollständig; ein flacher Klon oder Grafts/Replace-Refs brechen ab; Push Protection blockt Pushes mit erkannten Inhaltsmustern | was nie gepusht wird. Der CI-Check blockt den Merge, nicht den Push: Ein Geheimnis in einem Branch liegt dann schon auf dem Server. Push Protection prüft laut GitHub-Doku Inhaltsmuster, eine Pfadregel nennt die Doku nicht | Push Protection: Schreibberechtigte mit Begründung (Eintrag im Audit-Log, Alert); Branch-Schutz: Admins, solange „Do not allow bypassing“ aus ist | gefundene Geheimnisse widerrufen, nicht nur löschen; Audit-Log lesen; Admins in den Branch-Schutz einschließen |
 
@@ -181,10 +181,11 @@ schützt er gar nichts mehr.
 - **Er prüft das Hinzufügen, nicht das Hinausgehen.** `git push` von Dateien, die bereits verfolgt
   sind, Kopieren, Hochladen, Einfügen in ein Chatfenster, Netzwerkaufrufe: Datenabfluss außerhalb
   von `git add`/`git commit` deckt er nicht ab.
-- **Er prüft den Befehl, nicht den Index.** Ein schlichtes `git commit -m …` über eine geschützte
-  Datei, die bereits gestagt ist, lässt er durch (Exit 0) — der Befehl selbst fügt nichts hinzu.
-  Diesen Fall fängt der pre-commit-Hook (`--staged`), der den Index prüft. Deshalb gehören beide
-  zusammen.
+- **Er prüft, was ein Befehl neu stagen würde, nicht den Index.** Liegt eine geschützte Datei
+  schon unverändert im Index, lässt er jeden Befehl durch (Exit 0): `git commit` mit oder ohne
+  `-a` und Pfade ebenso wie ein erneutes `git add` derselben Datei. Gemessen wird nur, was der
+  Befehl hinzufügen würde, und das ist dann nichts. Diese ganze Klasse fängt der pre-commit-Hook
+  (`--staged`), der bei jedem Commit den Index prüft. Deshalb gehören beide zusammen.
 - **Deshalb ist er eine Schicht, nicht die Sicherung.** Der pre-commit-Hook schließt einen Teil der
   Lücke, weil er bei `git commit` greift, egal wer ihn auslöst, und mit `pre-merge-commit` auch
   bei automatischen Merges — Cherry-Pick und Rebase ohne Konflikt lösen ihn nicht aus (Proben W12, W12b),
