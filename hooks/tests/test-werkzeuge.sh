@@ -70,15 +70,18 @@ extend.useDefault = true\nextend.path = "fremd.toml"
 [extend]\nuseDefault = true\nPath = "fremd.toml"
 FAELLE
 }
-# Konfiguration in der Positivliste, deren Inhaltsregeln fuer ghp_-Tokens per path entwertet sind:
-# Kanarie und Selbsttest muessen sie bemerken (die Positivliste allein nicht).
+# R1 (Folge #28): Standard-IDs mit path ersetzen die Standardregeln und entwerten sie (gitleaks
+# 8.30.1: Token danach nicht erkannt). Bis #28 hat nur die Kanarie das bemerkt; jetzt blockiert
+# schon die Positivliste (ID-Praefix geschuetzter-pfad-). entwertet TOML ID
 entwertet() {
-  cat "${1:-$TOML_REPO}"
-  local r
-  for r in github-pat generic-api-key; do
-    printf "\n[[rules]]\nid = \"%s\"\ndescription = \"entwertet\"\npath = '''^nie-vorhanden$'''\n" "$r"
-  done
+  cat "$1"
+  printf "\n[[rules]]\nid = \"%s\"\ndescription = \"entwertet\"\npath = '''^nie-vorhanden$'''\n" "$2"
 }
+# N1 (Folge #28): eigene Inhaltsregel ohne [extend]; die Kanarie besteht trotzdem.
+n1_gegenfall() { printf 'title = "N1"\n\n[[rules]]\nid = "eigene-github-probe"\nregex = "ghp_[0-9a-f]{36}"\n'; }
+# Wirkungsloser Scanner fuer die Kanarie: findet nie etwas (Exit 0).
+mkdir -p "$platz/attrappe"
+printf '#!/bin/sh\ncat >/dev/null 2>&1\nexit 0\n' > "$platz/attrappe/gitleaks"; chmod +x "$platz/attrappe/gitleaks"
 toml_python_da() { local p; for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do command -v "$p" >/dev/null 2>&1 && "$p" -I -c 'import tomllib' >/dev/null 2>&1 && return 0; done; return 1; }
 
 # --- Teil W: pre-commit.vorlage -------------------------------------------------
@@ -94,11 +97,12 @@ neues_repo() {
   iso git -C "$R" add README.md .gitleaks.toml .claude && iso git -C "$R" commit -q --no-verify -m start
 }
 # commit_probe NAME SOLL(0|blockiert) MUSTER PFAD_ART [VAR=WERT…] — staget vorher selbst.
-#   PFAD_ART: ohne (PATH ohne gitleaks) | mit (normaler PATH)
+#   PFAD_ART: ohne (PATH ohne gitleaks) | mit (normaler PATH) | attrappe (wirkungsloser Scanner)
 commit_probe() {
   local name="$1" soll="$2" muster="$3" pfad_art="$4" vorher nachher rc pfad="$PATH"
   shift 4
   [ "$pfad_art" = ohne ] && pfad="/usr/bin:/bin"
+  [ "$pfad_art" = attrappe ] && pfad="$platz/attrappe:$PATH"
   vorher=$(iso git -C "$R" rev-parse HEAD)
   (cd "$R" && env PATH="$pfad" $ISOLIERT "$@" git commit -q -m probe >/dev/null 2>"$platz/commit.err"); rc=$?
   nachher=$(iso git -C "$R" rev-parse HEAD)
@@ -139,11 +143,11 @@ if neues_repo; then
     printf '[extend]\nuseDefault = false\n' > "$R/.gitleaks.toml"
     iso git -C "$R" add konfig.txt
     commit_probe 'W8b Standardregeln aus: Positivliste blockiert' blockiert 'ausserhalb der Positivliste' mit
-    # W8: Konfiguration in der Positivliste, aber die Inhaltsregeln fuer das Kanarienformat sind
-    # per path entwertet (Regel-ID der Standardkonfiguration, erbt den Regex, verlangt einen Pfad).
-    entwertet >"$R/.gitleaks.toml"
+    # W8: Konfiguration in der Positivliste, aber der Scanner findet nichts (wirkungslos oder
+    # defekt). Die Kanarie muss das bemerken; per Konfiguration geht das seit R1 nicht mehr.
+    cp "$platz/toml.sicher" "$R/.gitleaks.toml"
     iso git -C "$R" add konfig.txt
-    commit_probe 'W8 Inhaltsregeln per path entwertet: Kanarienprobe blockiert' blockiert 'Kanarienprobe nicht erkannt' mit
+    commit_probe 'W8 wirkungsloser Scanner: Kanarienprobe blockiert' blockiert 'Kanarienprobe nicht erkannt' attrappe
     rm -f "$R/konfig.txt" "$R/.gitleaks.toml"
     printf 'c\n' > "$R/c.md"; iso git -C "$R" add c.md
     commit_probe 'W10 .gitleaks.toml fehlt: blockiert' blockiert '.gitleaks.toml fehlt oder ist leer' mit
@@ -173,6 +177,26 @@ if neues_repo; then
     commit_probe 'W16 Textsperre, eigene Konfiguration: Commit' 0 '' mit LEITPLANKEN_TOML_TEXT=1
     cp "$TOML_VORLAGE" "$R/.gitleaks.toml"; printf 'w16b\n' > "$R/w16b.md"; iso git -C "$R" add w16b.md
     commit_probe 'W16 Textsperre, gitleaks.toml.vorlage: Commit' 0 '' mit LEITPLANKEN_TOML_TEXT=1
+    # Folge #28 R1: Standard-ID mit path (Codex: gitlab-pat; dazu github-pat, das Kanarienformat),
+    # ueber den Parser (wenn tomllib da) und die Textsperre.
+    for r in gitlab-pat github-pat; do
+      entwertet "$platz/toml.sicher" "$r" > "$R/.gitleaks.toml"; printf 'w17-%s\n' "$r" > "$R/w17.md"; iso git -C "$R" add w17.md
+      if toml_python_da; then
+        commit_probe "W17 Parser, Standard-ID $r mit path: blockiert" blockiert 'Praefix geschuetzter-pfad-' mit
+      fi
+      printf 'w17t-%s\n' "$r" > "$R/w17.md"; iso git -C "$R" add w17.md
+      commit_probe "W17 Textsperre, Standard-ID $r mit path: blockiert" blockiert 'id nur als "geschuetzter-pfad-' mit LEITPLANKEN_TOML_TEXT=1
+    done
+    toml_python_da || echo "uebersprungen: W17 Parser (kein Python mit tomllib)"
+    # Folge #28 N1: Die Textsperre ist eine Positivliste wie der Parser. W18: Codex-Gegenfall
+    # (eigene Regel mit regex, ohne [extend]) und jede Restklasse fuer sich.
+    n1_gegenfall > "$R/.gitleaks.toml"; printf 'w18\n' > "$R/w18.md"; iso git -C "$R" add w18.md
+    commit_probe 'W18 Textsperre, Gegenfall N1: blockiert' blockiert 'ausserhalb der Positivliste (Textsperre' mit LEITPLANKEN_TOML_TEXT=1
+    sed '/^\[extend\]$/d; /^useDefault = true$/d' "$platz/toml.sicher" > "$R/.gitleaks.toml"; printf 'w18b\n' > "$R/w18.md"; iso git -C "$R" add w18.md
+    commit_probe 'W18 Textsperre, ohne [extend]: blockiert' blockiert 'useDefault = true fehlt' mit LEITPLANKEN_TOML_TEXT=1
+    awk '{print} /^id = "geschuetzter-pfad-env"$/{print "regex = \"ghp_[0-9a-f]{36}\""}' "$platz/toml.sicher" > "$R/.gitleaks.toml"
+    printf 'w18c\n' > "$R/w18.md"; iso git -C "$R" add w18.md
+    commit_probe 'W18 Textsperre, regex in eigener Regel: blockiert' blockiert 'nicht in der Positivliste (regex)' mit LEITPLANKEN_TOML_TEXT=1
     cp "$platz/toml.sicher" "$R/.gitleaks.toml"
     # #28 B6: automatischer Merge-Commit (kein Konflikt) laeuft ueber pre-merge-commit.
     # Ein Seitenzweig bringt einen erfundenen Token (am Hook vorbei committet).
@@ -327,8 +351,14 @@ if braucht_scanner 'C5–C10 CI-Skript mit Scanner'; then
   lauf_ci 'C5 Kanarie mit .gitleaks.toml' 0 'Kanarienprobe ok' "$platz" kanarie "$TOML_REPO"
   lauf_ci 'C5 Kanarie leere Konfiguration' rot 'fehlt oder ist leer' "$platz" kanarie "$platz/leer.toml"
   lauf_ci 'C5 Kanarie Standardregeln aus: Positivliste' rot 'ausserhalb der Positivliste' "$platz" kanarie "$platz/aus.toml"
-  entwertet > "$platz/entwertet.toml"
-  lauf_ci 'C5 Kanarie Inhaltsregeln per path entwertet' rot 'Kanarienprobe nicht erkannt' "$platz" kanarie "$platz/entwertet.toml"
+  PATH="$platz/attrappe:$PATH" lauf_ci 'C5 Kanarie wirkungsloser Scanner' rot 'Kanarienprobe nicht erkannt' "$platz" kanarie "$TOML_REPO"
+  # C12 Folge #28 R1/N1: Standard-ID mit path und der N1-Gegenfall scheitern schon an der Positivliste.
+  for r in gitlab-pat github-pat; do
+    entwertet "$TOML_REPO" "$r" > "$platz/entwertet-$r.toml"
+    lauf_ci "C12 Standard-ID $r mit path: Positivliste" rot 'Praefix geschuetzter-pfad-' "$platz" kanarie "$platz/entwertet-$r.toml"
+  done
+  n1_gegenfall > "$platz/n1.toml"
+  lauf_ci 'C12 Gegenfall N1: Positivliste' rot 'ausserhalb der Positivliste' "$platz" kanarie "$platz/n1.toml"
   # C6 Selbsttest: getrennte Nachweise je Datei und Regel-ID (B4). Mit abgeschalteten
   # Standardregeln findet die Pfadregel .env weiter, der Token fehlt -> rot.
   { printf '[extend]\nuseDefault = false\n'; sed -n '/^# Muster:/,$p' "$TOML_REPO"; } > "$platz/nur-pfade.toml"

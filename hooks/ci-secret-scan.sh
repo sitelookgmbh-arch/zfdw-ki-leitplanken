@@ -46,7 +46,7 @@ pruefsumme() { # DATEI SOLL
 # Grenze: Die eingebaute Standardkonfiguration (useDefault) bringt eigene Pfad-Ausnahmen mit
 # (hooks/README.md, "Pfad-Ausnahmen"); die sieht diese Pruefung nicht.
 read -r -d '' POSITIVLISTE_PY <<'PY' || true
-import sys, tomllib
+import re, sys, tomllib
 try:
     with open(sys.argv[1], "rb") as f:
         d = tomllib.load(f)
@@ -80,6 +80,8 @@ for k, v in d.items():
                     fehler.append("rules[%d].%s (kein Text)" % (i, x))
             if "id" not in r:
                 fehler.append("rules[%d]: id fehlt" % i)
+            elif isinstance(r["id"], str) and not re.fullmatch(r"geschuetzter-pfad-[A-Za-z0-9._-]+", r["id"]):
+                fehler.append("rules[%d].id (nur eigene IDs mit Praefix geschuetzter-pfad-; eine Standard-ID ersetzt die Standardregel)" % i)
     else:
         fehler.append(k)
 if "extend" not in d:
@@ -100,7 +102,7 @@ konfig_pruefen() { # KONFIG
   py=$(toml_python) || fehler "kein Python mit tomllib (>= 3.11) — Konfiguration $1 nicht pruefbar"
   treffer=$("$py" -I -c "$POSITIVLISTE_PY" "$1" 2>&1) || fehler "Konfiguration $1 ausserhalb der Positivliste:
 $treffer
-Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id, description, path.
+Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id (Praefix geschuetzter-pfad-), description, path.
 Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow, .gitleaksignore), nicht ueber die Konfiguration."
 }
 

@@ -89,8 +89,9 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   Ausweg ist ausdrücklich: `LEITPLANKEN_SCANNER=optional`; jeder andere Wert lockert nichts.
 - **Grün heißt geprüft — soweit die Proben reichen:** Vor jedem Scan muss ein zur Laufzeit
   erfundener Token mit derselben Konfiguration erkannt werden (Kanarienprobe, lokal und in der CI).
-  Das fängt eine leere Konfiguration, per `path` entwertete Inhaltsregeln und einen defekten
-  Scanner (Proben W7, W8, C5); abgeschaltete Standardregeln sperrt schon die Positivliste (W8b). In der CI kommt ein Selbsttest dazu, der Token (Regel `github-pat`) und
+  Das fängt eine leere Konfiguration und einen wirkungslosen oder defekten Scanner (Proben W7,
+  W8, C5). Abgeschaltete Standardregeln und per `path` entwertete Inhaltsregeln sperrt schon die
+  Positivliste (W8b, W17, C12). In der CI kommt ein Selbsttest dazu, der Token (Regel `github-pat`) und
   `.env` (Pfadregel) getrennt nachweist (C6). Eine Regel, die nur für andere Tokenformate
   ausfällt, fangen beide nicht.
 - **Positivliste der Konfiguration:** Eine Allowlist in `.gitleaks.toml` (etwa mit `paths`) ließe
@@ -100,13 +101,27 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   `title`, `[extend]` mit genau `useDefault = true`, `[[rules]]` mit `id`, `description` und
   `path`. Jeder andere Schlüssel blockiert mit seinem Pfad; der Parser normalisiert Punkt-Schlüssel,
   Anführungszeichen und Escapes. In der CI ist das Pflicht (W14, C11: sieben Schreibweisen aus der
-  Codex-Prüfung, alle blockiert). Lokal sucht der Hook `python3` bis `python3.11` mit `tomllib`;
-  macOS bringt oft nur Python 3.9 mit. Ohne `tomllib` gilt eine grobe Textsperre, die eher zu viel
-  sperrt: jedes `allowlist`, jedes `\u`/`\U`-Escape, jedes `extend` außer `[extend]` mit
-  `useDefault = true`, jedes `path` außer `path = …` in einer `[[rules]]`-Regel (W15; eigene
-  Konfiguration und Vorlage gehen durch, W16). Eine einzelne Testzeile nimmt man zeilengenau aus:
+  Codex-Prüfung, alle blockiert).
+  **Regel-IDs nur mit Präfix `geschuetzter-pfad-`:** Eine Regel mit der ID einer Standardregel
+  (etwa `gitlab-pat`) und einem `path`, der nie trifft, ersetzt die Standardregel; ihr Token wird
+  danach nicht mehr erkannt (Codex-Probe mit gitleaks 8.30.1). Deshalb verlangen beide Parser und
+  die Textsperre das Präfix; die Standardregeln tragen es nicht (W17, C12).
+  Lokal sucht der Hook `python3` bis `python3.11` mit `tomllib`; macOS bringt oft nur Python 3.9
+  mit. Ohne `tomllib` gilt die Textsperre: dieselbe Positivliste, zeilenweise und strenger als
+  TOML. Erlaubt sind nur Leer- und Kommentarzeilen, vor jeder Tabelle `title = "…"`, die Kopfzeile
+  `[extend]` mit `useDefault = true` (Pflicht) und je `[[rules]]` die Zeilen
+  `id = "geschuetzter-pfad-…"` (Pflicht), `description = "…"` und `path = '''…'''` (oder `'…'`),
+  jede höchstens einmal. Texte ohne Backslash, keine mehrzeiligen Texte, keine Inline-Tabellen,
+  keine Punkt- oder Anführungszeichen-Schlüssel. Jede andere Zeile blockiert, auch wenn TOML sie
+  zuließe (W15, W18: auch eine eigene Regel mit `regex` ohne `[extend]`). Eigene Konfiguration
+  und Vorlage gehen durch (W16). Eine einzelne Testzeile nimmt man zeilengenau aus:
   Kommentar `gitleaks:allow` oder Fingerprint in `.gitleaksignore` (gitleaks-README). Wer eine
-  eigene Inhaltsregel braucht, erweitert die Positivliste in beiden Hooks, sichtbar im Review.
+  eigene Inhaltsregel braucht, erweitert die Positivliste in beiden Hooks und in der Textsperre,
+  sichtbar im Review.
+  **Grenze, Inhalte ohne bekanntes Muster:** Die Positivliste sichert nur, dass die
+  Standardregeln vollständig wirken. Gefunden wird, was einem Muster dieser Regeln entspricht, und
+  über die Pfadregeln, was in einer geschützten Datei liegt. Personendaten, Kundendaten oder
+  Geheimnisse ohne bekanntes Format in einer gewöhnlichen Datei erkennt keine der drei Schichten.
   **Grenze, geerbte Ausnahmen:** Die eingebaute Standardkonfiguration, die `useDefault = true`
   einbindet, nimmt selbst Pfade aus, und die sieht diese Prüfung nicht. In gitleaks 8.30.1 sind
   es 25 Pfadmuster in der globalen Allowlist (u. a. Lockfiles, Binär-, Bild- und
