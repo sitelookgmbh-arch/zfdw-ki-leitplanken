@@ -29,7 +29,12 @@ fi
 mutante() {
   local name="$1" var="$2" quelle="$repo/$3" programm="$4" muster="$5" datei ausgabe
   datei="$werkstatt/$(printf '%s' "$name" | tr -c 'a-zA-Z0-9' '_')_${3##*/}"
-  awk "$programm" "$quelle" > "$datei"
+  if ! awk "$programm" "$quelle" > "$datei" 2>"$datei.err"; then
+    printf '  ????  %-48s awk endet mit Fehler — Mutante pruefen: %s\n' "$name" "$(head -n 1 "$datei.err")"; blind=$((blind+1)); return
+  fi
+  if [ ! -s "$datei" ]; then
+    printf '  ????  %-48s Mutation liefert eine leere Datei — Mutante pruefen\n' "$name"; blind=$((blind+1)); return
+  fi
   if cmp -s "$datei" "$quelle"; then
     printf '  ????  %-48s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"; blind=$((blind+1)); return
   fi
@@ -77,7 +82,7 @@ mutante "CI-Vorlage: Selbsttest-Schritt entfernt" WZ_CI_VORLAGE hooks/ci-secret-
 mutante "CI-Skript: Pruefsumme nur als Kommentar" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '/\[ "\$ist" = "\$2" \] \|\| fehler/{print "  : # " $0; next} {print}' 'C1 Pruefsumme falsch'
 mutante "CI-Skript: Kanarie wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
-  '/\[ "\$rc" -eq 1 \] \|\| fehler "Kanarienprobe nicht erkannt/{print "  :"; next} {print}' 'C5 Kanarie Inhaltsregeln per path entwertet'
+  '/\[ "\$rc" -eq 1 \] \|\| fehler "Kanarienprobe nicht erkannt/{print "  :"; next} {print}' 'C5 Kanarie wirkungsloser Scanner'
 mutante "CI-Skript: Selbsttest entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '{print} /^selbsttest\(\) \{/{print "  echo \"Selbsttest ok\"; return 0"}' 'C6 Selbsttest ohne Inhaltsregeln'
 mutante "CI-Skript: Hauptscan wirkungslos" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
@@ -97,11 +102,22 @@ mutante "CI-Skript: Flach-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.s
   '/\[ "\$\(git rev-parse --is-shallow-repository\)" = false \]/{print "  true \\"; next} {print}' 'C8 flacher Klon'
 # #28 Fixrunde 3: Positivliste (B2) und Grafts/Replace-Refs (B1).
 mutante "CI-Skript: Positivliste entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
-  '/treffer=\$\("\$py" -I -c "\$POSITIVLISTE_PY" "\$1" 2>&1\) \|\| fehler/{print "  treffer=; true || fehler \\"x\\""; skip=1; next} skip && /^\$treffer$|^Erlaubt:|^Einzelne Testzeilen/{next} {skip=0; print}' 'C11 Gegenfall 1'
+  '/treffer=\$\("\$py" -I -c "\$POSITIVLISTE_PY" "\$1" 2>&1\) \|\| fehler/{print "  treffer=; true || fehler \"x"; next} {print}' 'C11 Gegenfall 1'
 mutante "pre-commit: Positivliste entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
   '{sub(/treffer=\$\("\$py" -I -c "\$POSITIVLISTE_PY" "\$\{konfig\[1\]\}" 2>&1\) \|\| true/, "treffer=")} {print}' 'W14 Parser, Gegenfall 1'
 mutante "pre-commit: Textsperre entfernt" WZ_PRECOMMIT hooks/pre-commit.vorlage \
   '{sub(/treffer=\$\(textsperre "\$\{konfig\[1\]\}"\)/, "treffer=")} {print}' 'W15 Textsperre, Gegenfall 1'
+# Folge #28: ID-Praefix (R1) in beiden Parsern und in der Textsperre; Textsperre als Positivliste (N1).
+mutante "CI-Skript: ID-Praefix nicht geprueft" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
+  '/elif isinstance\(r\["id"\], str\) and not re\.fullmatch/{getline; next} {print}' 'C12 Standard-ID gitlab-pat'
+mutante "pre-commit: Parser ohne ID-Praefix" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '/elif isinstance\(r\["id"\], str\) and not re\.fullmatch/{getline; next} {print}' 'W17 Parser, Standard-ID gitlab-pat'
+mutante "pre-commit: Textsperre ohne ID-Praefix" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '/if \(hat_id\+\+\) melde/{sub(/geschuetzter-pfad-/, "")} {print}' 'W17 Textsperre, Standard-ID gitlab-pat'
+mutante "pre-commit: Textsperre ohne [extend]-Pflicht" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '{sub(/if \(!ext \|\| !use\) print/, "if (0) print")} {print}' 'W18 Textsperre, ohne [extend]'
+mutante "pre-commit: Textsperre laesst Unbekanntes durch" WZ_PRECOMMIT hooks/pre-commit.vorlage \
+  '/^    \{ melde\("nicht in der Positivliste \(" schluessel "\)"\) \}$/{print "    { next }"; next} {print}' 'W18 Textsperre, regex in eigener Regel'
 mutante "CI-Skript: Graft-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \
   '/\[ ! -e "\$\(git rev-parse --git-path info\/grafts\)" \]/{print "  true \\"; next} {print}' 'C8b'
 mutante "CI-Skript: Replace-Pruefung entfernt" WZ_CI_SKRIPT hooks/ci-secret-scan.sh \

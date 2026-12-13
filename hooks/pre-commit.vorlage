@@ -93,15 +93,20 @@ fi
 
 # Positivliste der Konfiguration (#28 Fixrunde 3, B2), gleiche Regeln wie
 # hooks/ci-secret-scan.sh (konfig_pruefen): Ein TOML-Parser liest .gitleaks.toml; erlaubt sind
-# nur title, [extend] mit genau useDefault = true und [[rules]] mit id, description, path. Jeder
-# andere Schluessel blockiert mit seinem Pfad (Allowlists nehmen Funde still aus, [extend] path
-# zieht eine ungepruefte Konfiguration nach). Der Parser normalisiert alle Schreibweisen.
-# Ohne Python mit tomllib (macOS bringt oft nur 3.9) gilt eine grobe Textsperre, die eher zu
-# viel sperrt: jedes "allowlist", jedes \u/\U-Escape, jedes "extend" ausser der Zeile
-# [extend] mit useDefault = true darunter, jedes "path" ausser "path = …" in einer
-# [[rules]]-Regel. LEITPLANKEN_TOML_TEXT=1 erzwingt die Textsperre (fuer die Tests).
+# nur title, [extend] mit genau useDefault = true und [[rules]] mit id, description, path. Die id
+# muss mit geschuetzter-pfad- beginnen: Eine Standard-ID (z. B. gitlab-pat) mit path ersetzt die
+# Standardregel und entwertet sie. Jeder andere Schluessel blockiert mit seinem Pfad (Allowlists
+# nehmen Funde still aus, [extend] path zieht eine ungepruefte Konfiguration nach).
+# Ohne Python mit tomllib (macOS bringt oft nur 3.9) gilt die Textsperre: dieselbe Positivliste,
+# zeilenweise und strenger als TOML. Erlaubt sind nur Leer- und Kommentarzeilen, vor jeder
+# Tabelle title = "…", die Kopfzeile [extend] mit useDefault = true (Pflicht, je einmal) und je
+# [[rules]] die Zeilen id = "geschuetzter-pfad-…" (Pflicht), description = "…" und
+# path = '''…''' bzw. '…', jede hoechststens einmal. Texte ohne Backslash und ohne Zeilenumbruch,
+# keine Inline-Tabellen, keine Punkt- oder Anfuehrungszeichen-Schluessel. Jede andere Zeile
+# blockiert, auch wenn TOML sie zuliesse. LEITPLANKEN_TOML_TEXT=1 erzwingt die Textsperre
+# (fuer die Tests).
 read -r -d '' POSITIVLISTE_PY <<'PY' || true
-import sys, tomllib
+import re, sys, tomllib
 try:
     with open(sys.argv[1], "rb") as f:
         d = tomllib.load(f)
@@ -135,6 +140,8 @@ for k, v in d.items():
                     fehler.append("rules[%d].%s (kein Text)" % (i, x))
             if "id" not in r:
                 fehler.append("rules[%d]: id fehlt" % i)
+            elif isinstance(r["id"], str) and not re.fullmatch(r"geschuetzter-pfad-[A-Za-z0-9._-]+", r["id"]):
+                fehler.append("rules[%d].id (nur eigene IDs mit Praefix geschuetzter-pfad-; eine Standard-ID ersetzt die Standardregel)" % i)
     else:
         fehler.append(k)
 if "extend" not in d:
@@ -151,18 +158,26 @@ toml_python() {
   return 1
 }
 textsperre() {
-  awk '
+  awk -v q="'" '
+    function melde(t) { print "  Zeile " NR ": " t }
+    function regel_ende() { if (in_regel && !hat_id) print "  Regel ab Zeile " regel_nr ": id fehlt" }
     /^[[:space:]]*(#.*)?$/ { next }
-    { z = $0; l = tolower(z) }
-    /^[[:space:]]*\[/ { s = z; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s); sek = s }
-    z ~ /\\[uU]/ { print "  Zeile " NR ": Escape \\u/\\U"; next }
-    index(l, "allowlist") { print "  Zeile " NR ": allowlist"; next }
-    index(l, "extend") { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "[extend]") print "  Zeile " NR ": extend (nur [extend] erlaubt)"; next }
-    sek == "[extend]" { t = z; sub(/#.*/, "", t); gsub(/[[:space:]]/, "", t); if (t != "useDefault=true") print "  Zeile " NR ": in [extend] nur useDefault = true"; next }
-    index(l, "path") {
-      if (sek == "[[rules]]" && z ~ /^[[:space:]]*path[[:space:]]*=/ && !index(substr(l, index(l, "=") + 1), "path")) next
-      print "  Zeile " NR ": path ausserhalb von path = … in einer [[rules]]-Regel"
+    {
+      z = $0; sub(/^[[:space:]]+/, "", z); sub(/[[:space:]]+$/, "", z)
+      kopf = z; sub(/[[:space:]]*#.*$/, "", kopf)
+      schluessel = z; sub(/[[:space:]]*=.*$/, "", schluessel); schluessel = substr(schluessel, 1, 40)
+      literal = "^path[ \t]*=[ \t]*(" q q q "[^" q "]*" q q q "|" q "[^" q "]*" q ")$"
     }
+    kopf == "[extend]" { regel_ende(); in_regel = 0; sek = "extend"; if (ext++) melde("[extend] doppelt"); next }
+    kopf == "[[rules]]" { regel_ende(); in_regel = 1; hat_id = hat_desc = hat_path = 0; regel_nr = NR; sek = "rules"; next }
+    sek == "" && z ~ /^title[ \t]*=[ \t]*"[^"\\]*"$/ { if (titel++) melde("title doppelt"); next }
+    sek == "extend" && kopf ~ /^useDefault[ \t]*=[ \t]*true$/ { if (use++) melde("useDefault doppelt"); next }
+    sek == "rules" && z ~ /^id[ \t]*=[ \t]*"geschuetzter-pfad-[A-Za-z0-9._-]+"$/ { if (hat_id++) melde("id doppelt"); next }
+    sek == "rules" && z ~ /^id[ \t]*=/ { melde("id nur als \"geschuetzter-pfad-…\" (eine Standard-ID ersetzt die Standardregel)"); next }
+    sek == "rules" && z ~ /^description[ \t]*=[ \t]*"[^"\\]*"$/ { if (hat_desc++) melde("description doppelt"); next }
+    sek == "rules" && z ~ literal { if (hat_path++) melde("path doppelt"); next }
+    { melde("nicht in der Positivliste (" schluessel ")") }
+    END { regel_ende(); if (!ext || !use) print "  [extend] mit useDefault = true fehlt" }
   ' "$1"
 }
 if [ ${#konfig[@]} -gt 0 ]; then
@@ -177,7 +192,7 @@ if [ ${#konfig[@]} -gt 0 ]; then
     {
       echo "BLOCKIERT — pre-commit: .gitleaks.toml ausserhalb der Positivliste ($pruefweg):"
       echo "$treffer"
-      echo "Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id, description, path."
+      echo "Erlaubt: title; [extend] mit genau useDefault = true; [[rules]] mit id (Praefix geschuetzter-pfad-), description, path."
       echo "Einzelne Testzeilen zeilengenau ausnehmen (Kommentar gitleaks:allow oder .gitleaksignore),"
       echo "nicht ueber die Konfiguration."
     } >&2
