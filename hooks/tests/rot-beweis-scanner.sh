@@ -38,6 +38,11 @@ mutante() {
   if cmp -s "$datei" "$quelle"; then
     printf '  ????  %-48s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"; blind=$((blind+1)); return
   fi
+  # Eine Shell-Mutante mit Syntaxfehler liesse die Suite aus dem falschen Grund rot enden (#29 N2):
+  # das ist ein Fehler der Mutante, kein Nachweis. Erkannt am Shebang der Quelle.
+  if head -n 1 "$quelle" | grep -qE '^#!.*[/ ](ba)?sh( |$)' && ! bash -n "$datei" 2>"$datei.err"; then
+    printf '  ????  %-48s Mutante ist kein gueltiges bash — Mutante pruefen: %s\n' "$name" "$(head -n 1 "$datei.err")"; blind=$((blind+1)); return
+  fi
   chmod +x "$datei"
   if ausgabe=$(env "$var=$datei" "$tests" </dev/null 2>&1); then
     printf '  BLIND %-48s Tests bleiben gruen\n' "$name"; blind=$((blind+1))

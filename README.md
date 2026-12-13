@@ -1,7 +1,7 @@
 # zfdw-ki-leitplanken
 
 **Eine Arbeitsweise für Projekte, in denen ein KI-Assistent mitbaut.** Kein Framework, keine
-Installation — zwölf Methoden-Dokumente, vier Vorlagen, vier Slash-Commands, zwei Hooks und ein
+Installation — zwölf Methoden-Dokumente, fünf Vorlagen, vier Slash-Commands, zwei Hooks und ein
 Prüfskript, die man einzeln übernehmen kann. Einzige Voraussetzung: Der Guard braucht `bash`,
 `git` und **`jq`**; fehlt `jq`, blockt er (fail-closed) — siehe [hooks/README.md](hooks/README.md#grenzen).
 
@@ -105,8 +105,8 @@ hooks/tests/rot-beweis.sh   # zeigt, dass die Suite einen kaputten Guard bemerkt
 ```
 
 Beide gehören zusammen. Der Werkzeug-Guard prüft den **Befehl** des Assistenten: Er blockt
-`git add` und `git commit -a`, die eine geschützte Datei erfassen würden. Ein schlichtes
-`git commit -m …` über eine Datei, die schon im Index liegt, lässt er durch — das fängt erst der
+`git add` und `git commit` mit Pfaden oder `-a`, wenn sie eine geschützte Datei neu stagen würden.
+Was schon im Index liegt, lässt er bei jedem Befehl durch — das fängt erst der
 pre-commit-Hook, der den **Index** prüft und zusätzlich einen Secret-Scanner über die Inhalte
 laufen lässt. Beide sind lokal umgehbar. Die dritte Schicht liegt auf dem Server
 (`hooks/ci-secret-scan.yml.vorlage`, dazu Push Protection und Branch-Schutz). Zusammen senken die
@@ -114,7 +114,7 @@ drei das Risiko; eine Sperre gegen jeden Datenabfluss ist keine davon:
 
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
-| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
+| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; geschützte Dateien, die schon unverändert im Index liegen (bei jedem Befehl); Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
 | **2 pre-commit** (Guard `--staged` + gitleaks; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt sowie `git commit-tree` (lösen weder pre-commit noch pre-merge-commit aus); Inhalte ohne bekanntes Muster | `--no-verify`; `LEITPLANKEN_SCANNER=optional` (nur Scanner bzw. Pfadregeln, mit Warnung) | Schicht 3 |
 | **3 Server** (CI-Check `secret-scan`, Push Protection, Branch-Schutz) | Commits in PRs und auf `main` samt Merge-Diffs, egal mit welchem Werkzeug entstanden; bei fehlender Basis die ganze Historie (nur im vollständigen Klon; flacher Klon, Grafts oder Replace-Refs brechen ab) | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
 
@@ -123,7 +123,8 @@ Einzelheiten, Belege und Quellen: [hooks/README.md — Drei Schichten](hooks/REA
 Dann die Schutzmuster auf dein Projekt setzen. Die Vorgaben decken Secrets ab, **nicht deine
 Kundendaten**.
 
-**2. Die Anweisungsdatei kürzen.** Vorlage nach `CLAUDE.md`, Richtwert 200 Zeilen. Was rausfliegt,
+**2. Die Anweisungsdatei kürzen.** Vorlage nach `AGENTS.md` (für Claude Code dazu die Brücke
+`CLAUDE.md`), Richtwert 200 Zeilen. Was rausfliegt,
 wandert in einen Skill und hinterlässt einen Anker.
 
 **3. Der erste Sprint.** Beim nächsten Vorhaben, das größer ist als ein Commit:
@@ -156,7 +157,7 @@ und schreibt. Werkzeugabhängig sind nur die Stellen, an denen sich das Werkzeug
 
 | Baustein | Claude Code | Codex | Cursor, Copilot u. a. |
 |---|---|---|---|
-| Anweisungsdatei | `CLAUDE.md` | `AGENTS.md` — Inhalt der Vorlage 1:1 übertragbar | `AGENTS.md` wird von den meisten gelesen |
+| Anweisungsdatei | `CLAUDE.md` als Brücke mit `@AGENTS.md` ([Vorlage](vorlagen/CLAUDE.md)) | `AGENTS.md` ([Vorlage](vorlagen/AGENTS.md)) | `AGENTS.md` wird von den meisten gelesen |
 | Guard vor dem Befehl | `PreToolUse` in `.claude/settings.json` | `PreToolUse` in `.codex/hooks.json` — gleiches Eingabeformat, gleicher Exit-Code, **derselbe Guard ohne Änderung** | — |
 | Guard vor dem Commit | `hooks/pre-commit.vorlage` → `.git/hooks/pre-commit`, dazu `pre-merge-commit.vorlage` | ebenso | ebenso — greift bei `git commit` und automatischen Merges, egal wer sie auslöst |
 | Slash-Commands | `.claude/commands/` | als Prompt-Datei verwendbar | als Prompt-Datei verwendbar |
