@@ -10,7 +10,16 @@ Geprueft wird:
 - jede befund_id kommt genau einmal vor und steht in rohdaten/befunde.csv
 - primaer ist K1..K8; sekundaer ist leer oder K1..K8; fa ist ja/nein
 - mit --vollstaendig: alle Befunde aus befunde.csv sind kodiert
-- falls die Spalte vorschlag_gesehen existiert: Werte nur nein / vor_wahl / nach_wahl
+- Pflichtspalten vorschlag_gesehen, primaer_vor_vorschlag, gefolgt (Kodierhilfe-Protokoll)
+- vorschlag_gesehen ist nein / vor_wahl / nach_wahl, und die Angaben passen zusammen:
+  nein       -> primaer_vor_vorschlag und gefolgt leer (ohne Vorschlag gibt es nichts zu folgen)
+  vor_wahl   -> primaer_vor_vorschlag leer (keine Wahl vor dem Vorschlag), gefolgt ja/nein
+  nach_wahl  -> primaer_vor_vorschlag K1..K8 (die Wahl vor dem Oeffnen), gefolgt ja/nein
+  Die Regeln folgen der Bedeutung der Spalten auf der Kodierseite; das Kodierbuch selbst
+  definiert sie nicht.
+
+Grenze: Der Export dokumentiert eine Angabe des Kodierablaufs (was die Kodierseite
+protokolliert hat). Er ist kein unabhaengiger Nachweis, dass ein Vorschlag nie sichtbar war.
 
 Aufruf:  python3 kodierung_uebernehmen.py EXPORT.csv ZIEL.csv [--vollstaendig]
 Exit 0 = uebernommen, 1 = Export fehlerhaft (nichts geschrieben).
@@ -28,6 +37,24 @@ KLASSEN = {f"K{i}" for i in range(1, 9)}
 GESEHEN = {"nein", "vor_wahl", "nach_wahl"}
 
 
+def sichtbarkeit(z: dict) -> list:
+    """Widersprueche zwischen vorschlag_gesehen, primaer_vor_vorschlag und gefolgt."""
+    g, vor, gef = z["vorschlag_gesehen"], z["primaer_vor_vorschlag"], z["gefolgt"]
+    if g not in GESEHEN:
+        return [f"vorschlag_gesehen {g!r}"]
+    if g == "nein":
+        return [f"vorschlag_gesehen nein, aber {feld} {wert!r}"
+                for feld, wert in (("primaer_vor_vorschlag", vor), ("gefolgt", gef)) if wert]
+    fehler = []
+    if gef not in ("ja", "nein"):
+        fehler.append(f"vorschlag_gesehen {g}, gefolgt {gef!r}")
+    if g == "vor_wahl" and vor:
+        fehler.append(f"vorschlag_gesehen vor_wahl, aber primaer_vor_vorschlag {vor!r}")
+    if g == "nach_wahl" and vor not in KLASSEN:
+        fehler.append(f"vorschlag_gesehen nach_wahl, primaer_vor_vorschlag {vor!r}")
+    return fehler
+
+
 def pruefe(roh: bytes, befunde: set, vollstaendig: bool) -> list:
     fehler = []
     try:
@@ -36,7 +63,7 @@ def pruefe(roh: bytes, befunde: set, vollstaendig: bool) -> list:
         return ["Datei ist kein UTF-8"]
     leser = csv.DictReader(io.StringIO(text, newline=""))
     kopf = leser.fieldnames or []
-    for pflicht in ("befund_id", "primaer", "fa"):
+    for pflicht in ("befund_id", "primaer", "fa", "vorschlag_gesehen", "primaer_vor_vorschlag", "gefolgt"):
         if pflicht not in kopf:
             fehler.append(f"Spalte fehlt: {pflicht}")
     if fehler:
@@ -55,8 +82,7 @@ def pruefe(roh: bytes, befunde: set, vollstaendig: bool) -> list:
             fehler.append(f"Zeile {n}: {i} sekundaer {z['sekundaer']!r}")
         if z["fa"] not in ("ja", "nein"):
             fehler.append(f"Zeile {n}: {i} fa {z['fa']!r}")
-        if "vorschlag_gesehen" in kopf and z["vorschlag_gesehen"] not in GESEHEN:
-            fehler.append(f"Zeile {n}: {i} vorschlag_gesehen {z['vorschlag_gesehen']!r}")
+        fehler += [f"Zeile {n}: {i} {x}" for x in sichtbarkeit(z)]
     if vollstaendig and gesehen != befunde:
         fehler.append(f"nicht vollstaendig: es fehlen {sorted(befunde - gesehen)}")
     return fehler

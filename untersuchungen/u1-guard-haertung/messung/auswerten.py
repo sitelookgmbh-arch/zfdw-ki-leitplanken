@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""U1 auswerten: rechnet jede Zahl des Berichts aus den Rohdaten.
+"""U1 auswerten: rechnet die Zahlen des Berichts aus den Rohdaten.
+
+Sieben Kennzahlen (Mutantenkurve, ihre Rueckgaenge, Gegenfaelle) uebernimmt es aus den
+gespeicherten Messergebnissen in ergebnisse/, nicht aus den Rohdaten.
 
 Liest rohdaten/*.csv und die Ausgaben der Messskripte in ergebnisse/ und schreibt:
   ergebnisse/kodierung-end.csv   Endkodierung, erzeugt aus Erst-, Zweitkodierung und Abgleich

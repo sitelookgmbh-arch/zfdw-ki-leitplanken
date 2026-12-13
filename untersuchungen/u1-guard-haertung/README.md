@@ -81,7 +81,7 @@ Repo, die Kommentar-URLs der Phase A und die Modellnamen.
 |---|---|---|
 | (a) Rohdaten neu auswerten | `python3 messung/auswerten.py` (`--pruefen` vergleicht nur) | ja, deterministisch; Python ≥ 3.9 |
 | (b1) Mutantenkurve | `messung/mutantenkurve.sh` (statisch); `--lauf` führt den Rot-Beweis je Commit aus | statisch ja; `--lauf` umgebungsabhängig |
-| (b2) historische Gegenfälle | `messung/gegenfaelle.sh` mit `messung/gegenfaelle.tsv` | ja; Git, bash, jq |
+| (b2) historische Gegenfälle | `messung/gegenfaelle.sh` mit `messung/gegenfaelle.tsv`; ein Stand zählt nur, wenn der Guard sein Soll trifft und der Befehl in der isolierten Vorrichtung erfolgreich endet und die Datei echt stagt; mindestens 3 Fälle | ja; Git, bash, jq |
 | (c) LLM-Lauf wiederholen | – | **nein**, nicht Teil von U1 (historische Einzelläufe; eine Wiederholung wäre ein neues Experiment) |
 
 Die Skripte (b1) und (b2) brauchen die historischen Commits, die nicht auf `main` liegen:
@@ -93,14 +93,25 @@ Umgebung der Gegenprobe: Kopf von `ergebnisse/gegenfaelle.txt`.
 
 ## Ergebnis
 
-Alle Zahlen stammen aus [`ergebnisse/auswertung.txt`](ergebnisse/auswertung.txt).
+Alle Zahlen stammen aus [`ergebnisse/auswertung.txt`](ergebnisse/auswertung.txt). Die meisten
+rechnet `auswerten.py` aus den Rohdaten. Sieben Kennzahlen übernimmt es aus gespeicherten
+Messergebnissen statt aus Rohdaten: die Mutantenkurve und ihre Rückgänge
+(`ergebnisse/mutantenkurve.txt`) sowie die Gegenfälle (`ergebnisse/gegenfaelle.txt`, Summe und
+vier Einzelausgänge). Die Mutantenkurve prüft die CI bei jedem Lauf neu gegen die historischen
+Commits; die Gegenfälle führt sie neu aus und vergleicht die Ausgabe (ohne Kopfzeile mit dem
+Werkzeugstand) mit der gespeicherten Datei.
 
 **Material.** 18 Runden (A 6, B 3, C 9), 72 Befunde. Schwere laut Prüfer (hoch/mittel/niedrig):
 A 0/13/3, B 4/1/2, C 18/21/10.
 
 **Kodierung.** Übereinstimmung Erst- × Zweitkodierer über K1–K8: 57/72, κ = 0,74
 (Krippendorffs α = 0,74); über die Hypothesenklassen K1∪K3 / K2 / K4–K7 / K8: 67/72, κ = 0,90
-(α = 0,90); bei FA: 72/72, κ = 1,00. Von 15 Abweichungen betreffen 5 die Hypothesenklassen; im
+(α = 0,90); bei FA: 72/72, κ = 1,00. Eingeordnet nach den Schwellen für α, die die
+[LLM-Guidelines (Human Validation)](https://llm-guidelines.org/guidelines/human-validation/) nach
+Krippendorff (*Content Analysis*, 4. Aufl., 2018) nennen (unter 0,667 verwerfen, 0,667 bis unter
+0,8 nur vorläufige Schlüsse, ab 0,8 zuverlässig): Die Klassen K1–K8 tragen mit α = 0,74 nur
+**vorläufige** Schlüsse, die Hypothesenklassen mit α = 0,90 sind **zuverlässig**. Die Hypothese
+stützt sich auf die Hypothesenklassen. Von 15 Abweichungen betreffen 5 die Hypothesenklassen; im
 Abgleich übernahm der Erstkodierer 12-mal die Klasse des Zweitkodierers und behielt 3-mal die eigene.
 
 **Endkodierung.** 32 Umgehungen, 27 Befunde ohne Umgehung (K8: Nachweis und Doku), 13 Fehlalarme.
@@ -117,9 +128,12 @@ Die Beobachtung entspricht der Hypothese: Nach der Positivliste kam keine neue U
 Die Gegenprobe hätte sie widerlegen können: Die beiden Befunde der Runde A6 (Option mit Wert vor
 `-C`, teilweise gequoteter Optionswert) wurden nie einzeln bearbeitet. Am damals geprüften Head
 `34038d8` lässt der Guard beide durch (Exit 0), und Git stagt die geschützte Datei tatsächlich. Am
-Merge `3feb81d` sperrt er beide (Exit 2). Die Positivliste hat sie also mit geschlossen, ohne dass
-jemand sie gezielt behoben hätte (`ergebnisse/gegenfaelle.txt`: 6 geprüft, 0 abweichend, mit
-Kontrollfall).
+Merge `3feb81d` sperrt er beide (Exit 2), ohne dass jemand sie gezielt behoben hätte
+(`ergebnisse/gegenfaelle.txt`: 6 geprüft, 0 abweichend, mit Kontrollfall). Das ist eine
+**explorative Beobachtung**, kein kausaler Nachweis: Zwischen den beiden Ständen wurde der Guard
+nicht nur durch die Positivliste (`61081a3`) geändert, sondern auch in den Runden davor und danach,
+und ein Gegenfall unmittelbar vor und nach `61081a3` fehlt. Dass gerade die Positivliste die beiden Fälle geschlossen hat, ist damit naheliegend, aber
+nicht isoliert.
 
 **Stränge.** Phase A (Claude prüft, PR #25): 16 Befunde, 6 Umgehungen, alle K2 (Ziel umgelenkt),
 6 Fehlalarme. Phase B (Codex, PR #25): 7 Befunde, 4 Umgehungen, alle K1∪K3. Phase C (Codex,
@@ -134,7 +148,9 @@ Umgehungen.
 **Vorschläge des Sprachmodells als Kodierhilfe.** Vor der Wahl gesehen: 0/72 (der Erstkodierer hat
 keinen Vorschlag geöffnet). Ohne gesehenen Vorschlag stimmte die Erstkodierung in 64/72 Fällen
 mit ihm überein. Die Vorschläge stehen offen in `rohdaten/vorschlaege-llm.csv`; ein Kodierer
-waren sie nicht.
+waren sie nicht. „0/72 gesehen“ ist eine Angabe des Kodierablaufs, die die Kodierseite
+protokolliert und `messung/kodierung_uebernehmen.py` auf Vollständigkeit und Widerspruchsfreiheit
+prüft. Ein unabhängiger Nachweis, dass kein Vorschlag sichtbar war, ist der Export nicht.
 
 ## Grenzen
 
@@ -158,6 +174,9 @@ waren sie nicht.
   überwiegend v2, die Zweitkodierung v2.1. Das erklärt 8 der 15 Abweichungen (K1↔K3, alle
   innerhalb einer Hypothesenklasse). Die Grenze K1/K2 („Optionswert verdeckt `-C`“) ist die
   verbleibende Schwachstelle des Kodierbuchs.
+- **Ohne öffentliche Fundstelle:** `C5-X3` (abweichende Diff-Statistik in den Metadaten eines
+  Berichts) betrifft keine Codezeile; der Bericht selbst ist nicht veröffentlicht. Der Befund ist
+  deshalb über die öffentlichen Daten nicht nachprüfbar (Vermerk in `befunde.csv`).
 - **Erratum B3-1:** Der Wortlaut auf der Kodierseite reichte bis zum nächsten Punkt des Berichts;
   kodiert ist nur Punkt 1 (Vermerk in `befunde.csv`).
 - **Zähleinheit:** Drei Teilungen eines Sprachmodells wurden verworfen (`rohdaten/teilungen-llm.csv`).

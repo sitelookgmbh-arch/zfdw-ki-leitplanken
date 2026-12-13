@@ -127,8 +127,13 @@ jobs:
       - name: Mutantenkurve unveraendert
         run: diff <(untersuchungen/u1-guard-haertung/messung/mutantenkurve.sh) untersuchungen/u1-guard-haertung/ergebnisse/mutantenkurve.txt
 
+      # Exit 0 nur mit belegter Wirkung je Fall; die Ausgabe (ohne Kopfzeile mit Werkzeugstand)
+      # muss dem gespeicherten Ergebnis entsprechen, aus dem auswerten.py die Kennzahlen nimmt.
       - name: Historische Gegenfaelle
-        run: untersuchungen/u1-guard-haertung/messung/gegenfaelle.sh
+        run: |
+          untersuchungen/u1-guard-haertung/messung/gegenfaelle.sh > "$RUNNER_TEMP/gegenfaelle.txt"
+          diff <(tail -n +2 "$RUNNER_TEMP/gegenfaelle.txt") <(tail -n +2 untersuchungen/u1-guard-haertung/ergebnisse/gegenfaelle.txt)
 
+      # Umfang des Berichts-PRs: Bericht samt Messwerkzeugen und das Changelog-Fragment.
       - name: Keine Spuren des internen Betriebs (T3)
-        run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py
+        run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py untersuchungen changelog.d

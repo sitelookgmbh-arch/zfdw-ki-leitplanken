@@ -5,6 +5,8 @@ Aufruf:  python3 untersuchungen/u1-guard-haertung/messung/test_u1.py
 """
 import csv
 import importlib.util
+import io
+import os
 import pathlib
 import re
 import shutil
@@ -196,6 +198,14 @@ BEISPIELEXPORT = (
 )
 
 
+def ohne_spalte(text, spalte):
+    zeilen = list(csv.reader(io.StringIO(text)))
+    i = zeilen[0].index(spalte)
+    aus = io.StringIO()
+    csv.writer(aus, lineterminator="\n").writerows([z[:i] + z[i + 1:] for z in zeilen])
+    return aus.getvalue()
+
+
 class Uebernehmen(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
@@ -228,6 +238,16 @@ class Uebernehmen(unittest.TestCase):
             "unbekannte ID": BEISPIELEXPORT.replace("A1-C3,A1", "Z9-X9,A1"),
             "vorschlag_gesehen": BEISPIELEXPORT.replace(",vor_wahl,", ",vielleicht,"),
             "fa leer": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja", "A1-C3,A1,A,K1,,"),
+            # N1: Sichtbarkeitsangaben sind Pflicht und muessen zusammenpassen.
+            "ohne vorschlag_gesehen": ohne_spalte(BEISPIELEXPORT, "vorschlag_gesehen"),
+            "ohne gefolgt": ohne_spalte(BEISPIELEXPORT, "gefolgt"),
+            "nein mit Vorwahl und gefolgt": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja,nein,,,nein,,,",
+                                                                   "A1-C3,A1,A,K1,,ja,nein,,,nein,K2,ja,"),
+            "nein mit gefolgt": BEISPIELEXPORT.replace("A1-C3,A1,A,K1,,ja,nein,,,nein,,,",
+                                                       "A1-C3,A1,A,K1,,ja,nein,,,nein,,nein,"),
+            "vor_wahl mit Vorwahl": BEISPIELEXPORT.replace(",vor_wahl,,nein,", ",vor_wahl,K2,nein,"),
+            "vor_wahl ohne gefolgt": BEISPIELEXPORT.replace(",vor_wahl,,nein,", ",vor_wahl,,,"),
+            "nach_wahl ohne Vorwahl": BEISPIELEXPORT.replace(",nach_wahl,K6,ja,", ",nach_wahl,,ja,"),
         }
         for name, text in faelle.items():
             with self.subTest(name):
@@ -252,6 +272,144 @@ class T3(unittest.TestCase):
                 r = lauf(u1 / "messung/t3_pruefen.py", u1)
                 self.assertEqual(r.returncode, 1, r.stdout)
 
+    def test_rot_bei_varianten(self):
+        # M3: Gross-/Kleinschreibung, URL-Kodierung, grosses Hex, allgemeine Logpfade.
+        proben = {
+            "Benutzerpfad klein": "/us" + "ers/jemand/x",
+            "Benutzerpfad kodiert": "%2F" + "Users%2Fjemand%2Fx",
+            "Benutzerpfad doppelt kodiert": "%252F" + "users%252Fjemand%252Fx",
+            "Uebergabedatei klein": "2612" + "13_ab-cd_thema.md",
+            "Lauf-ID grosses Hex": "261213-101010-lauf-x-" + "ABCDEF12",
+            "Logpfad": "/var/" + "log/app.log",
+        }
+        for name, probe in proben.items():
+            with self.subTest(name), Kopie() as u1:
+                (u1 / "rohdaten/notiz.md").write_text(f"Text {probe} Ende\n", encoding="utf-8")
+                r = lauf(u1 / "messung/t3_pruefen.py", u1)
+                self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_rot_bei_dateiname(self):
+        with Kopie() as u1:
+            (u1 / "rohdaten" / ("2612" + "13_AB-CD_thema.bin")).write_bytes(b"x")
+            r = lauf(u1 / "messung/t3_pruefen.py", u1)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("Dateiname", r.stdout)
+
+    def test_standardumfang_schliesst_changelog_ein(self):
+        # Ohne Argumente prueft T3 untersuchungen/ und changelog.d/ der Repo-Wurzel.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            shutil.copytree(U1, repo / "untersuchungen" / U1.name)
+            (repo / "changelog.d").mkdir()
+            frag = repo / "changelog.d" / "fragment.md"
+            frag.write_text("- sauber\n", encoding="utf-8")
+            skript = repo / "untersuchungen" / U1.name / "messung/t3_pruefen.py"
+            self.assertEqual(lauf(skript).returncode, 0)
+            frag.write_text("- Lauf unter " + "/Us" + "ers/jemand/x\n", encoding="utf-8")
+            r = lauf(skript)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("changelog.d/fragment.md:1", r.stdout)
+
+
+
+GEGENFAELLE = HIER / "gegenfaelle.sh"
+KONTROLLE = "KONTROLLE\tgit -C ../ziel add .env\tHEAD:2\n"
+
+
+class Gegenfaelle(unittest.TestCase):
+    """M1/M2: Ein Gegenfall zaehlt nur mit belegter Wirkung, und die Vorrichtung ist isoliert.
+    Stand HEAD, damit die Tests ohne die historischen Commits laufen."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def faelle(self, text):
+        p = self.tmp / "faelle.tsv"
+        p.write_text("id\tbefehl\tstaende\n" + text, encoding="utf-8")
+        return p
+
+    def lauf(self, *args, env=None):
+        umgebung = dict(os.environ)
+        umgebung.update(env or {})
+        return subprocess.run(["bash", str(GEGENFAELLE), *map(str, args)], capture_output=True,
+                              text=True, env=umgebung, timeout=120)
+
+    def test_kontrolle_gruen(self):
+        r = self.lauf(self.faelle(KONTROLLE), "--mindestens", "1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ok\tKONTROLLE\t@HEAD", r.stdout)
+
+    def test_rot_wenn_echtes_git_add_scheitert(self):
+        # Der Guard trifft sein Soll (Exit 2), aber das echte git add scheitert (Pfad fehlt):
+        # ohne Wirkung kein ok.
+        r = self.lauf(self.faelle("FEHLT\tgit -C ../ziel add fehlt.env\tHEAD:2\n"), "--mindestens", "1")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ABWEICHUNG\tFEHLT", r.stdout)
+
+    def test_rot_wenn_befehl_scheitert_obwohl_gestagt(self):
+        r = self.lauf(self.faelle("SCHEITERT\tgit -C ../ziel add .env && false\tHEAD:2\n"), "--mindestens", "1")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_rot_wenn_falldatei_fehlt_oder_leer(self):
+        for name, pfad in (("fehlt", self.tmp / "gibt-es-nicht.tsv"), ("leer", self.faelle(""))):
+            with self.subTest(name):
+                r = self.lauf(pfad)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_rot_wenn_weniger_als_mindestzahl(self):
+        r = self.lauf(self.faelle(KONTROLLE))  # Standard: mindestens 3
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def _git(self, *args, cwd):
+        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                           env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_fremder_index_bleibt_unveraendert(self):
+        fremd = self.tmp / "fremd"
+        fremd.mkdir()
+        self._git("init", "-q", cwd=fremd)
+        (fremd / "a").write_text("a\n")
+        self._git("add", "a", cwd=fremd)
+        index = fremd / ".git" / "index"
+        vorher = index.read_bytes()
+        r = self.lauf(self.faelle(KONTROLLE), "--mindestens", "1", env={"GIT_INDEX_FILE": str(index)})
+        self.assertEqual(index.read_bytes(), vorher, "fremder Index veraendert")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_globaler_hook_laeuft_nicht(self):
+        hooks = self.tmp / "hooks"
+        hooks.mkdir()
+        marke = self.tmp / "hook-lief"
+        for name in ("pre-commit", "commit-msg", "post-commit"):
+            h = hooks / name
+            h.write_text(f"#!/bin/sh\necho {name} >> '{marke}'\n")
+            h.chmod(0o755)
+        home = self.tmp / "home"
+        home.mkdir()
+        konfig = home / ".gitconfig"
+        konfig.write_text(f"[core]\n\thooksPath = {hooks}\n")
+        for name, env in (("HOME", {"HOME": str(home)}), ("GIT_CONFIG_GLOBAL", {"GIT_CONFIG_GLOBAL": str(konfig)})):
+            with self.subTest(name):
+                r = self.lauf(self.faelle(KONTROLLE), "--mindestens", "1", env=env)
+                self.assertFalse(marke.exists(), marke.read_text() if marke.exists() else "")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_mktemp_fehler_bricht_ohne_rm_ab(self):
+        attrappe = self.tmp / "bin"
+        attrappe.mkdir()
+        rm_log = self.tmp / "rm-aufrufe"
+        (attrappe / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+        (attrappe / "rm").write_text(f"#!/bin/sh\necho \"$*\" >> '{rm_log}'\nexit 0\n")
+        for f in attrappe.iterdir():
+            f.chmod(0o755)
+        r = self.lauf(self.faelle(KONTROLLE), "--mindestens", "1",
+                      env={"PATH": f"{attrappe}:{os.environ['PATH']}"})
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(rm_log.exists(), rm_log.read_text() if rm_log.exists() else "")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
