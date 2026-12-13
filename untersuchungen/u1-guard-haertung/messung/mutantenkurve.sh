@@ -5,6 +5,8 @@
 # `werkzeug_mutante "…"` (Pruefwerkzeuge) in hooks/tests/rot-beweis.sh am jeweiligen Commit.
 # Das ist die Zahl der gebauten Fassungen, nicht die Zahl der erkannten.
 #
+# Fehlt ein Commit, bricht das Skript mit Exit 2 ab (holen: siehe messung/historische-commits.txt).
+#
 # Mit --lauf fuehrt das Skript zusaetzlich den Rot-Beweis an jedem Commit in einem
 # temporaeren `git worktree` aus und meldet seine Schlusszeile. Das dauert je Commit
 # mehrere Minuten und haengt von der Umgebung ab (bash, git, jq, zsh, Betriebssystem).
@@ -39,7 +41,8 @@ zaehle() { # zaehle COMMIT MUSTER
 if [ "$lauf" = 1 ]; then echo "punkt,commit,mutanten_guard,mutanten_werkzeug,lauf"
 else echo "punkt,commit,mutanten_guard,mutanten_werkzeug"; fi
 punkte | while IFS=, read -r punkt commit; do
-  git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null || { echo "$punkt,$commit,FEHLT,FEHLT"; continue; }
+  git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null || {
+    echo "Abbruch: Commit $commit ($punkt) fehlt; holen mit messung/historische-commits.txt" >&2; exit 2; }
   g=$(zaehle "$commit" '^mutante "')
   w=$(zaehle "$commit" '^werkzeug_mutante "')
   if [ "$lauf" = 1 ]; then

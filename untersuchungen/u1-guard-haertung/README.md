@@ -84,7 +84,8 @@ Repo, die Kommentar-URLs der Phase A und die Modellnamen.
 | (b2) historische Gegenfälle | `messung/gegenfaelle.sh` mit `messung/gegenfaelle.tsv` | ja; Git, bash, jq |
 | (c) LLM-Lauf wiederholen | – | **nein**, nicht Teil von U1 (historische Einzelläufe; eine Wiederholung wäre ein neues Experiment) |
 
-Die Skripte (b1) und (b2) brauchen die PR-Commits: `git fetch origin refs/pull/25/head refs/pull/26/head`.
+Die Skripte (b1) und (b2) brauchen die historischen Commits, die nicht auf `main` liegen:
+`grep -v '^#' messung/historische-commits.txt | xargs git fetch --no-tags origin`.
 Werkzeuge der eigenen Messung: `messung/test_u1.py` (Rot-Beweis der Auswertung, der Übernahme der
 Kodierexporte und der T3-Prüfung), `messung/kodierung_uebernehmen.py` (Export → Rohdatum, Byte für
 Byte), `messung/t3_pruefen.py`. Prüfsummen aller Rohdaten und Ergebnisse: `messung/SHA256SUMS`.

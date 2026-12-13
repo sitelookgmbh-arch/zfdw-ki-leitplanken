@@ -107,9 +107,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Die geprueften Heads von #25/#26 liegen nur auf den PR-Refs (Squash-Merges).
-      - name: PR-Commits der Fallstudie holen
-        run: git fetch --no-tags origin refs/pull/25/head refs/pull/26/head
+      # Die geprueften Heads liegen nicht auf main (Squash-Merges), die der Phase A auf gar keiner
+      # Referenz mehr (PR #25 wurde rebased). GitHub liefert sie per voller SHA aus.
+      - name: Commits der Fallstudie holen
+        run: grep -v '^#' untersuchungen/u1-guard-haertung/messung/historische-commits.txt | xargs git fetch --no-tags origin
 
       - name: Werkzeugstand
         run: |
