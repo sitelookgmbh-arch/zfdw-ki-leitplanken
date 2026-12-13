@@ -81,7 +81,7 @@ Wer mit einem Guard wirbt, nennt, welche Stufe er abdeckt.
 
 | Schicht | Fängt | Fängt nicht | Umgehung | Gegenmittel |
 |---|---|---|---|---|
-| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; schon gestagte Dateien bei `git commit -m`; Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
+| **1 Werkzeug-Guard** | `git add`/`git commit` des Assistenten, die eine geschützte Datei erfassen würden | Befehle außerhalb des Assistenten-Werkzeugs; geschützte Dateien, die schon unverändert im Index liegen (bei jedem Befehl: `git commit` mit oder ohne `-a` und Pfade, erneutes `git add`); Geheimnisse in harmlos benannten Dateien | Terminal, Skript | Schicht 2 |
 | **2 pre-commit** (Guard `--staged` + Secret-Scanner; dazu pre-merge-commit) | `git commit` und automatische Merges (getestet): geschützte Pfade und Inhaltsmuster | Commits ohne installierte Hooks; Cherry-Pick und Rebase ohne Konflikt sowie `git commit-tree` (lösen weder pre-commit noch pre-merge-commit aus); Inhalte ohne bekanntes Muster | `--no-verify` | Schicht 3 |
 | **3 Server** (Scanner als Pflicht-Check, Push Protection, Branch-Schutz) | Commits vor dem Merge samt Merge-Diffs, egal mit welchem Werkzeug entstanden | was nie gepusht wird; der CI-Check blockt den Merge, nicht den Push | Push Protection mit Begründung (Audit-Log); Admins am Branch-Schutz vorbei, solange nicht eingeschlossen | Geheimnis widerrufen; Audit-Log; Admins einschließen |
 
