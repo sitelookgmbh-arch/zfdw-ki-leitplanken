@@ -1,7 +1,8 @@
 # U1: Härtung eines Git-Guards im KI-Review
 
 > **Für Entscheider:** 18 Review-Runden durch zwei KI-Prüfer fanden am Guard dieses Repos 72
-> Befunde, darunter 32 Umgehungen. Nachdem der Guard von Sperrmustern auf eine Positivliste der
+> Befunde, darunter 32 als Umgehung kodierte Reviewbefunde. Die Prüfer haben statisch geprüft;
+> durch Ausführung nachvollzogen sind nur die beiden Fälle der Gegenprobe (Runde A6). Nachdem der Guard von Sperrmustern auf eine Positivliste der
 > Befehlsformen umgestellt war, meldeten die Prüfer in 7 weiteren Runden 15 Umgehungen, davon
 > **keine** mehr aus den Klassen „Befehlsform“ und „Umgebung“; alle lagen in Expansion, Zustand,
 > Messung und Fehlerbehandlung.
@@ -15,7 +16,7 @@
 | Art | retrospektive, explorative historische Fallstudie, ein Fall; nicht vorregistriert |
 | Status | `gueltig` |
 | Kodierbuch | Version 2.1 ([`rohdaten/kodierbuch.md`](rohdaten/kodierbuch.md)) |
-| Verfallsdatum | sobald der Guard seine Erkennungslogik grundlegend ändert (z. B. weg von der Positivliste) oder ein neuer Befund „hoch“ eine Klasse trifft, die U1 als geschlossen ausweist. Dann wird neu gemessen; U1 bleibt als historischer Stand stehen. |
+| Verfallsdatum | sobald der Guard seine Erkennungslogik grundlegend ändert (z. B. weg von der Positivliste) oder ein neuer Befund in K1∪K3 auftritt. Dann wird die Übertragbarkeit auf den aktuellen Guard neu geprüft; U1 bleibt als historischer Stand stehen. |
 
 ## Frage
 
@@ -110,11 +111,13 @@ A 0/13/3, B 4/1/2, C 18/21/10.
 [LLM-Guidelines (Human Validation)](https://llm-guidelines.org/guidelines/human-validation/) nach
 Krippendorff (*Content Analysis*, 4. Aufl., 2018) nennen (unter 0,667 verwerfen, 0,667 bis unter
 0,8 nur vorläufige Schlüsse, ab 0,8 zuverlässig): Die Klassen K1–K8 tragen mit α = 0,74 nur
-**vorläufige** Schlüsse, die Hypothesenklassen mit α = 0,90 sind **zuverlässig**. Die Hypothese
-stützt sich auf die Hypothesenklassen. Von 15 Abweichungen betreffen 5 die Hypothesenklassen; im
+**vorläufige** Schlüsse, die Hypothesenklassen mit α = 0,90 sind **zuverlässig**. α misst dabei nur,
+wie einheitlich die beiden Kodierer die Befunde den Klassen zuordnen; es belegt weder, dass die
+Befunde zutreffen, noch, dass die Positivliste kausal wirkt. Die Hypothese stützt sich auf die
+Hypothesenklassen. Von 15 Abweichungen betreffen 5 die Hypothesenklassen; im
 Abgleich übernahm der Erstkodierer 12-mal die Klasse des Zweitkodierers und behielt 3-mal die eigene.
 
-**Endkodierung.** 32 Umgehungen, 27 Befunde ohne Umgehung (K8: Nachweis und Doku), 13 Fehlalarme.
+**Endkodierung.** 32 als Umgehung kodierte Reviewbefunde, 27 Befunde ohne Umgehung (K8: Nachweis und Doku), 13 Fehlalarme.
 Umgehungen nach Hypothesenklasse: K1∪K3 9, K2 7, K4–K7 16.
 
 **Hypothese.**
@@ -125,11 +128,13 @@ Umgehungen nach Hypothesenklasse: K1∪K3 9, K2 7, K4–K7 16.
 | mit Positivliste (`61081a3`) | C2–C8 | 15 | 0 | 0 | 15 |
 
 Die Beobachtung entspricht der Hypothese: Nach der Positivliste kam keine neue Umgehung aus K1∪K3.
-Die Gegenprobe hätte sie widerlegen können: Die beiden Befunde der Runde A6 (Option mit Wert vor
-`-C`, teilweise gequoteter Optionswert) wurden nie einzeln bearbeitet. Am damals geprüften Head
+Die Gegenprobe prüft diese Hypothese nicht: Die beiden Befunde der Runde A6 (Option mit Wert vor
+`-C`, teilweise gequoteter Optionswert) sind in der Endkodierung primär K2 (A6-C2 sekundär K1). Sie
+wurden nie einzeln bearbeitet. Am damals geprüften Head
 `34038d8` lässt der Guard beide durch (Exit 0), und Git stagt die geschützte Datei tatsächlich. Am
 Merge `3feb81d` sperrt er beide (Exit 2), ohne dass jemand sie gezielt behoben hätte
-(`ergebnisse/gegenfaelle.txt`: 6 geprüft, 0 abweichend, mit Kontrollfall). Das ist eine
+(`ergebnisse/gegenfaelle.txt`: 6 geprüft, 0 abweichend, mit Kontrollfall). Die Gegenprobe zeigt
+also an zwei Fällen der Klasse K2, dass der spätere Guard zuvor mögliche Umgehungen sperrt. Das ist eine
 **explorative Beobachtung**, kein kausaler Nachweis: Zwischen den beiden Ständen wurde der Guard
 nicht nur durch die Positivliste (`61081a3`) geändert, sondern auch in den Runden davor und danach,
 und ein Gegenfall unmittelbar vor und nach `61081a3` fehlt. Dass gerade die Positivliste die beiden Fälle geschlossen hat, ist damit naheliegend, aber

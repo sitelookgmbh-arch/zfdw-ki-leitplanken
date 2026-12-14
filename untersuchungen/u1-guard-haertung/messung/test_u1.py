@@ -106,7 +106,7 @@ class Bericht(unittest.TestCase):
         kurve = k["mutantenkurve"].split()
         erwartet = [
             f"{k['runden']} Review-Runden",
-            f"fanden am Guard dieses Repos {k['befunde']} Befunde, darunter {k['umgehungen']} Umgehungen",
+            f"fanden am Guard dieses Repos {k['befunde']} Befunde, darunter {k['umgehungen']} als Umgehung kodierte Reviewbefunde",
             f"in {len(k['runden_mit_positivliste'].split())} weiteren Runden {k['umgehungen_mit_positivliste']} Umgehungen",
             f"{k['runden']} Runden (A {k['runden_A']}, B {k['runden_B']}, C {k['runden_C']}), {k['befunde']} Befunde",
             f"A {k['schwere_pruefer_A']}, B {k['schwere_pruefer_B']}, C {k['schwere_pruefer_C']}",
@@ -115,7 +115,7 @@ class Bericht(unittest.TestCase):
             f"bei FA: {k['uebereinstimmung_fa']}, κ = {de(k['kappa_fa'])}",
             f"Von {k['abweichungen']} Abweichungen betreffen {k['abweichungen_hypothesenrelevant']} die Hypothesenklassen",
             f"{k['abgleich_wahl_zweit']}-mal die Klasse des Zweitkodierers und behielt {k['abgleich_wahl_erst']}-mal",
-            f"{k['umgehungen']} Umgehungen, {k['k8_ohne_umgehung']} Befunde ohne Umgehung (K8: Nachweis und Doku), {k['fa_end']} Fehlalarme",
+            f"{k['umgehungen']} als Umgehung kodierte Reviewbefunde, {k['k8_ohne_umgehung']} Befunde ohne Umgehung (K8: Nachweis und Doku), {k['fa_end']} Fehlalarme",
             f"K1∪K3 {k['umgehungen_K1∪K3']}, K2 {k['umgehungen_K2']}, K4–K7 {k['umgehungen_K4–K7']}",
             f"| {k['umgehungen_ohne_positivliste']} | {k['umgehungen_ohne_positivliste_K1∪K3']} | {k['umgehungen_ohne_positivliste_K2']} | {k['umgehungen_ohne_positivliste_K4–K7']} |",
             f"| {k['umgehungen_mit_positivliste']} | {k['umgehungen_mit_positivliste_K1∪K3']} | {k['umgehungen_mit_positivliste_K2']} | {k['umgehungen_mit_positivliste_K4–K7']} |",
@@ -135,6 +135,18 @@ class Bericht(unittest.TestCase):
         self.assertEqual(ph["A"]["umgehungen"], ph["A"]["K2"], "Bericht sagt: Phase A alle K2")
         self.assertEqual(ph["B"]["umgehungen"], ph["B"]["K1∪K3"], "Bericht sagt: Phase B alle K1∪K3")
         self.assertEqual(k["mutantenkurve_rueckgaenge"], "1", "Bericht sagt: faellt einmal")
+
+    def test_a6_gegenprobe_widerlegt_die_hypothese_nicht(self):
+        # Die A6-Faelle sind primaer K2; die Gegenprobe kann die K1∪K3-Hypothese nicht widerlegen.
+        text = (U1 / "README.md").read_text(encoding="utf-8")
+        text = re.sub(r"\s+", " ", re.sub(r"(?m)^> ?", "", text))
+        for satz in re.split(r"(?<=[.:])\s+", text):
+            if "A6" in satz or "Gegenprobe" in satz:
+                self.assertNotIn("widerleg", satz, satz)
+        with open(U1 / "ergebnisse" / "kodierung-end.csv", newline="", encoding="utf-8") as f:
+            a6 = {z["befund_id"]: z["primaer"] for z in csv.DictReader(f) if z["befund_id"].startswith("A6-")}
+        self.assertEqual(set(a6.values()), {"K2"}, a6)
+        self.assertIn("primär K2", text)
 
 
 class Endkodierung(unittest.TestCase):

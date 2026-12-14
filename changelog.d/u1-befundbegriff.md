@@ -1,0 +1,2 @@
+Changed
+- **U1-Bericht präzisiert:** Kurzfassung und Endkodierung sprechen von „als Umgehung kodierten Reviewbefunden“ (statisch geprüft; durch Ausführung nur die beiden A6-Fälle). Die A6-Gegenprobe ist als K2 eingeordnet und prüft die K1∪K3-Hypothese nicht. Die Verfallsregel nennt einen neuen Befund in K1∪K3; die Reichweite von α ist begrenzt (Übereinstimmung der Kodierer, kein Beleg für zutreffende Befunde oder Kausalität). Keine Zahl geändert; ein Test sperrt „widerlegen“ im Zusammenhang mit der Gegenprobe.
