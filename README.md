@@ -67,6 +67,7 @@ commands/    /sprint-planen · /sprint-starten · /sprint-abschliessen · /revie
 hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und Rot-Beweis
 werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug
 untersuchungen/  Fallstudien mit Rohdaten und Messskripten: misst, ob die Methoden wirken (U1)
+praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05)
 ```
 
 | Dokument | Beantwortet |
@@ -148,6 +149,14 @@ stellen:
 ```bash
 cp werkzeuge/herkunft-begriffe.vorlage .herkunft-begriffe   # auf die eigenen Kunden setzen
 werkzeuge/herkunft-check.sh
+```
+
+Wer Fälle aus dem eigenen Betrieb veröffentlicht (wie in `praxisfaelle/`), legt zusätzlich die
+Namen des Betriebs fest; für `praxisfaelle/` verlangt das Gate diese zweite Liste:
+
+```bash
+cp werkzeuge/herkunft-begriffe-infrastruktur.vorlage .herkunft-begriffe-infrastruktur
+werkzeuge/herkunft-check.sh praxisfaelle
 ```
 
 ## Mit anderen Assistenten

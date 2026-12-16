@@ -1,6 +1,7 @@
 # Guard-Testsuite und Rot-Beweis unter Linux, dazu die Testsuite des
-# Herkunfts-Gates mit eigenem Rot-Beweis und die Messwerkzeuge der Untersuchung U1
-# (untersuchungen/u1-guard-haertung/: Zahlen gegen Rohdaten, Gegenfaelle, T3).
+# Herkunfts-Gates mit eigenem Rot-Beweis, die Messwerkzeuge der Untersuchung U1
+# (untersuchungen/u1-guard-haertung/: Zahlen gegen Rohdaten, Gegenfaelle, T3) und die
+# Praxisfaelle (praxisfaelle/: Fallkarten, Nachstellungen, T3).
 #
 # Lokal laufen alle unter macOS (bash 3.2, BSD grep). Diese CI prueft dieselben
 # Skripte mit dem bash/git/jq/grep eines Linux-Runners — die Umgebung, in der
@@ -137,3 +138,27 @@ jobs:
       # Umfang des Berichts-PRs: Bericht samt Messwerkzeugen und das Changelog-Fragment.
       - name: Keine Spuren des internen Betriebs (T3)
         run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py untersuchungen changelog.d
+
+  praxisfaelle:
+    name: Praxisfälle (Fallkarten, Nachstellungen, T3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pflichtfelder der Fallkarten, Zahlen von PF-01 gegen die Ergebnisdateien von U1,
+      # absolute Woerter. Den Rot-Beweis des Guards (PF-01) fuehrt der Job guard aus.
+      - name: Fallkarten pruefen
+        run: python3 praxisfaelle/pruefen.py
+
+      - name: Rot-Beweis der Fallkarten-Pruefung
+        run: python3 praxisfaelle/test_pruefen.py
+
+      # Exit 0 nur, wenn vorher rot, nachher gruen und beide Mutanten rot sind.
+      - name: PF-05 nachstellen
+        run: praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh
+
+      - name: Keine Spuren des internen Betriebs (T3)
+        run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py praxisfaelle

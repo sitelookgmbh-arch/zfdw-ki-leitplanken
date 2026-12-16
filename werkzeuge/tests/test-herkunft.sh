@@ -110,5 +110,50 @@ leer=$(mktemp -d "$arbeitsplatz/leer.XXXXXX")
 pruefe "grep fehlt im PATH"                     3 "grep nicht gefunden" env PATH="$leer" "$BASH_BIN" "$HERKUNFT" .
 
 echo
+echo "Letzter Begriff ohne Zeilenumbruch:"
+neuer_baum "musterkunde"
+printf 'letzterbegriff' >> .herkunft-begriffe
+echo "Notiz zu LetzterBegriff" > notiz.md
+pruefe "letzte Zeile ohne Umbruch wird geprueft" 1 "Treffer" "$HERKUNFT" .
+
+# Infrastrukturliste (.herkunft-begriffe-infrastruktur): immer mitgeprueft, wenn vorhanden;
+# Pflicht fuer Ziele mit praxisfaelle/. Der Testbegriff ist erfunden.
+# neuer_fallbaum <infra-begriff|-> — Baum mit sauberer Fallkarte unter praxisfaelle/
+neuer_fallbaum() {
+  neuer_baum "musterkunde"
+  mkdir -p praxisfaelle/pf-99-beispiel
+  echo "Fallkarte ohne Namen des Betriebs" > praxisfaelle/pf-99-beispiel/README.md
+  if [ "$1" != "-" ]; then printf '%s\n' "$1" > .herkunft-begriffe-infrastruktur; fi
+}
+
+echo
+echo "Infrastrukturliste (Pflicht fuer praxisfaelle/):"
+neuer_fallbaum "-"
+pruefe "ohne Liste, Ziel ."                     2 "Infrastrukturliste.*Pflicht|fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" .
+pruefe "ohne Liste, Ziel praxisfaelle"          2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle
+pruefe "ohne Liste, Ziel praxisfaelle/"         2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle/
+pruefe "ohne Liste, Ziel eine Fallkarte"        2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle/pf-99-beispiel/README.md
+pruefe "ohne Liste, Ziel ausserhalb"            0 - "$HERKUNFT" harmlos.md
+neuer_fallbaum "# nur ein Kommentar"
+pruefe "Liste nur mit Kommentar"                2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" .
+neuer_fallbaum "probe-host-7f3"
+pruefe "Liste vorhanden, sauber"                0 - "$HERKUNFT" .
+echo "Lauf auf probe-host-7f3 nachgestellt" >> praxisfaelle/pf-99-beispiel/README.md
+pruefe "eingeschleuster Begriff in Fallkarte"   1 "Treffer" "$HERKUNFT" .
+pruefe "eingeschleuster Begriff, Ziel praxisf." 1 "Treffer" "$HERKUNFT" praxisfaelle
+neuer_fallbaum "probe-host-7f3"
+echo "Notiz zu PROBE-HOST-7F3" > ausserhalb.md
+pruefe "Infrastrukturbegriff auch ausserhalb"   1 "Treffer" "$HERKUNFT" ausserhalb.md
+neuer_fallbaum "kaputt("
+pruefe "ungueltiges Muster in Infrastrukturl."  3 'Ungueltiges Muster in \.herkunft-begriffe-infrastruktur: kaputt\($' "$HERKUNFT" .
+neuer_fallbaum "probe-host-7f3"
+liste=$("$HERKUNFT" --liste 2>&1)
+if printf '%s' "$liste" | grep -q "herkunft-begriffe-infrastruktur (1)" && printf '%s' "$liste" | grep -q "probe-host-7f3"; then
+  printf '  ok    %-48s (Code 0)\n' "--liste zeigt beide Listen"; ok=$((ok+1))
+else
+  printf '  FEHL  %-48s\n' "--liste zeigt beide Listen"; fehl=$((fehl+1))
+fi
+
+echo
 echo "$ok ok, $fehl fehlgeschlagen"
 [ "$fehl" -eq 0 ]

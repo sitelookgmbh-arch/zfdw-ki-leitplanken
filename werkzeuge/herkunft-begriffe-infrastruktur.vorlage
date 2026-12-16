@@ -1,0 +1,37 @@
+# Nach .herkunft-begriffe-infrastruktur kopieren und auf den eigenen Betrieb setzen.
+# Eine Zeile je Begriff, erweiterter regulaerer Ausdruck, Gross-/Kleinschreibung
+# egal. Kommentare mit #. Die Datei bleibt lokal (.gitignore), wie
+# .herkunft-begriffe.
+#
+# Wozu: Praxisfaelle zeigen Methode und Werkzeug offen und verbergen, wie der
+# eigene Betrieb gebaut ist. Diese Liste nennt die Namen, an denen man den
+# Betrieb erkennen wuerde. Fuer praxisfaelle/ ist sie Pflicht: Ohne aktiven
+# Begriff endet das Gate dort mit Exit 2.
+#
+# Alle Beispiele unten sind erfunden. Ersetzen, nicht ergaenzen.
+
+# --- Repo- und Arbeitsbaumnamen des Betriebs ---
+# betriebs-repo
+# fachanwendung-(dev|review|worktree)
+
+# --- Skript- und Jobnamen (geplante Aufgaben, Agenten-Starter, Waechter) ---
+# nachtlauf-sicherung
+# agent-starter\.sh
+# de\.beispielfirma\.[a-z-]+
+
+# --- Host-, Geraete- und Laufwerksnamen ---
+# werkbank-mini
+# nas-keller
+# backup-ssd-[0-9]+
+
+# --- Konto-, Bot- und App-Namen ---
+# beispiel-agent-bot
+# review-app-[a-z]+
+
+# --- Interne Ordner, Ablagen und Namensmuster von Uebergabedateien ---
+# _uebergabe
+# [0-9]{6}_AUFTRAG_
+
+# --- Eigennamen von Ueberwachung und Steuerung ---
+# leitstand
+# auftragsverteiler
