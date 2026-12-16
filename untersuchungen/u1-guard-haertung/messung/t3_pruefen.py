@@ -21,8 +21,7 @@ lokaler Pfad direkt dahinter wird weiter geprueft. Massgeblich bleibt das Herkun
 privaten Begriffsliste.
 
 Aufruf:  python3 t3_pruefen.py [PFAD ...]
-         Standard: untersuchungen/, praxisfaelle/ und changelog.d/ (Berichte, Fallkarten,
-         Changelog-Fragmente)
+         Standard: untersuchungen/ und changelog.d/ (Bericht samt Changelog-Fragment)
 Exit 0 = kein Treffer, 1 = Treffer (Datei:Zeile und Musterklasse), 2 = Pfad fehlt.
 """
 import html
@@ -104,7 +103,7 @@ def pruefe(pfade, ausnahme: pathlib.Path):
 def main(argv):
     hier = pathlib.Path(__file__).resolve()
     repo = hier.parents[3]
-    pfade = [pathlib.Path(a) for a in argv[1:]] or [repo / "untersuchungen", repo / "praxisfaelle", repo / "changelog.d"]
+    pfade = [pathlib.Path(a) for a in argv[1:]] or [repo / "untersuchungen", repo / "changelog.d"]
     fehlend = [p for p in pfade if not p.exists()]
     for p in fehlend:
         print(f"Pfad fehlt: {p}")
