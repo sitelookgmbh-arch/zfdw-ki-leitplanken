@@ -160,6 +160,25 @@ class Kopie(unittest.TestCase):
         self.aendere(PF05, "## Grenzen\n", "## Grenzen\n**Status:** abgesichert\n")
         self.meldet("internes Feld")
 
+    def test_internes_feld_textzeile_mit_auszeichnung(self):
+        # Codex-Delta F4-Rest (#36): Backticks, Zitat-Präfix und Kombinationen vor dem Feldnamen.
+        for zeile in ("`Status`: offen", "> **Status:** offen", "> - _**`Herkunft`**_: intern",
+                      "* `Freigabe` : ja", ">`status`:offen"):
+            with self.subTest(zeile=zeile):
+                self.aendere(PF05, "## Grenzen\n", f"## Grenzen\n{zeile}\n")
+                self.meldet("internes Feld")
+                self.aendere(PF05, f"## Grenzen\n{zeile}\n", "## Grenzen\n")
+
+    def test_abschnitt_nur_mit_tabelle_ist_nicht_leer(self):
+        # Codex-Delta N1 (#36): Eine Tabelle ist Inhalt des Abschnitts, in dem sie steht.
+        self.ersetze_re(PF05, r"^## Lage\n.*?\n(?=\n## Fehlannahme)",
+                        "## Lage\n| Rolle | Änderung |\n|---|---|\n| Coding-Agent | Beschreibung |")
+        self.assertEqual(self.fehler(), [])
+
+    def test_abschnitt_nur_mit_leerer_tabelle_ist_leer(self):
+        self.ersetze_re(PF05, r"^## Lage\n.*?\n(?=\n## Fehlannahme)", "## Lage\n|  |  |\n|---|---|")
+        self.meldet("„## Lage“ ist leer")
+
     # F5: Zahlenabgleich darf nicht still entfallen
     def test_quelle_ohne_backticks(self):
         self.aendere(PF01, "| Review-Runden | 18 | `auswertung.txt: runden` |",

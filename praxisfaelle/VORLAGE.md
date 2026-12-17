@@ -1,9 +1,11 @@
 # PF-&lt;NN&gt;: &lt;Titel als Aussage&gt;
 
 <!-- Vorlage fuer eine Fallkarte. Kopieren nach praxisfaelle/pf-<NN>-<kurzname>/README.md.
-     Veroeffentlicht wird nur Stufe A3: Der Fall ist aus dem Verstandenen neu geschrieben und in
-     einem synthetischen Mini-Repo nachgestellt; kein Satz, kein Pfad und keine Zeile stammt aus
-     dem echten Fall. Status, Herkunft und Freigabe stehen nicht hier, sondern im internen Katalog.
+     Veroeffentlicht wird nur Stufe A3: Der Fall ist aus dem Verstandenen neu geschrieben; kein
+     Satz, kein Pfad und keine Zeile stammt aus dem echten Fall. Wo es eine eigene Nachstellung
+     gibt, laeuft sie in einem synthetischen Mini-Repo. Statt einer eigenen Nachstellung ist ein
+     Verweis auf eine Untersuchung zulaessig, die einen eigenen Rot-Beweis fuehrt (Beispiel PF-01
+     auf U1); die Fallkarte nennt dann den Befehl dieser Untersuchung. Status, Herkunft und Freigabe stehen nicht hier, sondern im internen Katalog.
      Pruefung: python3 praxisfaelle/pruefen.py (Pflichtfelder, Zahlen gegen Quellen, Woerter). -->
 
 > **Für Entscheider:** &lt;Frage, die ein Entscheider stellen sollte&gt;

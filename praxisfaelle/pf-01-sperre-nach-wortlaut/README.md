@@ -87,3 +87,5 @@ python3 untersuchungen/u1-guard-haertung/messung/auswerten.py --pruefen
 - Nach der Positivliste kamen weiter Umgehungen, nur in anderen Klassen (Expansion, Zustand,
   Messung, Fehlerbehandlung). Die Sperre ist eine Schicht, keine Sicherung.
 - Wie viele Runden genug sind, zeigt der Fall nicht.
+- `hooks/tests/rot-beweis.sh` braucht die Git-Historie bis `e983bd6`. Reproduzierbar ist der
+  Rot-Beweis nur in einem vollständigen Klon, nicht in einem flachen Klon oder einer Archivkopie.

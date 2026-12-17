@@ -76,7 +76,7 @@ def gliedern(text):
     Liefert (abschnitte, tabellen, fehler). abschnitte: Liste von dicts mit titel (None fuer den
     Kopf), text (Zeilen), code (Liste von (sprache, inhalt)). tabellen: Liste von Zeilenlisten.
     """
-    abschnitte = [{"titel": None, "text": [], "code": []}]
+    abschnitte = [{"titel": None, "text": [], "code": [], "tabellen": []}]
     tabellen, tabelle, fehler = [], None, []
     zaun, sprache, code = None, "", []
     for zeile in text.splitlines():
@@ -96,12 +96,13 @@ def gliedern(text):
             if tabelle is None:
                 tabelle = []
                 tabellen.append(tabelle)
+                abschnitte[-1]["tabellen"].append(tabelle)
             tabelle.append(zellen(zeile))
             continue
         tabelle = None
         m = re.match(r"^## (.+?)\s*$", zeile)
         if m:
-            abschnitte.append({"titel": m.group(1), "text": [], "code": []})
+            abschnitte.append({"titel": m.group(1), "text": [], "code": [], "tabellen": []})
             continue
         abschnitte[-1]["text"].append(zeile)
     if zaun:
@@ -201,11 +202,13 @@ def pruefe_fallkarte(repo, karte, uebersicht):
             if norm(z[0]) in intern:
                 f.append(f"{name}: internes Feld „{intern[norm(z[0])]}“ gehört nicht in die Fallkarte"
                          f" (geschrieben „{z[0]}“)")
+    # Textzeilen „Feld: …“: Auszeichnung vor dem Feldnamen (Zitat >, Listenpunkt, Backticks, Fett,
+    # Kursiv) in jeder Kombination entfernen, dann den Namen vor dem ersten Doppelpunkt normieren.
     for a in abschnitte:
         for z in a["text"]:
-            m = re.match(r"^\s*(?:[-*+]\s+)?([*_]*\s*[A-Za-zÄÖÜäöüß]+\s*[*_]*)\s*:", z)
-            if m and norm(m.group(1)) in intern:
-                f.append(f"{name}: internes Feld „{intern[norm(m.group(1))]}“ gehört nicht in die "
+            kopf, doppelpunkt, _ = re.sub(r"^[\s>*+\-_`]+", "", z).partition(":")
+            if doppelpunkt and len(kopf) <= 40 and norm(kopf) in intern:
+                f.append(f"{name}: internes Feld „{intern[norm(kopf)]}“ gehört nicht in die "
                          f"Fallkarte (geschrieben „{z.strip()[:40]}“)")
 
     # Pflichtabschnitte: vorhanden, genau einmal, nicht leer.
@@ -217,7 +220,8 @@ def pruefe_fallkarte(repo, karte, uebersicht):
         if len(treffer) > 1:
             f.append(f"{name}: Abschnitt „## {a}“ doppelt")
         for x in treffer:
-            if not ("".join(x["text"]).strip() or any(c.strip() for _, c in x["code"])):
+            if not ("".join(x["text"]).strip() or any(c.strip() for _, c in x["code"])
+                    or any(c for tab in x["tabellen"] for z in tab if not ist_trenner(z) for c in z)):
                 f.append(f"{name}: Abschnitt „## {a}“ ist leer")
     rot = [x for x in abschnitte[1:] if x["titel"] == "Rot-Beweis"]
     if rot and not any(s == "bash" and befehl_vorhanden(c) for x in rot for s, c in x["code"]):
