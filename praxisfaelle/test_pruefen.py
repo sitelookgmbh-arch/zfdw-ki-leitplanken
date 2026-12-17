@@ -37,8 +37,18 @@ class Kopie(unittest.TestCase):
         self.assertEqual(text.count(alt), anzahl, f"Vorbedingung: {alt!r} in {datei}")
         p.write_text(text.replace(alt, neu), encoding="utf-8")
 
+    def ersetze_re(self, datei, muster, neu):
+        p = self.repo / datei
+        text, n = re.subn(muster, neu, p.read_text(encoding="utf-8"), count=1, flags=re.S | re.M)
+        self.assertEqual(n, 1, f"Vorbedingung: /{muster}/ in {datei}")
+        p.write_text(text, encoding="utf-8")
+
     def fehler(self):
         return pruefen.pruefe(self.repo)
+
+    def meldet(self, *teile):
+        f = self.fehler()
+        self.assertTrue(any(all(t in x for t in teile) for x in f), f"erwartet {teile}, gemeldet {f}")
 
     def test_kopie_ist_gruen(self):
         self.assertEqual(self.fehler(), [])
@@ -97,6 +107,88 @@ class Kopie(unittest.TestCase):
         self.aendere(PF05, "## Grenzen\n",
                      "## Grenzen\nSie schrieben „nie“, `immer` und Sicherheitsregel, unsicher.\n")
         self.assertEqual(self.fehler(), [])
+
+    # --- Codex-Befunde zu #36 (Fixrunde 2): jede Luecke ein eigener Rot-Test ---
+
+    # F3: unvollstaendige Pflichtbestandteile
+    def test_entscheider_ohne_inhalt(self):
+        self.ersetze_re(PF05, r"^> \*\*Für Entscheider:\*\*.*?\n(?=\n)", "> **Für Entscheider:**\n")
+        self.meldet("Entscheider-Block ohne Inhalt")
+
+    def test_abschnitt_ohne_text(self):
+        self.ersetze_re(PF05, r"^## Lage\n.*?\n(?=\n## Fehlannahme)", "## Lage\n")
+        self.meldet("„## Lage“ ist leer")
+
+    def test_rot_beweis_leerer_bash_block(self):
+        self.ersetze_re(PF05, r"```bash\n.*?\n```", "```bash\n```")
+        self.meldet("Rot-Beweis ohne Befehl")
+
+    def test_rot_beweis_nur_kommentar(self):
+        self.ersetze_re(PF05, r"```bash\n.*?\n```", "```bash\n# kommt noch\n```")
+        self.meldet("Rot-Beweis ohne Befehl")
+
+    def test_pflichtfeld_nur_im_html_kommentar(self):
+        self.aendere(PF05, "| Stand | 16.12.2026 |\n", "<!--\n| Stand | 16.12.2026 |\n-->\n")
+        self.meldet("Stand", "fehlt oder leer")
+
+    def test_pflichtfeld_wert_nur_html_kommentar(self):
+        self.aendere(PF05, "| Stand | 16.12.2026 |", "| Stand | <!-- 16.12.2026 --> |")
+        self.meldet("Stand", "fehlt oder leer")
+
+    def test_html_kommentar_nicht_geschlossen(self):
+        self.aendere(PF05, "## Grenzen\n", "## Grenzen\n<!-- offen\n")
+        self.meldet("HTML-Kommentar nicht geschlossen")
+
+    def test_doppeltes_feld_leer_dann_gefuellt(self):
+        self.aendere(PF05, "| Stand | 16.12.2026 |", "| Stand |  |\n| Stand | 16.12.2026 |")
+        self.meldet("Stand", "doppelt")
+
+    def test_doppeltes_feld_gefuellt_dann_leer(self):
+        self.aendere(PF05, "| Stand | 16.12.2026 |", "| Stand | 16.12.2026 |\n| Stand | 17.12.2026 |")
+        self.meldet("Stand", "doppelt")
+
+    # F4: interne Felder in jeder Schreibweise
+    def test_internes_feld_schreibweisen(self):
+        for zeile in ("| status | offen |", "| HERKUNFT | intern |", "| freigabe | ja |",
+                      "| **Status** | offen |", "| Status:  | offen |", "| _Herkunft_ | intern |"):
+            with self.subTest(zeile=zeile):
+                self.aendere(PF05, "| Fall-ID | PF-05 |", f"| Fall-ID | PF-05 |\n{zeile}")
+                self.meldet("internes Feld")
+                self.aendere(PF05, f"| Fall-ID | PF-05 |\n{zeile}", "| Fall-ID | PF-05 |")
+
+    def test_internes_feld_als_textzeile(self):
+        self.aendere(PF05, "## Grenzen\n", "## Grenzen\n**Status:** abgesichert\n")
+        self.meldet("internes Feld")
+
+    # F5: Zahlenabgleich darf nicht still entfallen
+    def test_quelle_ohne_backticks(self):
+        self.aendere(PF01, "| Review-Runden | 18 | `auswertung.txt: runden` |",
+                     "| Review-Runden | 999 | auswertung.txt: runden |")
+        self.meldet("Review-Runden", "Quelle nicht auswertbar")
+
+    def test_tabellenkopf_kleingeschrieben(self):
+        self.aendere(PF01, "| Zahl | Wert | Quelle |", "| Zahl | Wert | quelle |")
+        self.aendere(PF01, "| Review-Runden | 18 |", "| Review-Runden | 999 |")
+        self.meldet("Review-Runden", "Fallkarte 999")
+
+    def test_tabellenkopf_hervorgehoben(self):
+        self.aendere(PF01, "| Zahl | Wert | Quelle |", "| **Zahl** | **Wert** | **Quelle** |")
+        self.aendere(PF01, "| Review-Runden | 18 |", "| Review-Runden | 999 |")
+        self.meldet("Review-Runden", "Fallkarte 999")
+
+    def test_leere_quelle_setzt_abgleich_nicht_aus(self):
+        self.aendere(PF01, "| Review-Runden | 18 | `auswertung.txt: runden` |", "| Review-Runden | 18 |  |")
+        self.aendere(PF01, "| Befunde | 72 |", "| Befunde | 999 |")
+        self.meldet("Review-Runden", "Quelle nicht auswertbar")
+        self.meldet("Befunde", "Fallkarte 999")
+
+    def test_zeile_mit_falscher_zellzahl(self):
+        self.aendere(PF01, "| Befunde | 72 | `auswertung.txt: befunde` |", "| Befunde | 999 |")
+        self.meldet("Befunde", "Zellen")
+
+    def test_zahlentabelle_ohne_wertspalte(self):
+        self.aendere(PF01, "| Zahl | Wert | Quelle |", "| Zahl | Betrag | Quelle |")
+        self.meldet("ohne Spalte „Wert“")
 
 
 if __name__ == "__main__":

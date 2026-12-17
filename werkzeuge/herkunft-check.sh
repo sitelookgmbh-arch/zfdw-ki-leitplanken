@@ -16,7 +16,12 @@
 # (Repos, Skripte, Jobs, Hosts, Konten, Ablagen). Liegt sie vor, wird sie
 # immer mitgeprueft. Fuer Ziele, die praxisfaelle/ enthalten oder darin
 # liegen, ist sie Pflicht: Fehlt sie oder hat sie keinen aktiven Begriff,
-# endet das Gate mit Exit 2. Vorlage: herkunft-begriffe-infrastruktur.vorlage.
+# endet das Gate mit Exit 2. Massgeblich ist der physische Ort: Symlinks
+# (auch im Baum) und "." im Fallordner zaehlen wie der direkte Pfad.
+# Vorlage: herkunft-begriffe-infrastruktur.vorlage.
+#
+# Ausgenommen sind nur die Listen selbst, die beiden Vorlagen neben diesem
+# Skript und das Skript; gleichnamige Dateien an anderer Stelle werden geprueft.
 # Beide Listen sind lokal und gehoeren nie ins Repo.
 #
 # Aufruf:  werkzeuge/herkunft-check.sh [pfad]     Standard: .
@@ -85,15 +90,65 @@ if [ ${#begriffe[@]} -eq 0 ]; then
 fi
 anzahl_haupt=${#begriffe[@]}
 
+# Ziel vor der Infrastrukturpflicht: Ohne lesbares Ziel gibt es keine Pruefung.
+if [ ! -e "$ziel" ]; then
+  echo "Herkunfts-Gate: Ziel nicht gefunden: $ziel — Pruefung nicht moeglich." >&2
+  exit 3
+fi
+if [ ! -r "$ziel" ] || { [ -d "$ziel" ] && [ ! -x "$ziel" ]; }; then
+  echo "Herkunfts-Gate: Ziel nicht lesbar: $ziel — Pruefung nicht moeglich." >&2
+  exit 3
+fi
+
+# physisch <pfad> — physischer Pfad ohne Symlinks (bash 3.2, ohne realpath).
+# Leere Ausgabe, wenn er sich nicht aufloesen laesst.
+physisch() {
+  local p="$1" ziel_link n=0
+  while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+    ziel_link="$(readlink "$p")" || return 0
+    case "$ziel_link" in
+      /*) p="$ziel_link" ;;
+      *) p="$(dirname "$p")/$ziel_link" ;;
+    esac
+    n=$((n+1))
+  done
+  if [ -d "$p" ]; then
+    (cd -P "$p" 2>/dev/null && pwd -P)
+  else
+    local d
+    d="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 0
+    printf '%s/%s\n' "${d%/}" "$(basename "$p")"
+  fi
+}
+
+# in_praxisfaelle <physischer pfad> — liegt der Pfad in einem Ordner praxisfaelle?
+in_praxisfaelle() {
+  case "/$1/" in
+    */praxisfaelle/*) return 0 ;;
+  esac
+  return 1
+}
+
 # Infrastrukturliste: immer mitpruefen, wenn vorhanden; Pflicht fuer praxisfaelle/.
+# Massgeblich ist das tatsaechliche Ziel, nicht die Schreibweise des Arguments:
+# Symlinks, "." im Fallordner und Symlinks im Baum zaehlen wie der direkte Pfad.
+# Laesst sich etwas nicht aufloesen, gilt die Pflicht (fail-closed).
 infradatei=".herkunft-begriffe-infrastruktur"
 pflicht_infra=0
-case "${ziel%/}" in
-  praxisfaelle|./praxisfaelle|*/praxisfaelle|praxisfaelle/*|./praxisfaelle/*|*/praxisfaelle/*) pflicht_infra=1 ;;
-esac
-if [ "$pflicht_infra" -eq 0 ] && [ -d "$ziel" ] && \
-   [ -n "$(find "$ziel" -type d -name praxisfaelle -not -path '*/.git/*' 2>/dev/null | head -n 1)" ]; then
+ziel_phys="$(physisch "$ziel")"
+if [ -z "$ziel_phys" ] || in_praxisfaelle "$ziel_phys"; then
   pflicht_infra=1
+elif [ -d "$ziel" ]; then
+  # Jeder Ordner und jeder Symlink im Baum, Symlinks verfolgt (find -L).
+  while IFS= read -r -d '' eintrag; do
+    if [ -d "$eintrag" ] || [ -L "$eintrag" ]; then
+      p="$(physisch "$eintrag")"
+      if [ -z "$p" ] || in_praxisfaelle "$p"; then
+        pflicht_infra=1
+        break
+      fi
+    fi
+  done < <(find -L "$ziel" \( -name .git -o -name node_modules \) -prune -o -print0 2>/dev/null)
 fi
 if [ -e "$infradatei" ]; then
   if [ ! -r "$infradatei" ]; then
@@ -138,31 +193,61 @@ if [ "$ungueltig" -gt 0 ]; then
   exit 3
 fi
 
-if [ ! -e "$ziel" ]; then
-  echo "Herkunfts-Gate: Ziel nicht gefunden: $ziel — Pruefung nicht moeglich." >&2
-  exit 3
-fi
-if [ ! -r "$ziel" ] || { [ -d "$ziel" ] && [ ! -x "$ziel" ]; }; then
-  echo "Herkunfts-Gate: Ziel nicht lesbar: $ziel — Pruefung nicht moeglich." >&2
-  exit 3
-fi
-
 muster=$(IFS='|'; printf '%s' "${begriffe[*]}")
 
 fehlerdatei=$(mktemp) || { echo "Herkunfts-Gate: mktemp gescheitert." >&2; exit 3; }
 trap 'rm -f "$fehlerdatei"' EXIT
 
+# Ausgenommen sind nur diese konkreten Dateien (die Listen und das Gate selbst
+# enthalten die Begriffe zwangslaeufig). grep --exclude wirkt auf Dateinamen
+# ueberall im Baum; gleichnamige Dateien an anderer Stelle werden deshalb
+# unten einzeln nachgeprueft.
+werkzeugordner="$(dirname "$0")"
+ausnahme_namen=("$(basename "$begriffsdatei")" "$(basename "$infradatei")" \
+  "herkunft-begriffe.vorlage" "herkunft-begriffe-infrastruktur.vorlage" "herkunft-check.sh")
+ausnahme_pfade=()
+for a in "$begriffsdatei" "$infradatei" "$werkzeugordner/herkunft-begriffe.vorlage" \
+         "$werkzeugordner/herkunft-begriffe-infrastruktur.vorlage" "$0"; do
+  if [ -e "$a" ]; then
+    p="$(physisch "$a")"
+    [ -n "$p" ] && ausnahme_pfade+=("$p")
+  fi
+done
+ausschluss=()
+for n in "${ausnahme_namen[@]}"; do ausschluss+=("--exclude=$n"); done
+
 # -e vor dem Muster: Ein Begriff, der mit "-" beginnt, ist sonst eine Option.
 treffer=$(grep -rinE \
   --exclude-dir=.git \
   --exclude-dir=node_modules \
-  --exclude="$begriffsdatei" \
-  --exclude="$infradatei" \
-  --exclude="herkunft-begriffe.vorlage" \
-  --exclude="herkunft-begriffe-infrastruktur.vorlage" \
-  --exclude="herkunft-check.sh" \
+  "${ausschluss[@]}" \
   -e "$muster" "$ziel" 2>"$fehlerdatei")
 rc=$?
+
+# Gleichnamige Dateien, die nicht die ausgenommenen sind, einzeln nachpruefen.
+# Gesucht wird wie grep -r: Symlinks im Baum werden nicht verfolgt (find -H).
+nachpruefen=()
+while IFS= read -r -d '' datei; do
+  p="$(physisch "$datei")"
+  ausgenommen=0
+  for a in "${ausnahme_pfade[@]}"; do
+    if [ -n "$p" ] && [ "$p" = "$a" ]; then ausgenommen=1; break; fi
+  done
+  [ "$ausgenommen" -eq 0 ] && nachpruefen+=("$datei")
+done < <(find -H "$ziel" \( -name .git -o -name node_modules \) -prune -o -type f \
+           \( -name "${ausnahme_namen[0]}" -o -name "${ausnahme_namen[1]}" -o -name "${ausnahme_namen[2]}" \
+              -o -name "${ausnahme_namen[3]}" -o -name "${ausnahme_namen[4]}" \) -print0 2>/dev/null)
+if [ "${#nachpruefen[@]}" -gt 0 ]; then
+  zusatz=$(grep -inEH -e "$muster" -- "${nachpruefen[@]}" 2>>"$fehlerdatei")
+  rc2=$?
+  if [ "$rc2" -gt 1 ]; then
+    rc=$rc2
+  elif [ "$rc2" -eq 0 ]; then
+    [ "$rc" -eq 1 ] && rc=0
+    treffer="${treffer:+$treffer
+}$zusatz"
+  fi
+fi
 
 # rc 0 = Treffer, 1 = keiner, alles darueber = grep ist gescheitert (z. B.
 # unlesbare Datei im Baum). Dann ist die Trefferliste unvollstaendig.

@@ -5,9 +5,14 @@ Added
   geprüft ist) wird in einem synthetischen Mini-Repo nachgestellt: vorher rot, nachher grün,
   zwei Mutanten rot. `praxisfaelle/pruefen.py` prüft Pflichtfelder, Zahlen und absolute Wörter,
   mit Rot-Beweis; ein eigener CI-Job führt alles aus, dazu die T3-Prüfung über `praxisfaelle/`.
+  Der Prüfer wertet HTML-Kommentare nicht als Inhalt, lehnt leere Abschnitte, leere oder reine
+  Kommentar-Befehlsblöcke, doppelte Felder und interne Felder in jeder Schreibweise ab und
+  meldet jede Zahlenzeile, deren Quelle sich nicht auswerten lässt.
 - **Herkunfts-Gate:** zweite lokale Begriffsliste `.herkunft-begriffe-infrastruktur` für Namen
   des eigenen Betriebs, mit öffentlicher Vorlage, die nur Klassen und erfundene Beispiele nennt.
-  Liegt sie vor, wird sie mitgeprüft; für `praxisfaelle/` ist sie Pflicht (sonst Exit 2).
+  Liegt sie vor, wird sie mitgeprüft; für `praxisfaelle/` ist sie Pflicht (sonst Exit 2), auch
+  über Symlinks und beim Aufruf aus dem Fallordner. Ausgenommen sind nur die Listen, die beiden
+  Vorlagen und das Gate selbst; gleichnamige Dateien an anderer Stelle werden geprüft.
 - **T3-Prüfung:** Test, dass ein ausdrücklich genannter, aber fehlender Pfad weiter mit Exit 2
   endet; der Standardumfang bleibt `untersuchungen/` und `changelog.d/`.
 

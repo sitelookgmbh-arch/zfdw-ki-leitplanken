@@ -67,7 +67,8 @@ readme() {
 ok=0; fehl=0
 zustand() {
   local name="$1" erwartet="$2" ausgabe code
-  ausgabe=$(./aussagen-check.sh 2>&1); code=$?
+  # if statt "; code=$?": Auch unter bash -e endet der erwartete Fehlerstatus nicht den Lauf.
+  if ausgabe=$(./aussagen-check.sh 2>&1); then code=0; else code=$?; fi
   if { [ "$erwartet" = rot ] && [ "$code" -ne 0 ]; } || { [ "$erwartet" = gruen ] && [ "$code" -eq 0 ]; }; then
     printf '  ok    %-12s %-5s %s\n' "$name" "$erwartet" "${ausgabe:-(keine Meldung)}"; ok=$((ok+1))
   else

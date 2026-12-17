@@ -59,7 +59,15 @@ mutante "grep-Vorpruefung entfernt" '/^if ! command -v grep/{print "if false; th
 mutante "Muster ohne -e uebergeben" '{sub(/^  -e "\$muster" /, "  \"$muster\" ")} {print}'
 # 8. Begriffsdatei nicht ausgenommen: Sie trifft sich selbst (Fehlalarm, das
 #    Gate wird dann umgangen).
-mutante "Begriffsdatei nicht ausgenommen" '/--exclude="\$begriffsdatei"/{next} {print}'
+mutante "Begriffsdatei nicht ausgenommen" '{sub(/^ausnahme_namen=\("\$\(basename "\$begriffsdatei"\)" /, "ausnahme_namen=(\"-\" ")} {print}'
+# 10. Infrastrukturpflicht nach der Schreibweise des Arguments (Codex F1, #36).
+mutante "Pflicht nach Schreibweise" '{sub(/^ziel_phys="\$\(physisch "\$ziel"\)"$/, "ziel_phys=\"$ziel\"")} {print}'
+# 11. Symlinks im Baum nicht verfolgt (find ohne -L).
+mutante "Pflicht ohne find -L" '{sub(/done < <\(find -L "\$ziel"/, "done < <(find \"$ziel\"")} {print}'
+# 12. Pflicht nur am Ziel, nicht an Ordnern und Symlinks im Baum.
+mutante "Pflicht ohne Baumdurchlauf" '/^elif \[ -d "\$ziel" \]; then$/{print "elif false; then"; next} {print}'
+# 13. Gleichnamige Dateien nicht nachgeprueft: Dateinamen-Ausnahme gilt ueberall (Codex F2, #36).
+mutante "gleichnamige Dateien uebersprungen" '/^if \[ "\$\{#nachpruefen\[@\]\}" -gt 0 \]; then$/{print "if false; then"; next} {print}'
 # 9. Fehlercode 3 auf 0 zurueckgestuft (Fehler nur gemeldet, nicht gestoppt).
 mutante "Pruefungsfehler mit Exit 0" '{gsub(/exit 3/, "exit 0")} {print}'
 
