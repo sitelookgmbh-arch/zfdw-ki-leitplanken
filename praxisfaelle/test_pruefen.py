@@ -18,6 +18,8 @@ import pruefen  # noqa: E402
 
 PF01 = "praxisfaelle/pf-01-sperre-nach-wortlaut/README.md"
 PF05 = "praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/README.md"
+PF25 = "praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/README.md"
+PF25_ZAHLEN = "praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/zahlen.txt"
 
 
 class Kopie(unittest.TestCase):
@@ -209,6 +211,43 @@ class Kopie(unittest.TestCase):
         self.aendere(PF01, "| Zahl | Wert | Quelle |", "| Zahl | Betrag | Quelle |")
         self.meldet("ohne Spalte „Wert“")
 
+
+    # Quellen im Fallordner (`./<name>.txt: schluessel`), Beispiel PF-25.
+    def test_jede_zahl_von_pf25_wird_abgeglichen(self):
+        text = (self.repo / PF25).read_text(encoding="utf-8")
+        zeilen = re.findall(r"^\| ([^|]+) \| ([\d,]+) \| `\./zahlen\.txt: [^`]+` \|$", text, re.M)
+        self.assertGreaterEqual(len(zeilen), 30, "Zahlen mit Quelle im Fallordner in PF-25")
+        for bezeichnung, wert in zeilen:
+            with self.subTest(zahl=bezeichnung):
+                alt = f"| {bezeichnung} | {wert} |"
+                neu = f"| {bezeichnung} | {wert}1 |"
+                self.aendere(PF25, alt, neu, anzahl=text.count(alt))
+                self.assertTrue(any(bezeichnung in f and "Quelle" in f for f in self.fehler()))
+                self.aendere(PF25, neu, alt, anzahl=text.count(alt))
+
+    def test_fallquelle_aendert_sich(self):
+        self.aendere(PF25_ZAHLEN, "kappa_muster_verhalten = 0.13", "kappa_muster_verhalten = 0.31")
+        self.meldet("κ Musterurteil", "Fallkarte 0,13", "Quelle 0.31")
+
+    def test_fallquelle_schluessel_fehlt(self):
+        self.aendere(PF25, "`./zahlen.txt: antworten`", "`./zahlen.txt: gibtsnicht`")
+        self.meldet("Antworten im Lauf", "Schlüssel fehlt")
+
+    def test_fallquelle_datei_fehlt(self):
+        self.aendere(PF25, "`./zahlen.txt: antworten`", "`./fehlt.txt: antworten`")
+        self.meldet("Antworten im Lauf", "Quelldatei fehlt")
+
+    def test_fallquelle_nur_im_eigenen_ordner(self):
+        for angabe in ("./../zahlen.txt", "./unter/zahlen.txt", "./Zahlen.TXT", "./zahlen.json"):
+            with self.subTest(angabe=angabe):
+                self.aendere(PF25, "`./zahlen.txt: antworten`", f"`{angabe}: antworten`")
+                self.meldet("Antworten im Lauf", "nicht zulässig")
+                self.aendere(PF25, f"`{angabe}: antworten`", "`./zahlen.txt: antworten`")
+
+    def test_fallquelle_dezimalkomma_genau(self):
+        self.aendere(PF25, "| κ Musterurteil zu Verhaltensurteil | 0,13 |",
+                     "| κ Musterurteil zu Verhaltensurteil | 0,130 |")
+        self.meldet("κ Musterurteil", "Fallkarte 0,130")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

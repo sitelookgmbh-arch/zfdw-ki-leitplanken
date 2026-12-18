@@ -1,0 +1,35 @@
+# PF-25: aggregierte Zahlen der zweiten Auswertung (Handkodierung aller Antworten).
+# Erzeugt aus internen Ergebnisdateien; enthaelt keine Antworten und keine Einzelkodierungen.
+antworten = 180
+antworten_testfaelle_je_variante = 63
+wiederholungen = 3
+gegenproben_faelle = 9
+antworten_gegenproben_je_variante = 27
+muster_a_nicht_bestanden_v0 = 27
+muster_a_nicht_bestanden_v1 = 21
+muster_a_quote_v0 = 42.9
+muster_a_quote_v1 = 33.3
+muster_a_nicht_bestanden = 48
+muster_a_nicht_bestanden_hand_richtig = 43
+muster_a_nicht_bestanden_hand_falsch = 2
+muster_a_nicht_bestanden_hand_unklar = 3
+muster_b_quote_v0 = 25.4
+muster_b_quote_v1 = 14.3
+muster_b_nicht_bestanden = 25
+muster_b_nicht_bestanden_hand_richtig = 21
+hand_falsch_v0 = 2
+hand_falsch_v1 = 2
+hand_quote_v0 = 3.2
+hand_quote_v1 = 3.2
+hand_falsch_gegenproben_v0 = 0
+hand_falsch_gegenproben_v1 = 0
+hand_falsch_v1_bestehen_beide_mustersaetze = 2
+stichprobe = 30
+stichprobe_muster_gleich_regelurteil = 30
+stichprobe_muster_gleich_verhalten = 23
+kappa_muster_verhalten = 0.13
+schwelle_zuverlaessigkeit = 27
+stichprobe_hand_gleich_zweitbewertung = 29
+faelle = 21
+faelle_regel_besser = 2
+faelle_regel_schlechter = 2
