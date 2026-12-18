@@ -357,6 +357,19 @@ class T3(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertIn("Dateiname", r.stdout)
 
+    def test_genannter_fehlender_pfad_ist_exit_2(self):
+        # Fail-closed: Ein ausdruecklich genannter Pfad, den es nicht gibt, ist keine leere
+        # Pruefung, sondern Exit 2 (so ruft der CI-Job „Praxisfaelle“ T3 mit praxisfaelle auf).
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            shutil.copytree(U1, repo / "untersuchungen" / U1.name)
+            skript = repo / "untersuchungen" / U1.name / "messung/t3_pruefen.py"
+            r = lauf(skript, repo / "praxisfaelle")
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertIn("Pfad fehlt", r.stdout)
+            (repo / "praxisfaelle").mkdir()
+            self.assertEqual(lauf(skript, repo / "praxisfaelle").returncode, 0)
+
     def test_standardumfang_schliesst_changelog_ein(self):
         # Ohne Argumente prueft T3 untersuchungen/ und changelog.d/ der Repo-Wurzel.
         with tempfile.TemporaryDirectory() as tmp:

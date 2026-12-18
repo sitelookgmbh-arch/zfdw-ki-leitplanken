@@ -8,3 +8,7 @@ Thumbs.db
 # Enthaelt Kunden-, System- und Personennamen — gehoert NIE in ein
 # oeffentliches Repo. Vorlage: werkzeuge/herkunft-begriffe.vorlage
 .herkunft-begriffe
+
+# Namen des eigenen Betriebs (Repos, Skripte, Hosts, Konten) — ebenfalls nie
+# ins Repo. Vorlage: werkzeuge/herkunft-begriffe-infrastruktur.vorlage
+.herkunft-begriffe-infrastruktur

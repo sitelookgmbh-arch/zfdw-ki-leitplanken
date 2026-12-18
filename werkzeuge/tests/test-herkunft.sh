@@ -110,5 +110,95 @@ leer=$(mktemp -d "$arbeitsplatz/leer.XXXXXX")
 pruefe "grep fehlt im PATH"                     3 "grep nicht gefunden" env PATH="$leer" "$BASH_BIN" "$HERKUNFT" .
 
 echo
+echo "Letzter Begriff ohne Zeilenumbruch:"
+neuer_baum "musterkunde"
+printf 'letzterbegriff' >> .herkunft-begriffe
+echo "Notiz zu LetzterBegriff" > notiz.md
+pruefe "letzte Zeile ohne Umbruch wird geprueft" 1 "Treffer" "$HERKUNFT" .
+
+# Infrastrukturliste (.herkunft-begriffe-infrastruktur): immer mitgeprueft, wenn vorhanden;
+# Pflicht fuer Ziele mit praxisfaelle/. Der Testbegriff ist erfunden.
+# neuer_fallbaum <infra-begriff|-> — Baum mit sauberer Fallkarte unter praxisfaelle/
+neuer_fallbaum() {
+  neuer_baum "musterkunde"
+  mkdir -p praxisfaelle/pf-99-beispiel
+  echo "Fallkarte ohne Namen des Betriebs" > praxisfaelle/pf-99-beispiel/README.md
+  if [ "$1" != "-" ]; then printf '%s\n' "$1" > .herkunft-begriffe-infrastruktur; fi
+}
+
+echo
+echo "Infrastrukturliste (Pflicht fuer praxisfaelle/):"
+neuer_fallbaum "-"
+pruefe "ohne Liste, Ziel ."                     2 "Infrastrukturliste.*Pflicht|fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" .
+pruefe "ohne Liste, Ziel praxisfaelle"          2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle
+pruefe "ohne Liste, Ziel praxisfaelle/"         2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle/
+pruefe "ohne Liste, Ziel eine Fallkarte"        2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" praxisfaelle/pf-99-beispiel/README.md
+pruefe "ohne Liste, Ziel ausserhalb"            0 - "$HERKUNFT" harmlos.md
+neuer_fallbaum "# nur ein Kommentar"
+pruefe "Liste nur mit Kommentar"                2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" .
+neuer_fallbaum "probe-host-7f3"
+pruefe "Liste vorhanden, sauber"                0 - "$HERKUNFT" .
+echo "Lauf auf probe-host-7f3 nachgestellt" >> praxisfaelle/pf-99-beispiel/README.md
+pruefe "eingeschleuster Begriff in Fallkarte"   1 "Treffer" "$HERKUNFT" .
+pruefe "eingeschleuster Begriff, Ziel praxisf." 1 "Treffer" "$HERKUNFT" praxisfaelle
+neuer_fallbaum "probe-host-7f3"
+echo "Notiz zu PROBE-HOST-7F3" > ausserhalb.md
+pruefe "Infrastrukturbegriff auch ausserhalb"   1 "Treffer" "$HERKUNFT" ausserhalb.md
+neuer_fallbaum "kaputt("
+pruefe "ungueltiges Muster in Infrastrukturl."  3 'Ungueltiges Muster in \.herkunft-begriffe-infrastruktur: kaputt\($' "$HERKUNFT" .
+neuer_fallbaum "probe-host-7f3"
+liste=$("$HERKUNFT" --liste 2>&1)
+if printf '%s' "$liste" | grep -q "herkunft-begriffe-infrastruktur (1)" && printf '%s' "$liste" | grep -q "probe-host-7f3"; then
+  printf '  ok    %-48s (Code 0)\n' "--liste zeigt beide Listen"; ok=$((ok+1))
+else
+  printf '  FEHL  %-48s\n' "--liste zeigt beide Listen"; fehl=$((fehl+1))
+fi
+
+# Die Pflicht haengt am tatsaechlichen Ziel, nicht an der Schreibweise (Codex F1, #36).
+echo
+echo "Infrastrukturpflicht unabhaengig von der Pfadschreibweise:"
+neuer_fallbaum "-"
+ln -s praxisfaelle/pf-99-beispiel/README.md fall.md
+ln -s praxisfaelle/pf-99-beispiel fall
+mkdir sammlung && ln -s ../praxisfaelle/pf-99-beispiel sammlung/fall
+pruefe "ohne Liste, Datei-Symlink auf Fallkarte"    2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" fall.md
+pruefe "ohne Liste, Verzeichnis-Symlink auf Fall"   2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" fall
+pruefe "ohne Liste, Verzeichnis-Symlink mit /"      2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" fall/
+pruefe "ohne Liste, Sammlung mit Symlink auf Fall"  2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" sammlung
+mkdir extern kette && ln -s ../praxisfaelle/pf-99-beispiel extern/fall && ln -s ../extern kette/aussen
+pruefe "ohne Liste, Symlink-Kette auf Fall"         2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" kette
+cp .herkunft-begriffe praxisfaelle/pf-99-beispiel/
+cd praxisfaelle/pf-99-beispiel || exit 1
+pruefe "ohne Liste, Ziel . im Fallordner"           2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" .
+pruefe "ohne Liste, Datei im Fallordner relativ"    2 "fuer praxisfaelle/ ist sie Pflicht" "$HERKUNFT" README.md
+cd "$arbeitsplatz/baum" || exit 1
+rm -f praxisfaelle/pf-99-beispiel/.herkunft-begriffe
+pruefe "ohne Liste, Ziel ausserhalb bleibt frei"    0 - "$HERKUNFT" harmlos.md
+printf 'probe-host-7f3\n' > .herkunft-begriffe-infrastruktur
+pruefe "mit Liste, Datei-Symlink sauber"            0 - "$HERKUNFT" fall.md
+pruefe "mit Liste, Sammlung mit Symlink sauber"     0 - "$HERKUNFT" sammlung
+
+# Ausnahmen gelten nur fuer die konkreten Dateien, nicht fuer gleichnamige
+# Dateien unter praxisfaelle/ (Codex F2, #36).
+echo
+echo "Ausnahmen nur fuer die konkreten Dateien:"
+for name in herkunft-begriffe-infrastruktur.vorlage herkunft-begriffe.vorlage herkunft-check.sh \
+            .herkunft-begriffe-infrastruktur .herkunft-begriffe; do
+  neuer_fallbaum "probe-host-7f3"
+  echo "Lauf auf probe-host-7f3 nachgestellt" > "praxisfaelle/pf-99-beispiel/$name"
+  pruefe "gleichnamig unter praxisfaelle: $name"    1 "Treffer" "$HERKUNFT" .
+done
+neuer_fallbaum "probe-host-7f3"
+echo "Lauf auf probe-host-7f3 nachgestellt" > praxisfaelle/pf-99-beispiel/herkunft-check.sh
+pruefe "gleichnamig, Ziel ist die Datei selbst"     1 "Treffer" "$HERKUNFT" praxisfaelle/pf-99-beispiel/herkunft-check.sh
+# Gegenprobe: Das Gate mit seinen Vorlagen im Baum bleibt ausgenommen.
+neuer_fallbaum "probe-host-7f3"
+mkdir werkzeuge
+cp "$HERKUNFT" werkzeuge/herkunft-check.sh
+echo "# probe-host-7f3" > werkzeuge/herkunft-begriffe-infrastruktur.vorlage
+echo "# musterkunde" > werkzeuge/herkunft-begriffe.vorlage
+pruefe "eigene Vorlagen und Gate im Baum ausgenommen" 0 - "$BASH_BIN" werkzeuge/herkunft-check.sh .
+
+echo
 echo "$ok ok, $fehl fehlgeschlagen"
 [ "$fehl" -eq 0 ]
