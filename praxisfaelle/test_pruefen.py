@@ -249,5 +249,39 @@ class Kopie(unittest.TestCase):
                      "| κ Musterurteil zu Verhaltensurteil | 0,130 |")
         self.meldet("κ Musterurteil", "Fallkarte 0,130")
 
+    # Codex-Probe P06: Symlink im Fallordner auf eine Datei ausserhalb (gleicher Inhalt).
+    def test_fallquelle_symlink_nach_aussen_abgelehnt(self):
+        quelle = self.repo / PF25_ZAHLEN
+        draussen = self.repo / "draussen.txt"
+        draussen.write_text(quelle.read_text(encoding="utf-8"), encoding="utf-8")
+        quelle.unlink()
+        quelle.symlink_to(draussen)
+        self.meldet("Antworten im Lauf", "Symlink")
+
+    def test_fallquelle_symlink_im_ordner_abgelehnt(self):
+        quelle = self.repo / PF25_ZAHLEN
+        echt = quelle.with_name("echt.txt")
+        quelle.rename(echt)
+        quelle.symlink_to(echt.name)
+        self.meldet("Antworten im Lauf", "Symlink")
+
+    # Codex-Proben P13 und P26 sowie gleicher Wert: doppelter Schluessel ist ein Fehler.
+    def test_fallquelle_doppelter_schluessel_widerspruch_zuerst(self):
+        self.aendere(PF25_ZAHLEN, "antworten = 180\n", "antworten = 999\nantworten = 180\n")
+        self.meldet("Schlüssel doppelt", "antworten")
+
+    def test_fallquelle_doppelter_schluessel_widerspruch_danach(self):
+        self.aendere(PF25_ZAHLEN, "antworten = 180\n", "antworten = 180\nantworten = 999\n")
+        self.meldet("Schlüssel doppelt", "antworten")
+
+    def test_fallquelle_doppelter_schluessel_gleicher_wert(self):
+        self.aendere(PF25_ZAHLEN, "antworten = 180\n", "antworten = 180\nantworten = 180\n")
+        self.meldet("Schlüssel doppelt", "antworten")
+
+    def test_u1_quelle_doppelter_schluessel_unveraendert(self):
+        # U1-Quellen behalten ihr Verhalten (der letzte Wert gewinnt); dieser PR aendert U1 nicht.
+        self.aendere(pruefen.ERGEBNISSE / "auswertung.txt", "runden = 18\n", "runden = 99\nrunden = 18\n")
+        self.assertEqual(self.fehler(), [])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

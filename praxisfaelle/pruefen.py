@@ -117,12 +117,17 @@ def befehl_vorhanden(inhalt):
     return any(z.strip() and not z.strip().startswith("#") for z in inhalt.splitlines())
 
 
-def schluesselwerte(pfad):
+def schluesselwerte(pfad, eindeutig=False):
+    """Werte `schluessel = wert` einer Datei. Mit eindeutig=True ist ein doppelter Schluessel ein
+    Fehler (ValueError), auch bei gleichem Wert; sonst gewinnt der letzte (Verhalten der U1-Quellen)."""
     werte = {}
     for zeile in pfad.read_text(encoding="utf-8").splitlines():
         if " = " in zeile and not zeile.startswith("#"):
             k, _, v = zeile.partition(" = ")
-            werte[k.strip()] = v.strip()
+            k = k.strip()
+            if eindeutig and k in werte:
+                raise ValueError(f"Schlüssel doppelt in ./{pfad.name}: {k}")
+            werte[k] = v.strip()
     return werte
 
 
@@ -136,9 +141,15 @@ def quellwert(repo, angabe, fallordner=None):
         if fallordner is None or not re.fullmatch(r"\./[a-z0-9-]+\.txt", datei):
             raise ValueError(f"Quelle im Fallordner nicht zulässig: {datei}")
         pfad = fallordner / datei[2:]
+        # Die Datei muss physisch im Fallordner liegen: kein Symlink, auch der aufgeloeste Pfad
+        # liegt direkt im aufgeloesten Fallordner (fail-closed).
+        if pfad.is_symlink():
+            raise ValueError(f"Quelle im Fallordner ist ein Symlink: {datei}")
         if not pfad.is_file():
             raise ValueError(f"Quelldatei fehlt: {datei}")
-        werte = schluesselwerte(pfad)
+        if pfad.resolve().parent != fallordner.resolve():
+            raise ValueError(f"Quelle liegt nicht im Fallordner: {datei}")
+        werte = schluesselwerte(pfad, eindeutig=True)
         if rest not in werte:
             raise ValueError(f"Schlüssel fehlt in {datei}: {rest}")
         return werte[rest]

@@ -6,6 +6,7 @@ Added
   synthetisches Mini-Beispiel mit vier erfundenen Antworten stellt den Mechanismus nach:
   vorher rot, nachher grün, zwei Mutanten rot.
 - **Fallkarten-Prüfung:** `praxisfaelle/pruefen.py` gleicht Zahlen auch gegen eine Datei
-  `./<name>.txt` im Ordner der Fallkarte ab. Erlaubt ist nur eine Datei direkt im Fallordner;
-  der Wert wird genau verglichen, ein Dezimalkomma gilt dabei als Punkt. Tests in
-  `test_pruefen.py` prüfen das, mit Rot-Beweis.
+  `./<name>.txt` im Ordner der Fallkarte ab. Erlaubt ist nur eine Datei, die physisch direkt im
+  Fallordner liegt; ein Symlink wird abgelehnt, ebenso ein doppelter Schlüssel. Der Wert wird
+  genau verglichen, ein Dezimalkomma gilt dabei als Punkt. Tests in `test_pruefen.py` prüfen das,
+  mit Rot-Beweis. Die Nachstellung von PF-25 läuft im CI-Job „Praxisfälle“ unter Linux.

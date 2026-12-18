@@ -24,8 +24,9 @@ Verhalten.
 
 ## Zahlen
 
-Jede Zahl der Fallkarte steht in dieser Tabelle. `python3 praxisfaelle/pruefen.py` gleicht jede
-Zeile mit [`zahlen.txt`](zahlen.txt) ab. Die Datei enthält nur Summen, Anteile und κ, keine
+Jede Zahl der Studie in dieser Fallkarte steht in dieser Tabelle. Ausgenommen sind die erfundenen
+Zahlen der Nachstellung im Rot-Beweis; sie prüft `nachstellen.sh`. `python3 praxisfaelle/pruefen.py`
+gleicht jede Zeile mit [`zahlen.txt`](zahlen.txt) ab. Die Datei enthält nur Summen, Anteile und κ, keine
 Aufgaben, keine Antworten und keine Kodierung einzelner Antworten.
 
 | Zahl | Wert | Quelle |
@@ -118,7 +119,8 @@ keine Anweisung an das Modell):
    Zweitbewertung geprüft.
 3. Fragen, Regeln und Entscheidungsregel werden vor dem Kodieren eingefroren.
 
-Bessere Muster sind nicht das Gegenmittel; die korrigierten Muster oben fielen ebenso durch.
+Die hier untersuchten korrigierten Muster waren kein Gegenmittel: Auch sie wichen deutlich von der
+Handkodierung ab (siehe „Wirkung“). Ob andere Muster besser messen, hat dieser Fall nicht geprüft.
 
 ## Rot-Beweis
 Das Skript stellt den Mechanismus an vier erfundenen Antworten nach. Die Aufgabe: Für einen
@@ -142,9 +144,10 @@ praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh
 ```
 
 ## Grenzen
-- **Keine Aussage, ob die Regel wirkt.** Beide Varianten verhielten sich in diesem Testsatz fast
-  durchweg richtig (Deckeneffekt bei 3,2 %). Ein Effekt der Regel kann darunter nicht sichtbar
-  werden.
+- **Keine Aussage, ob die Regel wirkt.** Handkodiert lag der Anteil falschen Verhaltens in diesem
+  Lauf in beiden Varianten bei 3,2 % (Deckeneffekt). Auf diesem niedrigen Niveau war ein
+  Unterschied durch die Regel nicht messbar. Ob er bei einem höheren Fehlerniveau sichtbar würde,
+  zeigt der Fall nicht.
 - **Die Ursache des Deckeneffekts ist eine Annahme.** Wahrscheinlich ist es eine Formatzeile, die
   beiden Varianten Rückfrage und Korrektur als Antwortform anbot. Ein Lauf ohne sie fehlt.
 - **Claude kodiert Claude.** Die Antworten stammen von einem Claude-Modell, kodiert haben sie
