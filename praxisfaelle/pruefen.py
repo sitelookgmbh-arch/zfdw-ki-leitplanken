@@ -12,8 +12,8 @@ Geprueft wird je Fallkarte praxisfaelle/pf-NN-<kurzname>/README.md:
   - die Fallkarte steht in der Uebersicht praxisfaelle/README.md;
   - Zahlentabellen (jede Tabelle mit Spalte "Quelle"): jede Zeile hat eine Quelle
     `datei: schluessel`, und ihr Wert stimmt mit der Quelle unter
-    untersuchungen/u1-guard-haertung/ergebnisse/ ueberein; was sich nicht auswerten laesst, ist
-    eine Abweichung;
+    untersuchungen/u1-guard-haertung/ergebnisse/ oder im Fallordner ueberein; was sich nicht
+    auswerten laesst, ist eine Abweichung;
   - keine absoluten Woerter (Wortgrenzen, ausser in Zitaten „…“ und in Code), auch in README und
     VORLAGE.
 
@@ -21,6 +21,9 @@ Quellenangaben:
   auswertung.txt: <schluessel>              Wert der Zeile "<schluessel> = <wert>"
   auswertung.txt: anzahl(<schluessel>)      Zahl der durch Leerzeichen getrennten Eintraege
   mutantenkurve.txt: <punkt>: <spalte>[+<spalte>]   Summe der Spalten in der Zeile <punkt>
+  ./<name>.txt: <schluessel>                 Wert der Zeile "<schluessel> = <wert>" in einer Datei
+                                             im Ordner der Fallkarte (aggregierte Zahlen); der
+                                             Wert der Fallkarte darf ein Dezimalkomma tragen
 
 Aufruf:  python3 praxisfaelle/pruefen.py [REPO]     Standard: Repo dieser Datei
 Exit 0 = alles stimmt, 1 = Abweichung (Liste auf stdout). Nur Standardbibliothek.
@@ -114,19 +117,47 @@ def befehl_vorhanden(inhalt):
     return any(z.strip() and not z.strip().startswith("#") for z in inhalt.splitlines())
 
 
-def quellwert(repo, angabe):
-    """Wert einer Quellenangabe als int; ValueError mit Grund, wenn nicht aufloesbar."""
+def schluesselwerte(pfad, eindeutig=False):
+    """Werte `schluessel = wert` einer Datei. Mit eindeutig=True ist ein doppelter Schluessel ein
+    Fehler (ValueError), auch bei gleichem Wert; sonst gewinnt der letzte (Verhalten der U1-Quellen)."""
+    werte = {}
+    for zeile in pfad.read_text(encoding="utf-8").splitlines():
+        if " = " in zeile and not zeile.startswith("#"):
+            k, _, v = zeile.partition(" = ")
+            k = k.strip()
+            if eindeutig and k in werte:
+                raise ValueError(f"Schlüssel doppelt in ./{pfad.name}: {k}")
+            werte[k] = v.strip()
+    return werte
+
+
+def quellwert(repo, angabe, fallordner=None):
+    """Wert einer Quellenangabe (int fuer U1, Text fuer den Fallordner); ValueError mit Grund,
+    wenn nicht aufloesbar."""
     datei, _, rest = angabe.partition(":")
     datei, rest = datei.strip(), rest.strip()
+    if datei.startswith("./"):
+        # Nur eine Datei direkt im Ordner der Fallkarte, kein Unterordner, kein "..".
+        if fallordner is None or not re.fullmatch(r"\./[a-z0-9-]+\.txt", datei):
+            raise ValueError(f"Quelle im Fallordner nicht zulässig: {datei}")
+        pfad = fallordner / datei[2:]
+        # Die Datei muss physisch im Fallordner liegen: kein Symlink, auch der aufgeloeste Pfad
+        # liegt direkt im aufgeloesten Fallordner (fail-closed).
+        if pfad.is_symlink():
+            raise ValueError(f"Quelle im Fallordner ist ein Symlink: {datei}")
+        if not pfad.is_file():
+            raise ValueError(f"Quelldatei fehlt: {datei}")
+        if pfad.resolve().parent != fallordner.resolve():
+            raise ValueError(f"Quelle liegt nicht im Fallordner: {datei}")
+        werte = schluesselwerte(pfad, eindeutig=True)
+        if rest not in werte:
+            raise ValueError(f"Schlüssel fehlt in {datei}: {rest}")
+        return werte[rest]
     pfad = repo / ERGEBNISSE / datei
     if not pfad.is_file():
         raise ValueError(f"Quelldatei fehlt: {ERGEBNISSE / datei}")
     if datei == "auswertung.txt":
-        werte = {}
-        for zeile in pfad.read_text(encoding="utf-8").splitlines():
-            if " = " in zeile and not zeile.startswith("#"):
-                k, _, v = zeile.partition(" = ")
-                werte[k.strip()] = v.strip()
+        werte = schluesselwerte(pfad)
         m = re.fullmatch(r"anzahl\((.+)\)", rest)
         schluessel = m.group(1) if m else rest
         if schluessel not in werte:
@@ -252,11 +283,12 @@ def pruefe_fallkarte(repo, karte, uebersicht):
                 f.append(f"{name}: {bez}: Quelle nicht auswertbar („{z[q]}“, erwartet `datei: schluessel`)")
                 continue
             try:
-                soll = quellwert(repo, mq.group(1))
+                soll = quellwert(repo, mq.group(1), karte.parent)
             except ValueError as e:
                 f.append(f"{name}: {bez}: {e}")
                 continue
-            if z[w] != str(soll):
+            ist = z[w].replace(",", ".") if isinstance(soll, str) else z[w]
+            if ist != str(soll):
                 f.append(f"{name}: {bez}: Fallkarte {z[w]}, Quelle {soll} ({mq.group(1)})")
     f += woerter(name, text)
     return f

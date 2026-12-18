@@ -160,5 +160,10 @@ jobs:
       - name: PF-05 nachstellen
         run: praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh
 
+      # Exit 0 nur, wenn vorher rot (2 von 4), nachher gruen (4 von 4) und beide Mutanten rot
+      # (je 3 von 4) sind; ein Fehler beim Aufbau bricht mit Exit != 0 ab.
+      - name: PF-25 nachstellen
+        run: praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh
+
       - name: Keine Spuren des internen Betriebs (T3)
         run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py praxisfaelle

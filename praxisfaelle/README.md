@@ -14,6 +14,7 @@ Mini-Repo neu erzeugt. Ein Befehl reproduziert den Rot-Beweis.
 |---|---|---|---|---|---|
 | [PF-01](pf-01-sperre-nach-wortlaut/README.md) | Eine Sperre, die Befehle nach Wortlaut prüft, wird über gleichwertige Schreibweisen umgangen; erst eine Positivliste der Befehlsformen schloss diese Klassen. | K1 | 04, 05 | U1 | `hooks/tests/rot-beweis.sh` |
 | [PF-05](pf-05-seite-verspricht-mehr-als-repo/README.md) | Eine Beschreibung, die mehr Schutz verspricht, als geprüft ist, fällt erst auf, wenn ein Check jede Aussage einem laufenden Test zuordnet. | K9 | 05 | – | `praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh` |
+| [PF-25](pf-25-muster-messen-nicht-das-verhalten/README.md) | Eine Bewertung über Textmuster schrieb einer Arbeitsregel eine Wirkung zu, die eine verblindete Handkodierung derselben Antworten nicht zeigt; ein Messinstrument gehört vor jeder Wirkungsaussage an handkodierten Antworten geprüft. | K3 | 05 | – | `praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh` |
 
 Die Auswahl ist nicht repräsentativ: Gefunden wurde, was unsere Prüfkette sucht. Die Fälle sind
 Beispiele, keine Statistik.
@@ -42,6 +43,7 @@ als Fehlannahme formuliert, damit sie eine prüfbare Frage trägt.
 python3 praxisfaelle/pruefen.py                                      # Pflichtfelder, Zahlen, Wörter
 python3 praxisfaelle/test_pruefen.py                                 # Rot-Beweis der Prüfung
 praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh     # PF-05: rot, grün, Mutanten
+praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh  # PF-25: rot, grün, Mutanten
 hooks/tests/rot-beweis.sh                                            # PF-01: Rot-Beweis des Guards (U1)
 werkzeuge/herkunft-check.sh praxisfaelle                             # lokal, mit beiden Begriffslisten
 ```
