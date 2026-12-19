@@ -60,6 +60,8 @@ Regeln:
 
 - Schreiben außerhalb dieser Liste ⇒ **anhalten** und `außerhalb des Write-Scope` melden.
   Nicht stillschweigend erweitern; die Erweiterung ist eine Änderung dieser Datei.
+- Prüfungen, die den Inhalt einer Datei festhalten (Test auf Wortlaut, Prüfsumme, dokumentierter
+  Befehl), stehen mit in dieser Liste. Vor dem Festlegen im Testverzeichnis nach der Datei suchen.
 - Dateien mit genau einem Schreiber und nie parallel: `VERSION`, `CHANGELOG.md`,
   Anweisungsdateien, Konfiguration der Auslieferung, diese Plan-Dateien.
 - Steht in der Spalte **Guard** ein Hook, ist die Grenze deterministisch durchgesetzt.

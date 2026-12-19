@@ -6,9 +6,11 @@
 
 ## Das Problem
 
-Ein KI-Assistent hat kein Gedächtnis über die Sitzung hinaus. Was nur im Chat-Verlauf steht, ist
-nach `/clear`, nach einem Kontext-Kompakt oder am nächsten Morgen weg. Zurück bleibt der Code — und
-der sagt nicht, was **nicht** dazugehören sollte.
+Der Chat-Verlauf eines KI-Assistenten überlebt einen Neustart nicht verlässlich. Was nur dort steht,
+ist nach `/clear`, nach einem Kontext-Kompakt oder am nächsten Morgen weg oder nur noch verkürzt da.
+Manche Werkzeuge führen inzwischen ein eigenes Gedächtnis über Sitzungen hinweg. Den Plan ersetzt es
+nicht: Es liegt nicht im Repo, ist nicht versioniert, und andere können es nicht prüfen. Zurück
+bleibt der Code — und der sagt nicht, was **nicht** dazugehören sollte.
 
 Menschen haben dasselbe Problem, nur langsamer. Deshalb fällt es lange nicht auf.
 
@@ -62,6 +64,15 @@ Der Sprint listet auf, was er anfassen darf. Wer außerhalb schreiben will, **h�
 - Zwei Sprints laufen nur gleichzeitig, wenn ihre Write-Scopes **disjunkt** sind. Sonst nacheinander.
 - Bei parallelen Agenten auf überlappenden Dateien: getrennte Arbeitskopien (`git worktree`), nicht
   Hoffnung.
+
+**Zum Scope einer Datei gehören die Prüfungen, die ihren Inhalt festhalten:** ein Test auf einen
+Wortlaut, eine Prüfsumme oder einen dokumentierten Befehl. Vor dem Festlegen wird deshalb im
+Testverzeichnis nach der Datei gesucht. Fehlt eine solche Prüfung im Scope, ist die Arbeit fertig,
+kann aber nicht grün werden, und der Ausführende muss zurückgeben.
+
+**`BLOCKED (scope)` ist zuerst ein Befund am Plan.** Bei dieser Rückgabe wird zuerst geprüft, ob der
+Plan die Ursache ist, und erst danach die Ausführung. Die Ursache wird festgehalten; wiederholt sie
+sich, geht sie in die [12 — Lernschleife](12_Lernschleife.md).
 
 Der Write-Scope ist der Grund, warum diese Methode mit mehreren Agenten überhaupt funktioniert. Ohne
 ihn ist Parallelität ein Merge-Konflikt mit Anlauf.
@@ -130,6 +141,23 @@ eigentlich ging, und der Kontext füllt sich mit Text, den niemand liest — gen
 [03 — Kontext-Budget](03_Kontext-Budget.md). Der Gesamtzustand gehört in die laufende
 Dokumentation; die Sprint-Datei ist die Differenz dorthin, mit Datum und Namen.
 
+### 9. Vor mehr Parallelität messen, wo die Zeit liegt
+
+Ein weiterer Agent verkürzt nur die Zeit, in der gearbeitet wird. Ob dort der Engpass liegt, zeigt
+erst die Messung. Die Durchlaufzeit je Auftrag wird deshalb in Phasen getrennt: **Warten bis zum
+Start, Bearbeiten, Prüfen, Warten auf Freigabe.** Je Phase werden der Median und die Anzahl messbarer
+Fälle ausgewiesen. Was nicht messbar ist, bleibt unbekannt und ist nie null. Die übrigen Messregeln
+stehen in [03 — Kontext-Budget](03_Kontext-Budget.md) unter „Kontext an Übergaben begrenzen“.
+
+Liegt die Zeit im Warten auf Freigabe, auf Klärung oder auf einen startbereiten Auftrag, hilft ein
+weiterer Agent nicht. Dann helfen ein Vorrat an startbereiten Aufträgen, ein anderer Zuschnitt oder
+feste Freigabezeiten. Nur wenn Aufträge auf einen freien Agenten warten, kann mehr Parallelität das
+Warten verkürzen.
+
+**Grenze:** Kleinere Aufträge verkürzen die Bearbeitung ebenfalls. Ein Vorher-Nachher-Vergleich
+belegt deshalb allein keine Ursache. Die Phasentrennung beruht auf Erfahrung im Betrieb, nicht auf
+einer Studie.
+
 ## Was stattdessen oft versucht wird
 
 | Statt dessen … | … und das passiert |
@@ -148,11 +176,15 @@ Dokumentation; die Sprint-Datei ist die Differenz dorthin, mit Datum und Namen.
 - [ ] `git diff --name-only main...HEAD` gegen die Write-Scope-Tabelle gehalten: keine Datei im Diff,
       die dort nicht steht. Handarbeit, zehn Sekunden — ein Skript dafür ist mehr Wartungslast als
       Ertrag.
+- [ ] Für jede Datei im Write-Scope wurde im Testverzeichnis nach Prüfungen gesucht, die ihren
+      Inhalt festhalten; gefundene stehen mit im Scope.
 - [ ] Jedes Akzeptanzkriterium ist abgehakt **oder** im `## Ergebnis` als bewusst offen benannt.
 - [ ] Jeder ausgelassene Schritt hat eine Zeile in der Abweichungstabelle.
 - [ ] `## Ergebnis` ist gefüllt, **bevor** `status: abgeschlossen` gesetzt wird.
 - [ ] Die Sprint-Datei beschreibt die **Änderung** — nicht noch einmal den Gesamtzustand.
 - [ ] `VERSION` wurde außerhalb des Release-Sprints nicht angefasst.
+- [ ] Vor mehr Parallelität liegen je Phase Median und Anzahl messbarer Fälle vor; nicht Messbares
+      ist als unbekannt ausgewiesen.
 
 ## Verwandt
 
