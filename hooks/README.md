@@ -339,7 +339,11 @@ schützt er gar nichts mehr.
   vorhandenen, wörtlichen Verzeichnis als eigener Aufruf).
 - **Expansionen ohne sichtbares `add`/`commit`** (`echo "$HOME"`, `x=$(git rev-parse HEAD)`)
   misst er breit mit `-A` im Repo aus `cwd`. Liegt `cwd` außerhalb eines Repos, blockt er
-  deshalb auch solche Befehle mit Exit 2 und einer Begründung auf stderr.
+  deshalb auch solche Befehle mit Exit 2 und einer Begründung auf stderr. Ein `$` oder
+  Backtick in einfachen Anführungszeichen zählt nicht als Expansion (`grep 'TODO$'`), es sei
+  denn, die Zeile enthält `"` oder `\'`. Dort kann ein `'` selbst wörtlich sein
+  (`echo "'"`), und ohne Parser ist nicht sicher, wo einfache Anführungszeichen beginnen;
+  dann zählt jedes `$`.
 - **Grenzen, nicht erkennbar:**
   - Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden (`GIT_DIR`,
     `GIT_WORK_TREE` …), und ein früheres `cd`.

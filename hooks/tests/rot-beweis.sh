@@ -161,8 +161,8 @@ mutante "blockt alles" 'NR==2{print "exit 2"} {print}'
 mutante "ohne jq still durchlassen" '/jq --version/{f=1} f && /exit 2/{sub(/exit 2/,"exit 0"); f=0} {print}'
 # 4. git commit -a wird nicht mehr als Stage-Befehl erkannt (frueherer Stand).
 mutante "commit -a nicht erkannt" '{sub(/^            a\) alle=1 ;;/, "            a) ;;")} {print}'
-# 5. Schaetzen statt messen: --dry-run faellt weg, Rueckfall auf git status.
-mutante "schaetzt mit git status" '{gsub(/roh=\$\(git -C "\$wurzel" add -(u|A) --dry-run[^)]*\); rc=\$\?/, "roh=; rc=1")} {print}'
+# 5. Die breite Messung faellt aus: Jeder breite Trockenlauf gilt als gescheitert.
+mutante "breite Messung faellt aus" '{gsub(/roh=\$\(git -C "\$wurzel" add -(u|A) --dry-run[^)]*\); rc=\$\?/, "roh=; rc=1")} {print}'
 # 6. Pre-commit-Modus sieht den Index nicht (liest eine leere Kandidatenliste).
 mutante "--staged sieht den Index nicht" '{sub(/git diff --cached --name-only -z --diff-filter=ACMRTUXB/, "true")} {print}'
 # 6a. Fixrunde 8, R-H2: --staged ohne T (Typwechsel Symlink -> Datei faellt heraus).
@@ -249,6 +249,11 @@ mutante "Expansion uebersehen" '/case "\$ohne_einfache" in .*expansion=1/{next} 
 mutante "breite Messung ignoriert cwd" '/^cd "\$befehl_ort" \|\|/{print ":"; next} {print}'
 # 28. -f bei der breiten Messung vergessen: git add -f . nimmt eine ignorierte .env auf.
 mutante "-f breit nicht gemessen" '{sub(/add -A --dry-run \$\{mess_optionen\[@\]\+"\$\{mess_optionen\[@\]\}"\}/, "add -A --dry-run")} {print}'
+# 29. Einfache Anfuehrungszeichen werden immer gestrichen, auch neben " und \
+#     (ein woertliches ' verdeckt dann eine Expansion).
+mutante "' immer gestrichen" '/Quote-Zweifel$/ {next} {print}' 'in doppelten Quotes verdeckt nichts'
+# 30. Ein Zeilenumbruch am Ende eines Pfads in einfachen Quotes geht durch.
+mutante "Zeilenumbruch im Pfad zugelassen" '/Zeilenumbruch im Pfad$/ {next} {print}' 'Zeilenumbruch am Ende'
 
 # Blockcodes allein reichen nicht: Ohne Begruendung ist die Sperre stumm.
 mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorhandenes Verzeichnis\.|Wechsel nach cwd gescheitert; Befehl nicht messbar\.|Repo aus cwd nicht bestimmbar; Befehl nicht messbar\.)" >&2; /, "")} {print}'

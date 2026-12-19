@@ -22,9 +22,10 @@
 # ein Assistent; er kann umformulieren. Jede Erweiterung eines Shell-Parsers
 # oeffnet dagegen neue Luecken.
 #
-# Einbindung (.claude/settings.json):
-#   "hooks": { "PreToolUse": [ { "matcher": "Bash",
-#     "hooks": [ { "type": "command", "command": ".claude/hooks/guard-geschuetzte-daten.sh" } ] } ] }
+# Einbindung (.claude/settings.json, wie hooks/settings.json.vorlage; $CLAUDE_PROJECT_DIR ist
+# die Projektwurzel, so wird der Hook auch aus einem Unterverzeichnis gefunden):
+#   "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command",
+#     "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-geschuetzte-daten.sh" } ] } ] }
 #
 # Codex liefert dasselbe Eingabeformat (tool_input.command, Exit 2 blockt):
 #   .codex/hooks.json — siehe hooks/codex-hooks.json.vorlage
@@ -54,6 +55,7 @@ VORGABE_MUSTER=(
   '*secrets*'
   '*credentials*'
   '.herkunft-begriffe'
+  '.herkunft-begriffe-infrastruktur'
   'shared/data/*'
   'seed/real/*'
 )
@@ -227,6 +229,10 @@ zeile="${befehl//\\$'\n'/}"
 lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z')
 # Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
 ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g")
+# Das gilt nur, wenn die Zeile weder " noch \' enthaelt: Dort kann ein ' selbst woertlich
+# sein ("'" oder \'), und das Streichen bis zum naechsten ' verdeckte eine Expansion
+# dazwischen. Im Zweifel bleibt die Zeile ganz (fail-closed), kein Quoting-Parser.
+case "$zeile" in *\"* | *\\\'*) ohne_einfache="$zeile" ;; esac   # Quote-Zweifel
 expansion=0
 case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
@@ -452,6 +458,8 @@ pfad_zeichen_ok() {
     "'"*"'")
       innen="${r:1:$((${#r} - 2))}"
       case "$innen" in *"'"*) return 1 ;; esac
+      # Zeilenumbruch im Pfad: $(…) unten verliert ihn am Ende, deshalb hier sperren.
+      case "$innen" in *$'\n'*) return 1 ;; esac   # Zeilenumbruch im Pfad
       [ -z "$(printf '%s' "$innen" | LC_ALL=C tr -d ' -~')" ] ;;
     '' | *[!$PFAD_ZEICHEN]*) return 1 ;;
     *) return 0 ;;

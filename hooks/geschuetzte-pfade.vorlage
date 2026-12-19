@@ -17,6 +17,7 @@ id_rsa*
 *secrets*
 *credentials*
 .herkunft-begriffe
+.herkunft-begriffe-infrastruktur
 
 # Projektspezifisch ergaenzen, z. B.:
 # shared/data/*
