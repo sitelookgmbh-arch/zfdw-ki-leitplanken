@@ -55,7 +55,10 @@ und danach schützt er gar nichts mehr. Zur Testsuite gehören deshalb ausdrück
 
 **Der Guard braucht Tests.** Er ist die Komponente, die im Ernstfall als einzige zwischen Fehler und
 Schaden steht, und er wird nie im Alltag ausgelöst — also merkt niemand, wenn er kaputtgeht. Nach
-jeder Änderung an den Schutzmustern die Suite laufen lassen.
+jeder Änderung am Guard oder an den Vorlagen die Suite laufen lassen. Sie prüft die Guard-Logik und
+die mitgelieferten Muster, nicht die eigenen Muster eines Projekts: Für ein eigenes Muster eine
+Probedatei anlegen, `git add` am Guard prüfen und die Pfadregel in `.gitleaks.toml` nachziehen —
+siehe [hooks/README.md](../hooks/README.md#warum-es-tests-gibt).
 
 **Grün beweist erst etwas, wenn Rot möglich ist.** Eine Testsuite, die nur gegen den heilen Guard
 läuft, zeigt nicht, dass sie einen kaputten bemerken würde. Den Nachweis liefert ein Rot-Beweis:

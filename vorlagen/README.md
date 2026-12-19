@@ -23,6 +23,7 @@ Ein leerer `docs/plan/` ist kein Mangel. Ein Vorhaben ohne Plan schon.
 ## Lebenszyklus einer Sprint-Datei
 
 `geplant` → `laufend` → `pruefung` → `abgeschlossen`
-(oder `blocked` — mit einer Zeile, **worauf** gewartet wird).
+(oder `blockiert` — mit einer Zeile, **worauf** gewartet wird).
 
-Beim Abschluss: `## Ergebnis` füllen, Changelog-Notiz übertragen, **dann erst** `status: abgeschlossen`.
+Beim Abschluss: `## Ergebnis` füllen, Changelog-Notiz nach dem Verfahren des Projekts übertragen
+(`CHANGELOG.md` oder Fragment), **dann erst** `status: abgeschlossen`.

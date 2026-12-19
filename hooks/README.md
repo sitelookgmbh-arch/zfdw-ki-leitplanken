@@ -63,6 +63,7 @@ Dann die Schutzmuster auf das Projekt setzen — **das ist der Schritt, der zäh
 decken Secrets ab, nicht deine Kundendaten.
 
 Danach die Suite laufen lassen: `hooks/tests/test-guard.sh` — und nach Änderungen an der Suite selbst `hooks/tests/rot-beweis.sh`.
+Der Rot-Beweis läuft nur im vollständigen Klon dieses Repos, nicht im eigenen Projekt.
 In diesem Repo laufen beide zusätzlich bei jedem PR und jedem Push auf `main` unter Linux
 (`.github/workflows/tests.yml`). Schicht 2 und 3 prüfen hier `hooks/tests/test-werkzeuge.sh` und
 `hooks/tests/rot-beweis-scanner.sh` im Workflow `.github/workflows/secret-scan.yml` (Job
@@ -84,7 +85,9 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   harmlosem Inhalt fällt ihnen nicht auf (Probe). Deshalb spiegelt `.gitleaks.toml` die Muster aus
   `geschuetzte-pfade` als Pfadregeln. Sie werden nicht gelesen, sondern gespiegelt: Wer die Muster
   ändert, ändert beide Dateien. Der Abgleichtest (`tests/test-werkzeuge.sh`, Teil A) prüft für jedes
-  Muster und für Grenzfälle, dass Guard und gitleaks dieselben Pfade treffen.
+  Muster und für Grenzfälle, dass Guard und gitleaks dieselben Pfade treffen. Er prüft die
+  mitgelieferten Muster, nicht die eigenen eines Projekts; dafür gibt es die Probe unter
+  [Warum es Tests gibt](#warum-es-tests-gibt).
 - **Fail-closed:** Fehlt gitleaks, blockiert der pre-commit (wie der Guard ohne `jq`). Der einzige
   Ausweg ist ausdrücklich: `LEITPLANKEN_SCANNER=optional`; jeder andere Wert lockert nichts.
 - **Grün heißt geprüft — soweit die Proben reichen:** Vor jedem Scan muss ein zur Laufzeit
@@ -149,7 +152,9 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
   Laufzeit. Merge-Commits gehen mit ihrem Diff ein (`-m`), sodass ein Token, der erst bei der
   Auflösung entsteht, auffällt (C7). Die Zahl der gescannten Commits muss der Zahl aus
   `git rev-list --count` für den Bereich entsprechen, sonst ist der Check rot (C7, Zählprüfung).
-- **Scanner austauschbar:** Der Aufruf steht in genau einer Funktion der Vorlage. gitleaks ist laut
+- **Scanner austauschbar:** Die Aufrufe stehen in der pre-commit-Vorlage in zwei Funktionen
+  (`scanner_staged`, `kanarie`), dazu die Prüfung, ob gitleaks vorhanden ist; `ci-secret-scan.sh`
+  ruft den Scanner an drei Stellen auf. gitleaks ist laut
   README „feature complete“ und bekommt nur noch Sicherheits-Patches; Betterleaks (vom selben Team)
   hat ein eigenes Konfigurationsformat, eine Umstellung braucht eine eigene Prüfung.
 - **Kein gitleaks-action:** Deren Lizenz ist seit v2 eine EULA, die Änderung und Weitergabe
@@ -167,8 +172,21 @@ der Selbsttest im CI-Job und die verlinkte GitHub-Doku.
 ## Warum es Tests gibt
 
 Der Guard ist die Komponente, die im Ernstfall als einzige zwischen Fehler und Schaden steht — und
-er löst im Alltag nie aus. Wenn er kaputtgeht, merkt es niemand. Nach jeder Änderung an den
-Schutzmustern: Suite laufen lassen.
+er löst im Alltag nie aus. Wenn er kaputtgeht, merkt es niemand. Nach jeder Änderung am Guard oder
+an den Vorlagen: Suite laufen lassen.
+
+Die Suite prüft die Guard-Logik und die mitgelieferten Muster, nicht die eigenen Muster eines
+Projekts. Für ein eigenes Muster eine Probedatei anlegen, die es treffen soll, und `git add` am
+Guard prüfen (Pfad je nach Einbau: `.claude/hooks/`, `.codex/hooks/` oder `.githooks/`):
+
+```bash
+touch kunden-probe.csv   # Name passend zum eigenen Muster
+printf '{"tool_input":{"command":"git add kunden-probe.csv"},"cwd":"%s"}' "$PWD" \
+  | .claude/hooks/guard-geschuetzte-daten.sh; echo "Exit $?"   # erwartet: Exit 2
+rm kunden-probe.csv
+```
+
+Danach dieselbe Pfadregel in `.gitleaks.toml` nachziehen.
 
 Die Suite enthält bewusst **Nicht-Treffer**. Ein Guard mit Fehlalarmen wird umgangen, und danach
 schützt er gar nichts mehr.

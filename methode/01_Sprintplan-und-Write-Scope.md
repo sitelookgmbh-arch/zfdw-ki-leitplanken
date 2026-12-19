@@ -62,8 +62,8 @@ Der Sprint listet auf, was er anfassen darf. Wer außerhalb schreiben will, **h�
 
 - Heiße Dateien haben pro Sprint **einen** Schreiber und werden nie parallel bearbeitet.
 - Zwei Sprints laufen nur gleichzeitig, wenn ihre Write-Scopes **disjunkt** sind. Sonst nacheinander.
-- Bei parallelen Agenten auf überlappenden Dateien: getrennte Arbeitskopien (`git worktree`), nicht
-  Hoffnung.
+- Parallele Agenten im selben Repo arbeiten in getrennten Arbeitskopien (`git worktree`), und das
+  nur bei disjunktem Write-Scope. Überschneiden sich die Scopes, bleibt es seriell.
 
 **Zum Scope einer Datei gehören die Prüfungen, die ihren Inhalt festhalten:** ein Test auf einen
 Wortlaut, eine Prüfsumme oder einen dokumentierten Befehl. Vor dem Festlegen wird deshalb im
