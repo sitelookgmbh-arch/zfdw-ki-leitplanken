@@ -143,7 +143,7 @@ Dokumentation; die Sprint-Datei ist die Differenz dorthin, mit Datum und Namen.
 
 ### 9. Vor mehr Parallelität messen, wo die Zeit liegt
 
-Ein weiterer Agent hilft nur, wenn Aufträge auf einen freien Agenten warten. Ob dort der Engpass liegt, zeigt
+Ein weiterer Agent hilft nur, wenn Aufträge auf einen freien Agenten warten. Ob das zutrifft, zeigt
 erst die Messung. Die Durchlaufzeit je Auftrag wird deshalb in Phasen getrennt: **Warten bis zum
 Start, Bearbeiten, Prüfen, Warten auf Freigabe.** Je Phase werden der Median und die Anzahl messbarer
 Fälle ausgewiesen. Was nicht messbar ist, bleibt unbekannt und ist nie null. Die übrigen Messregeln
@@ -151,8 +151,7 @@ stehen in [03 — Kontext-Budget](03_Kontext-Budget.md) unter „Kontext an Übe
 
 Liegt die Zeit im Warten auf Freigabe, auf Klärung oder auf einen startbereiten Auftrag, hilft ein
 weiterer Agent nicht. Dann helfen ein Vorrat an startbereiten Aufträgen, ein anderer Zuschnitt oder
-feste Freigabezeiten. Nur wenn Aufträge auf einen freien Agenten warten, kann mehr Parallelität das
-Warten verkürzen.
+feste Freigabezeiten.
 
 **Grenze:** Kleinere Aufträge verkürzen die Bearbeitung ebenfalls. Ein Vorher-Nachher-Vergleich
 belegt deshalb allein keine Ursache. Die Phasentrennung beruht auf Erfahrung im Betrieb, nicht auf
