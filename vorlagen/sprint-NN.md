@@ -155,6 +155,9 @@ Was dieser Abschnitt an dauerhaften Belegen hinterlässt:
 Die Zahl setzt der Release-Abschnitt, nicht dieser. Der Umfang darf sich unterwegs ändern;
 eine früh festgelegte Zielversion muss am Ende entweder verteidigt oder korrigiert werden.
 
+**Changelog-Notiz:** {{ein bis drei Zeilen aus Sicht der Nutzer — beim Abschluss nach dem
+Verfahren des Projekts übertragen}}
+
 ## 12. Ergebnis
 
 Beim Abschluss ausfüllen: was tatsächlich passiert ist, Abweichungen vom Plan, offene

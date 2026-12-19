@@ -11,7 +11,7 @@ Vorhaben: $ARGUMENTS
 
 1. **Erst verstehen.** Lies, was es zum Thema im Repo schon gibt: bestehende Pläne in `docs/plan/`,
    Entscheidungen in `docs/decisions/`, die Anweisungsdatei. Nenne, was du gelesen hast.
-   Ist ein Vorhaben bereits offen (`status:` ungleich `done`), frage nach, ob es fortgesetzt oder
+   Ist ein Vorhaben bereits offen (`status:` ungleich `abgeschlossen`), frage nach, ob es fortgesetzt oder
    ersetzt wird — lege keinen Parallelplan an.
 
 2. **Zuschnitt prüfen.** Ist das Vorhaben trivial — ein Commit, eine Zeile Beschreibung —, sage das
@@ -35,7 +35,7 @@ Vorhaben: $ARGUMENTS
    Aufteilung **verstecken** könnte. Fehler leben in den Nähten zwischen den Teilen — dort schaut
    sonst niemand hin. Wenn dir nichts einfällt, ist die Aufteilung wahrscheinlich zu grob.
 
-6. **Parallelität prüfen.** Nur Sprints mit disjunktem Write-Scope dürfen `schutzbedarf`/Write-Scope-Disjunktheit.
+6. **Parallelität prüfen.** Nur Sprints mit disjunktem Write-Scope dürfen parallel laufen.
    Überschneidung ⇒ seriell, ohne Diskussion.
 
 ## Ausgabe

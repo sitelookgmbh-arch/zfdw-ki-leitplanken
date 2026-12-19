@@ -1,9 +1,12 @@
 # zfdw-ki-leitplanken
 
 **Eine Arbeitsweise für Projekte, in denen ein KI-Assistent mitbaut.** Kein Framework, keine
-Installation — zwölf Methoden-Dokumente, fünf Vorlagen, vier Slash-Commands, zwei Hooks und ein
-Prüfskript, die man einzeln übernehmen kann. Einzige Voraussetzung: Der Guard braucht `bash`,
-`git` und **`jq`**; fehlt `jq`, blockt er (fail-closed) — siehe [hooks/README.md](hooks/README.md#grenzen).
+Installation — zwölf Methoden-Dokumente, fünf Vorlagen, vier Slash-Commands, zwei Hooks für den
+Assistenten, zwei git-Hooks, ein Prüfskript und ein Sammelskript für Changelog-Fragmente, die man
+einzeln übernehmen kann. Voraussetzungen je Schicht: Methoden und Vorlagen brauchen nichts. Der
+Guard braucht `bash`, `git` und **`jq`**; fehlt `jq`, blockt er (fail-closed) — siehe
+[hooks/README.md](hooks/README.md#grenzen). Der pre-commit-Hook braucht zusätzlich gitleaks, die
+CI-Prüfung zusätzlich Python ab 3.11.
 
 | | |
 |---|---|
@@ -65,7 +68,7 @@ methode/     die zwölf Dokumente — das Warum
 vorlagen/    PLAN.md, Sprint-Datei, Anweisungsdatei, Entscheidung — das Was
 commands/    /sprint-planen · /sprint-starten · /sprint-abschliessen · /review-aenderungen
 hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und Rot-Beweis
-werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug
+werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug; Sammelskript für Changelog-Fragmente
 untersuchungen/  Fallstudien mit Rohdaten und Messskripten: misst, ob die Methoden wirken (U1)
 praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05)
 ```
@@ -103,7 +106,6 @@ cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/h
 cp hooks/gitleaks.toml.vorlage .gitleaks.toml   # Scanner-Konfiguration für Schicht 2 und 3
 brew install gitleaks                            # ohne Scanner blockiert der pre-commit
 hooks/tests/test-guard.sh
-hooks/tests/rot-beweis.sh   # zeigt, dass die Suite einen kaputten Guard bemerkt
 ```
 
 Beide gehören zusammen. Der Werkzeug-Guard prüft den **Befehl** des Assistenten: Er blockt
@@ -194,8 +196,13 @@ ist (laut Codex-Doku); sonst ist der Guard dort schlicht nicht aktiv.
 Merges, die Git ohne Konflikt selbst abschließt:
 
 ```bash
+mkdir -p .githooks
+cp hooks/guard-geschuetzte-daten.sh .githooks/ && chmod +x .githooks/guard-geschuetzte-daten.sh
+cp hooks/geschuetzte-pfade.vorlage .geschuetzte-pfade
+cp hooks/gitleaks.toml.vorlage .gitleaks.toml
 cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
 cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
+brew install gitleaks   # ohne Scanner blockiert der pre-commit
 ```
 
 Der pre-commit-Hook prüft den Index statt eines Befehls (`guard-geschuetzte-daten.sh --staged`)

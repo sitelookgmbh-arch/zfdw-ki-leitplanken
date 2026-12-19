@@ -1,5 +1,5 @@
 ---
-description: Schließt einen Sprint ab — Akzeptanzkriterien prüfen, Ergebnis schreiben, Changelog-Notiz, Status auf done.
+description: Schließt einen Sprint ab — Akzeptanzkriterien prüfen, Ergebnis schreiben, Changelog-Notiz, Status auf abgeschlossen.
 ---
 
 Schließe den Sprint ab: $ARGUMENTS
@@ -22,8 +22,9 @@ Schließe den Sprint ab: $ARGUMENTS
    Folgepunkte. Ehrlich: „Kriterium 3 offen, weil …" ist ein brauchbarer Sprint-Abschluss, ein
    geschöntes „alles grün" nicht.
 
-5. **Changelog-Notiz** aus der Sprint-Datei nach `CHANGELOG.md` unter `[Unreleased]` übertragen —
-   nur, wenn du der festgelegte Changelog-Schreiber bist. Sonst melden, dass sie ansteht.
+5. **Changelog-Notiz** aus der Sprint-Datei (§11) nach dem Verfahren des Projekts übertragen:
+   in `CHANGELOG.md` unter `[Unreleased]` oder als Fragment — nur, wenn du der festgelegte
+   Changelog-Schreiber bist. Sonst melden, dass sie ansteht.
 
 6. **Versions-Relevanz** ist gesetzt (`keine | patch | minor | major`). `VERSION` bleibt unangetastet
    — die Zahl setzt der Release-Sprint.

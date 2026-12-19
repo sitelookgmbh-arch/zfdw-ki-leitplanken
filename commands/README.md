@@ -10,7 +10,7 @@ mkdir -p .claude/commands && cp commands/*.md .claude/commands/
 |---|---|
 | [`/sprint-planen`](sprint-planen.md) | Ein Vorhaben steht an, das größer ist als ein Commit. Legt `PLAN.md` und die Sprint-Dateien an — **schreibt keinen Produktivcode** |
 | [`/sprint-starten`](sprint-starten.md) | Vor der ersten Änderung eines Sprints: Preflight, Statuswechsel, Abweichungs-Eintrag |
-| [`/sprint-abschliessen`](sprint-abschliessen.md) | Am Ende: Kriterien belegen, Write-Scope gegenprüfen, Ergebnis schreiben, dann `done` |
+| [`/sprint-abschliessen`](sprint-abschliessen.md) | Am Ende: Kriterien belegen, Write-Scope gegenprüfen, Ergebnis schreiben, dann `abgeschlossen` |
 | [`/review-aenderungen`](review-aenderungen.md) | Diff prüfen — klassifiziert zuerst und skaliert den Aufwand, statt immer alles zu prüfen |
 
 ## Warum getrennte Commands statt eines großen
