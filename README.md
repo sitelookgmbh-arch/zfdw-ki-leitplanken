@@ -71,6 +71,7 @@ hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und
 werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug; Sammelskript für Changelog-Fragmente
 untersuchungen/  Fallstudien mit Rohdaten und Messskripten: misst, ob die Methoden wirken (U1)
 praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05)
+beispiele/   eine ausgefüllte Sprint-Datei, frei erfunden
 ```
 
 | Dokument | Beantwortet |
@@ -139,7 +140,8 @@ cp vorlagen/PLAN.md vorlagen/sprint-NN.md docs/plan/
 cp commands/*.md .claude/commands/
 ```
 
-Dann `/sprint-planen <dein Vorhaben>`.
+Dann `/sprint-planen <dein Vorhaben>`. Wie eine ausgefüllte Sprint-Datei am Ende eines Abschnitts
+aussieht, zeigt ein [frei erfundenes Beispiel](beispiele/sprint-04-raumbuchung-ueberschneidung.md).
 
 **4. Alles andere später.** Wer mit allen vier Schritten gleichzeitig anfängt, hört nach dem zweiten
 auf.
