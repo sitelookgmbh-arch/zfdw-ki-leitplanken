@@ -32,7 +32,8 @@ Ohne schriftlich fixierte Arbeitsetappe passiert regelmäßig dasselbe:
 
 Nicht-triviale Arbeit bekommt **vor** dem ersten Commit einen Plan: `docs/plan/PLAN.md` — das
 Vorhaben, die Sprint-Liste, die Reihenfolge — plus je Abschnitt eine `docs/plan/sprint-NN-<slug>.md`
-nach [`vorlagen/sprint-NN.md`](../vorlagen/sprint-NN.md).
+nach [`vorlagen/sprint-NN.md`](../vorlagen/sprint-NN.md). Ein ausgefülltes, frei erfundenes Beispiel
+steht in [`beispiele/sprint-04-raumbuchung-ueberschneidung.md`](../beispiele/sprint-04-raumbuchung-ueberschneidung.md).
 
 Trivial ist, was in einem Commit erledigt und in einer Zeile beschrieben ist: Tippfehler,
 Link-Korrektur, Versions-Bump. Dafür kein Sprint. Alles andere schon.
