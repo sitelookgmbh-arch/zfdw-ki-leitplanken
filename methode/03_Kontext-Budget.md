@@ -1,7 +1,8 @@
 # 03 — Kontext-Budget
 
-> **Kurz:** Die Anweisungsdatei wird bei jedem Turn vollständig geladen. Je länger sie wird, desto
-> weniger wirkt jede einzelne Regel darin. Kürze ist hier kein Stil, sondern Funktion.
+> **Kurz:** Die Anweisungsdatei steht in jeder Sitzung im Kontext, ob sie gerade gebraucht wird oder
+> nicht. Dass eine kürzere Datei die einzelnen Regeln wirksamer macht, ist nicht belegt. Knapp heißt
+> hier: Jeder Eintrag hat einen Anlass, steht an einer Stelle und wird gebraucht.
 
 ## Das Problem
 
@@ -9,26 +10,44 @@ Eine Anweisungsdatei (`CLAUDE.md`, `AGENTS.md`, wie auch immer das Werkzeug sie 
 Eigenschaften, die sich beißen:
 
 1. Sie ist **immer da** — das macht sie wertvoll für Regeln, die immer gelten.
-2. Sie ist **immer da** — das macht jede zusätzliche Zeile teuer, auch bei der Änderung, für die sie
-   irrelevant ist.
+2. Sie ist **immer da** — das macht jede zusätzliche Zeile teuer: Sie kostet Kontext, auch bei der
+   Änderung, für die sie irrelevant ist.
 
-Wer das zweite ignoriert, bekommt eine Datei, die alles enthält und nichts bewirkt. Der typische
-Verlauf: Ein Assistent macht einen Fehler → man ergänzt eine Regel → beim nächsten Fehler noch eine.
-Nach drei Monaten steht dort ein Handbuch, und der Assistent hält sich an weniger davon als am
-Anfang.
+Wer das zweite ignoriert, bekommt eine Datei, die alles enthält und die niemand mehr überblickt. Der
+typische Verlauf: Ein Assistent macht einen Fehler → man ergänzt eine Regel → beim nächsten Fehler
+noch eine. Nach drei Monaten steht dort ein Handbuch, in dem sich Regeln doppeln und widersprechen
+und bei dem niemand mehr weiß, welche noch einen Anlass hat. Das ist unsere Beobachtung aus wenigen
+Projekten. Dass der Assistent eine lange Datei schlechter befolgt, zeigen die Messungen dazu nicht
+(siehe [Was gemessen ist](#was-gemessen-ist)).
 
 ## Die Regel
 
-**Richtwert 200 Zeilen.** Keine Naturkonstante — aber eine Zahl, die eine Entscheidung erzwingt,
-sobald sie gerissen wird. Ohne Zahl wächst die Datei einfach weiter.
+**Richtwert 200 Zeilen.** Eine Arbeitsregel, kein Messwert — aber eine Zahl, die eine Entscheidung
+erzwingt, sobald sie gerissen wird. Ohne Zahl wächst die Datei einfach weiter.
 
 Beim Reißen des Richtwerts wird nicht gekürzt, sondern **umgelagert**: nach der Zuordnung aus
 [02 — Schichten](02_Schichten-Anweisung-Hook-Skill.md). Was dort hin wandert, hinterlässt einen
 Anker.
 
 **Nicht duplizieren.** Eine Regel steht an genau einer Stelle. Wo sie an zweiter Stelle gebraucht
-wird, steht ein Verweis. Zwei Fassungen derselben Regel driften — und beim Widerspruch glaubt der
-Assistent der, die zufällig näher am Kontextende steht.
+wird, steht ein Verweis. Zwei Fassungen derselben Regel driften — und beim Widerspruch ist nicht
+mehr erkennbar, welche gilt, weder für den Menschen, der die Datei pflegt, noch für den Assistenten.
+
+## Was gemessen ist
+
+- **Zhang u. a. (2026)**, *Guardrails Beat Guidance*, arXiv:2604.11088, Abschn. 6.2: Mit 0 bis 50
+  Regeln in der Anweisungsdatei blieb die Erfolgsquote von Claude Code auf 58 Aufgaben aus
+  SWE-bench Verified im Band von 59 bis 67 %, ohne signifikanten Unterschied. Grenze: ein Modell
+  (Opus 4.6) und 58 nach Trennschärfe ausgewählte Aufgaben; gemessen wurde der Aufgabenerfolg,
+  nicht die Befolgung einzelner Regeln.
+- **McMillan (2026)**, *Instruction Adherence in Coding Agent Configuration Files*,
+  arXiv:2605.10039, Abstract und Abschn. 4.1: Dateilängen von 25 bis 500 Zeilen und ein
+  Widerspruch in einer benachbarten Datei änderten nicht nachweisbar, wie oft eine Pflichtregel
+  befolgt wurde. Grenze: Gemessen wurde eine triviale Markierung als Stellvertreter für
+  Regeltreue, auf zwei TypeScript-Codebasen und überwiegend mit Sonnet 4.6.
+
+Beide Arbeiten sind Preprints. Sie widerlegen den Richtwert nicht, sie nehmen ihm nur die
+Begründung über die Wirkung. Was bleibt, sind Kontextkosten, Pflegeaufwand und Widersprüche.
 
 ## Regeln altern mit dem Modell
 

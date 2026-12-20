@@ -25,8 +25,8 @@ Stellen unzuverlässig:
 
 1. **Er vergisst das Vorhaben.** Was im Chat-Verlauf steht, ist nach einem Kontext-Reset weg.
 2. **Er baut mehr, als vereinbart war.** Aus „Login reparieren" wird ein Umbau der Navigation.
-3. **Er hält sich nicht an Regeln, die nur als Text existieren.** Nicht aus Ungehorsam — die Regel
-   konkurriert mit 600 anderen Zeilen im Kontext.
+3. **Er hält sich nicht an Regeln, die nur als Text existieren.** Nicht aus Ungehorsam — eine Regel,
+   die nur im Text steht, erzwingt nichts.
 4. **Er meldet „fertig", wo „ungeprüft" richtig wäre.** Ein Statuscode 200 beweist nichts, ein
    Prüfskript ohne Voraussetzung meldet Grün.
 
@@ -77,7 +77,7 @@ praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-
 |---|---|
 | [01 — Sprintplan mit Write-Scope](methode/01_Sprintplan-und-Write-Scope.md) | Wie überlebt ein Vorhaben den Kontext-Reset? |
 | [02 — Schichten: Anweisung, Hook, Skill, Command](methode/02_Schichten-Anweisung-Hook-Skill.md) | Wohin gehört welche Regel, damit sie wirkt? |
-| [03 — Kontext-Budget](methode/03_Kontext-Budget.md) | Warum eine lange Anweisungsdatei weniger bewirkt als eine kurze |
+| [03 — Kontext-Budget](methode/03_Kontext-Budget.md) | Was in eine Datei gehört, die immer im Kontext steht |
 | [04 — Deterministische Guards](methode/04_Deterministische-Guards.md) | Was gehört in Code statt in einen Text? |
 | [05 — Verifikation statt Behauptung](methode/05_Verifikation-statt-Behauptung.md) | Wann ist „fertig" belegt? |
 | [06 — Herkunft und Weitergabe](methode/06_Herkunft-und-Weitergabe.md) | Was aus Kundenarbeit darf frei werden — und wie ohne zwei driftende Fassungen? |
@@ -216,7 +216,7 @@ andere, bevor etwas Geschichte wird.
 **Wirkarchitektur** heißt: Strukturen bauen,
 die tatsächlich etwas bewirken — nicht solche, die im Dokument richtig aussehen. Diese Sammlung ist
 die Arbeitsweise dahinter, und sie ist entlang derselben Frage geschnitten: **wirkt die Regel dort,
-wo sie steht?** Eine Vorschrift in einer 600-Zeilen-Datei wirkt nicht. Ein Guard, der die Wirkung
+wo sie steht?** Eine Vorschrift, die nur als Text dasteht, ist eine Bitte. Ein Guard, der die Wirkung
 eines Befehls prüft, wirkt.
 
 Der Stoff kommt aus der Praxis eines Ein-Personen-Beratungsbetriebs, der Kundensoftware mit

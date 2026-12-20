@@ -31,9 +31,10 @@ kostet.
   `docs/decisions/`. Die Weiche dafür steht in
   [06 — Herkunft und Weitergabe](methode/06_Herkunft-und-Weitergabe.md); vor einem PR aus
   Kundenarbeit heraus bitte `werkzeuge/herkunft-check.sh` laufen lassen.
-- **Regeln ohne Fehlschlag dahinter.** Die Sammlung ist bewusst schmal. Jede zusätzliche Seite senkt
-  die Wahrscheinlichkeit, dass die vorhandenen gelesen werden — genau der Mechanismus, den
-  [03 — Kontext-Budget](methode/03_Kontext-Budget.md) beschreibt.
+- **Regeln ohne Fehlschlag dahinter.** Die Sammlung ist bewusst schmal. Jede zusätzliche Seite muss
+  gepflegt werden und kann einer vorhandenen widersprechen; nach unserer Beobachtung liest man eine
+  schmale Sammlung eher vollständig. Dieselbe Abwägung beschreibt
+  [03 — Kontext-Budget](methode/03_Kontext-Budget.md) für die Anweisungsdatei.
 
 ## Reifegrad
 

@@ -8,8 +8,8 @@
 Die häufigste Ursache dafür, dass ein Assistent eine Regel „ignoriert", ist nicht Ungehorsam. Es ist
 der falsche Ablageort:
 
-- Eine Regel in der Anweisungsdatei ist **advisory**. Sie konkurriert mit allem anderen im Kontext.
-  Bei einer 600-Zeilen-Datei konkurriert sie mit 599 anderen Zeilen.
+- Eine Regel in der Anweisungsdatei ist **advisory**. Das Werkzeug lädt sie, aber nichts erzwingt
+  sie: Ob sie befolgt wird, entscheidet das Modell.
 - Eine Regel, die nur in einer Doku steht, die niemand lädt, existiert nicht.
 - Eine Regel, die nie verhandelbar ist — Datenschutz, Secrets, Produktivsystem —, gehört nicht in
   einen Text, den ein Sprachmodell abwägen darf.
@@ -25,9 +25,9 @@ der falsche Ablageort:
 
 ## Die drei Fehler
 
-**1. Alles in die Anweisungsdatei.** Sie wächst auf 400, 600, 900 Zeilen. Jede einzelne Regel darin
-verliert an Wirkung, weil sie mit allen anderen um Aufmerksamkeit konkurriert — und die Datei wird
-bei *jedem* Turn vollständig geladen, auch beim Tippfehler-Fix. Siehe [03 — Kontext-Budget](03_Kontext-Budget.md).
+**1. Alles in die Anweisungsdatei.** Sie wächst auf 400, 600, 900 Zeilen, steht in jeder Sitzung im
+Kontext, auch beim Tippfehler-Fix, und niemand überblickt mehr, welche Regel noch einen Anlass hat.
+Siehe [03 — Kontext-Budget](03_Kontext-Budget.md).
 
 **2. Eine Rechtsfolge advisory formulieren.** „Bitte niemals die Kundendatei committen" ist eine
 Bitte. Sie wird meistens befolgt. „Meistens" ist bei personenbezogenen Daten keine Kategorie. Siehe

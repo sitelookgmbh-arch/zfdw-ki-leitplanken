@@ -15,12 +15,13 @@ trägt: ein Kriterium dafür, dass eine Zeile **weg darf**.
 Das rächt sich in beide Richtungen. Die Spec wird zu dünn, dann rät der Assistent — und rät
 konsistent, was schlimmer ist als zu raten und zu straucheln. Oder sie wird zu dick, und dann
 passiert, was in [03 — Kontext-Budget](03_Kontext-Budget.md) für die Anweisungsdatei beschrieben ist:
-Sie enthält alles und bewirkt wenig.
+Sie enthält alles, und niemand überblickt mehr, was davon gilt.
 
 Der typische Verlauf ist der zweite. Beim Schreiben wirkt jede Zeile wichtig, denn jede stand einmal
 für eine Frage, die tatsächlich aufkam. Gestrichen wird nie, weil niemand ein Kriterium hat, um zu
-sagen: *Das hier kann weg.* Nach drei Sprints ist die Spec ein Dokument, das niemand mehr ganz liest —
-auch der Assistent nicht, der es zwar aufnimmt, aber unter Konkurrenz vieler gleich lauter Sätze.
+sagen: *Das hier kann weg.* Nach drei Sprints ist die Spec ein Dokument, das niemand mehr ganz liest.
+Der Assistent nimmt es zwar vollständig auf, aber widersprechen sich zwei Stellen, ist nicht mehr
+erkennbar, welche gilt.
 
 Und noch etwas fehlt: Wenn zwei Specs unterschiedlich tief geschrieben sind, lässt sich der Abgleich
 mit dem gebauten Zustand nicht mehr führen. Die Frage aus
