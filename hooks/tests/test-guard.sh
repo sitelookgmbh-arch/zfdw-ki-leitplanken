@@ -58,6 +58,10 @@ echo "-----BEGIN KEY-----" > deploy.pem
 pruefe "Schluesseldatei"                    2 "git add -A"
 rm -f deploy.pem
 
+echo "begriff" > .herkunft-begriffe-infrastruktur
+pruefe "zweite Begriffsliste (Infrastruktur)" 2 "git add -A"
+rm -f .herkunft-begriffe-infrastruktur
+
 echo
 echo "Bekannte Ueberdeckung (bewusst so):"
 # Positivliste: Eine Zeile, die git und add/commit nennt, aber kein einfacher
@@ -253,6 +257,24 @@ verdrahtet "Codex-Vorlage: Guard blockt aus sub/"    2 codex-hooks.json.vorlage 
 if [ "$code" -eq 127 ]; then printf '  ok    %-46s (Code %s)\n' "Gegenprobe: relativer Pfad aus sub/ fehlt" "$code"; ok=$((ok+1))
 else printf '  FEHL  %-46s (Code %s, erwartet 127)\n' "Gegenprobe: relativer Pfad aus sub/ fehlt" "$code"; fehl=$((fehl+1)); fi
 rm -rf .env .claude .codex sub
+
+echo
+echo "Einfache Anfuehrungszeichen, die keine sind:"
+# Ein ' in doppelten Anfuehrungszeichen oder hinter einem Backslash ist woertlich. Wer von
+# dort bis zum naechsten ' streicht, verdeckt die Expansion dazwischen.
+echo "GEHEIM=1" > .env
+pruefe "' in doppelten Quotes verdeckt nichts"  2 "echo \"'\" && git \$(printf \"a%sd\" d) .env && echo \"'\""
+pruefe "\\' hinter Backslash verdeckt nichts"   2 "echo \\' && git \$(printf a%sd d) .env && echo \\'"
+rm -f .env
+# Gegenprobe: dieselbe Mischung ohne geschuetzte Datei laesst der Guard durch.
+pruefe "\" und '\$' gemischt, nichts geschuetzt"   0 "grep -c \"x\" 'TODO\$' harmlos.md"
+
+echo
+echo "Pfad mit Zeilenumbruch:"
+# In \$(…) geht ein Zeilenumbruch am Ende verloren; gemessen wuerde sub statt sub<LF>.
+mkdir -p sub "sub"$'\n' && echo "GEHEIM=1" > "sub"$'\n'/.env
+pruefe "-C-Pfad mit Zeilenumbruch am Ende"     2 "git -C 'sub"$'\n'"' add ."
+rm -rf sub "sub"$'\n'
 
 echo
 echo "Fail-closed ohne jq:"

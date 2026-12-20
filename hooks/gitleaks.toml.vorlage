@@ -7,8 +7,10 @@
 #   2. Pfadregeln: eine Regel je Muster aus geschuetzte-pfade.vorlage. Die Standardregeln
 #      sehen keine Pfade (eine .env mit harmlosem Inhalt faellt ihnen nicht auf); diese
 #      Regeln schon. Sie SPIEGELN die Muster des Guards, sie lesen sie nicht. Wer
-#      .claude/geschuetzte-pfade aendert, aendert auch hier und laesst den Abgleichtest
-#      laufen (hooks/tests/test-werkzeuge.sh, Teil A).
+#      .claude/geschuetzte-pfade aendert, aendert auch hier. Der Abgleichtest
+#      (hooks/tests/test-werkzeuge.sh, Teil A) prueft die mitgelieferten Muster, nicht die
+#      eigenen eines Projekts; eigene Muster mit einer Probedatei pruefen (hooks/README.md,
+#      "Warum es Tests gibt").
 #
 # Uebersetzung Glob -> Regex: Der Guard prueft jedes Muster gegen den vollen Pfad UND den
 # Dateinamen (bash-Glob, * trifft auch /). Jede Regel deckt beides ab. Die Zeile
@@ -84,6 +86,12 @@ path = '''credentials'''
 id = "geschuetzter-pfad-herkunft-begriffe"
 description = "Geschuetzte Datei (Muster .herkunft-begriffe)"
 path = '''(^|/)\.herkunft-begriffe$'''
+
+# Muster: .herkunft-begriffe-infrastruktur
+[[rules]]
+id = "geschuetzter-pfad-herkunft-begriffe-infrastruktur"
+description = "Geschuetzte Datei (Muster .herkunft-begriffe-infrastruktur)"
+path = '''(^|/)\.herkunft-begriffe-infrastruktur$'''
 
 # Projektspezifisch ergaenzen, wie in geschuetzte-pfade.vorlage, z. B. fuer shared/data/*:
 #
