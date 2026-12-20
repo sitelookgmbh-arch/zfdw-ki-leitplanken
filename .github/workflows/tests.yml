@@ -98,6 +98,23 @@ jobs:
       - name: Rot-Beweis (jede Mutante muss die Suite rot machen)
         run: bash werkzeuge/tests/rot-beweis-changelog.sh
 
+  nachbesserungen:
+    name: Messskript Nachbesserungen (Tests und Rot-Beweis, ohne Netz)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Werkzeugstand
+        run: |
+          python3 --version
+          git --version
+
+      - name: Tests und Rot-Beweis
+        run: python3 werkzeuge/tests/test_nachbesserungen.py
+
   u1:
     name: Untersuchung U1 (Auswertung, Gegenfaelle, T3)
     runs-on: ubuntu-24.04
