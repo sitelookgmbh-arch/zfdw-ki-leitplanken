@@ -304,8 +304,9 @@ if [ "${GUARD_LANGE_FAELLE:-1}" = 1 ]; then
 # muss in 10 s fertig sein, dem Zeitlimit der Vorlagen (perl alarm, macOS und Linux).
 pruefe_lang() {
   local name="$1" erwartet="$2" meldung="$3" code
-  jq -n --arg cwd "$PWD" --arg command "$4" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
-    > "$arbeitsplatz/lang.json"
+  # Befehl ueber stdin, nicht per --arg: Linux begrenzt ein einzelnes Argument auf 128 KiB.
+  printf '%s' "$4" | jq -Rs --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: .}}' \
+    > "$arbeitsplatz/lang.json" || { printf '  FEHL  %-46s (JSON nicht gebaut)\n' "$1"; fehl=$((fehl+1)); return; }
   perl -e 'alarm shift; exec @ARGV' 10 "$GUARD" <"$arbeitsplatz/lang.json" >/dev/null 2>"$arbeitsplatz/lang.err"; code=$?
   if [ "$code" -eq "$erwartet" ] && { [ -z "$meldung" ] || grep -q "$meldung" "$arbeitsplatz/lang.err"; }; then
     printf '  ok    %-46s (Code %s, %s Bytes)\n' "$name" "$code" "$(printf '%s' "$4" | wc -c | tr -d ' ')"; ok=$((ok+1))
