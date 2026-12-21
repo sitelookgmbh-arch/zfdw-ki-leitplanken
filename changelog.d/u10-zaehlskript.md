@@ -10,5 +10,5 @@ Added
   nur in eine neue lokale Datei mit Rechten 600 außerhalb jedes Git-Arbeitsbaums. Verweise
   lösen wie in Obsidian auf, nur echte Kalenderdaten zählen, und Löschungen im Merge-Commit
   zählen mit. Dazu kommen ein frei erfundener Testbestand mit jeder bekannten Falle, Tests mit
-  Rot-Beweis (27 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene
+  Rot-Beweis (30 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene
   Ergebnisse liegen noch nicht vor.

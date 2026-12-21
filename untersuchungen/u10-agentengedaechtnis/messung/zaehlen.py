@@ -295,11 +295,16 @@ def lies_eintrag(roh, args):
     return teile
 
 
+def ordnername(args):
+    """Ort des Gedaechtnisses fuer Verweise mit Ordner: der Pfad im Repo oder der Ordner selbst."""
+    return args.pfad.strip("/") if args.git else pathlib.Path(args.dir).resolve().name
+
+
 # ---------- Zaehlen, Fragen 2 bis 4 ----------
 
 def zaehle(args, dateien):
     eintraege = [(n, r) for n, r in dateien if not ausgeschlossen(n, args)]
-    gedaechtnis = Ablage(n for n, _ in dateien)
+    gedaechtnis = Ablage(f"{ordnername(args)}/{n}" for n, _ in dateien)
     transkripte = None
     if args.transkripte:
         transkripte = {n[:-6] for n in dateinamen_unter(args.transkripte) if n.endswith(".jsonl")}
@@ -428,8 +433,10 @@ def zaehle_verlauf(args, dateien):
         commits.update(c)
 
     weg_staemme = {stamm(n) for n in weg} - {stamm(n) for n in heute}
+    # Gleiche Aufloesung wie bei Verweisen: ohne Ordner der Dateiname, mit Ordner das Pfadende.
     # Restverweise gelten nur dem zuletzt geloeschten Namen; fruehere Namen einer Datei, die
     # umbenannt und dann geloescht wurde, sind eine genannte Grenze.
+    weg_ablage = Ablage(f"{pfad}/{s}" for s in weg_staemme)
     rest, rest_ziele, rest_dateien = 0, set(), set()
     for name, roh in dateien:
         try:
@@ -437,9 +444,9 @@ def zaehle_verlauf(args, dateien):
         except UnicodeDecodeError:
             continue
         for ziel in verweisziele(text):
-            if ziel in weg_staemme:
+            if weg_ablage.loest_auf(ziel):
                 rest += 1
-                rest_ziele.add(ziel)
+                rest_ziele.add(ziel.rsplit("/", 1)[-1])
                 rest_dateien.add(name)
     z = {"w1.angelegt": len(angelegt), "w1.umbenannt": umbenannt, "w1.geloescht": len(weg),
          "w1.geloescht_commits": len(commits), "w2.restverweise": rest,
@@ -584,7 +591,9 @@ def schutzliste(dateien):
             if felder.get(f):
                 namen.add(felder[f])
         namen.update(m.group(1) for m in re.finditer(r"^#\s+(.+?)\s*$", koerper, re.M))
-        namen.update(verweisziele(koerper))
+        ziele = verweisziele(koerper)
+        namen.update(ziele)
+        namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein
     # Reine Datums- oder Zahlenziele (Tagesnotizen) verraten nichts und kollidieren sonst
     # mit der Zeile stichtag=.
     return {n.strip().lower() for n in namen

@@ -521,9 +521,11 @@ class Abbruch(unittest.TestCase):
             tmp = pathlib.Path(tmp)
             fifo = tmp / "kennungen-KundeFiktiv.tsv"
             os.mkfifo(fifo)
+            # SIGINT im Kind auf Standard: Laeuft die Suite im Hintergrund, erbt es sonst "ignorieren".
             p = subprocess.Popen([sys.executable, str(skript_mit_name(tmp)), "--dir", G, "--frage5",
                                   "--kennungen", fifo, "--intern-aus", tmp / "i.txt"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
             time.sleep(1.5)  # wartet beim Oeffnen der FIFO
             p.send_signal(signal.SIGINT)
             out, err = p.communicate(timeout=20)
@@ -754,6 +756,48 @@ class MergeVerlauf(unittest.TestCase):
                              ("5", "2", "2", "2"))
 
 
+
+class VerweisMitOrdner(unittest.TestCase):
+    """Nachtrag PM zu bc68c61: Restverweise, interne Verweise und Leckschutz loesen Ziele mit
+    Ordner nach derselben Regel auf wie die Ablage."""
+
+    def test_restverweise_mit_ordner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            m = repo / "mem"
+            m.mkdir(parents=True)
+            git(repo, "init", "-q")
+            (m / "opfer.md").write_text(eintrag("opfer", "Eintrag opfer"), encoding="utf-8")
+            (m / "zeiger.md").write_text(eintrag("zeiger", "[[opfer]] [[mem/opfer]] [x](mem/opfer.md) "
+                                                 "[y](../mem/opfer.md) [z](opfer.md) [[anders/opfer]]"),
+                                         encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "anlegen")
+            git(repo, "rm", "-q", "mem/opfer.md")
+            git(repo, "commit", "-q", "-m", "loeschen")
+            r = verlauf_lauf(repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            self.assertEqual((w["w2.restverweise"], w["w2.restverweis_ziele"], w["w2.restverweis_dateien"]),
+                             ("5", "1", "1"))
+
+    def test_interner_verweis_mit_ordner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "mem"
+            schreibe(d, "probe", "ohne Verweis")
+            schreibe(d, "e33", "[[mem/probe]] [p](../mem/probe.md)")
+            w = werte(lauf("--dir", d))
+            self.assertEqual(w["h2.verweise_nur_intern"], "1")
+
+    def test_leckschutz_kennt_den_dateinamen_allein(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "g"
+            schreibe(d, "e34", "siehe [[ordner/eintraege]]")
+            r = lauf("--dir", d)
+            self.assertEqual(r.returncode, 4)
+            self.assertEqual(r.stdout, "")
+
+
 MUTANTEN = {
     "ausschluss_unscharf": ("return any(name.startswith(p) for p in args.praefix_ausschliessen)",
                             "return any(p in name for p in args.praefix_ausschliessen)",
@@ -809,6 +853,13 @@ MUTANTEN = {
     "leerzeichen_erstes_wort": ("            token = ganz\n", "            pass\n",
                                 "LeerzeichenPfad.test_vorhandener_pfad_mit_leerzeichen"),
     "merge_ohne_cc": ('"log", "-M", "--cc",', '"log", "-M",', "MergeVerlauf.test_loeschung_im_merge"),
+    "restverweis_nur_flach": ("            if weg_ablage.loest_auf(ziel):", "            if ziel in weg_staemme:",
+                              "VerweisMitOrdner.test_restverweise_mit_ordner"),
+    "intern_ohne_ordner": ('    gedaechtnis = Ablage(f"{ordnername(args)}/{n}" for n, _ in dateien)',
+                           "    gedaechtnis = Ablage(n for n, _ in dateien)",
+                           "VerweisMitOrdner.test_interner_verweis_mit_ordner"),
+    "leckschutz_ohne_dateiname": ('        namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein',
+                                  "        pass", "VerweisMitOrdner.test_leckschutz_kennt_den_dateinamen_allein"),
 }
 
 

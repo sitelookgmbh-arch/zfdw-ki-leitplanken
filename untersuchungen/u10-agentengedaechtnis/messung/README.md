@@ -36,7 +36,7 @@ Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträg
 
 **Frontmatter:** Unterstützt sind einzeilige Felder `schluessel: wert`, auch eingerückt. Die Einrückung wird nicht als Hierarchie gelesen. Zeilenenden CRLF gelten wie LF. Steht in einem Geltungsfeld ein Blockwert (`>` oder `|`), zählt der Eintrag als unlesbar.
 
-**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema (`https:`, `mailto:` und andere) sind externe Verweise, im Verweis wie im Fließtext.
+**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Für Verweise auf andere Einträge und für Restverweise ist der Ort des Gedächtnisses der Pfad im Repo (`--pfad`) oder der Name des Ordners (`--dir`). Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema (`https:`, `mailto:` und andere) sind externe Verweise, im Verweis wie im Fließtext.
 
 | Zeile | Bedeutung | Bekannte Fehlzählung |
 |---|---|---|
@@ -75,7 +75,7 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 
 ## Schutz und Fehler
 
-- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften) und Verweisziele des Bestands. Ein Treffer ergibt Exit 4, ohne Fundstelle. Reine Datums- und Zahlenziele sind ausgenommen, ebenso der feste Text `frage5=geschrieben`.
+- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften) und Verweisziele des Bestands, bei Zielen mit Ordner auch gegen den Dateinamen allein. Ein Treffer ergibt Exit 4, ohne Fundstelle. Reine Datums- und Zahlenziele sind ausgenommen, ebenso der feste Text `frage5=geschrieben`.
 - **Aufruffehler** (unbekannte Option, fehlende oder unverträgliche Angaben): Exit 1 mit einem festen Text, ohne das falsche Argument. `--help` zeigt die Hilfe.
 - **Git-Aufrufe** laufen ohne `GIT_*`-Umgebung und mit `LC_ALL=C`.
 - **Unlesbar** ist ein Eintrag ohne gültiges UTF-8 oder ohne geschlossenes Frontmatter. Das ergibt Exit 2 mit der Anzahl, außer mit `--tolerant`.
@@ -105,7 +105,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 
 - Der Testbestand unter `testbestand/` ist frei erfunden. Jede bekannte Falle steht darin einmal.
 - Zwei Teile entstehen erst im Test: ein Eintrag mit kaputtem UTF-8 und der Git-Verlauf für die Löschungen.
-- Der Rot-Beweis setzt 27 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
+- Der Rot-Beweis setzt 30 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
   - unscharfer Ausschluss,
   - Anker immer gültig,
   - interner Verweis als Herkunft,
@@ -116,7 +116,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
   - Repo-Liste ignoriert,
   - Slash-Befehl als Pfad,
   - fehlende Zuordnung unbemerkt.
-- Die übrigen 17 decken die Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`.
+- Die übrigen 20 decken die Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`, Restverweis und interner Verweis nur ohne Ordner, Leckschutz ohne Dateinamen allein.
 
 ## Grenzen
 
