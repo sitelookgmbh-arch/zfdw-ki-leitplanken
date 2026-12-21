@@ -215,8 +215,19 @@ if ! jq --version >/dev/null 2>&1; then
   exit 2
 fi
 
-befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null)
-[ -z "$befehl" ] && befehl="$eingabe"
+# Leere oder unlesbare Eingabe ist kein "kein Befehl": Ein abgeschnittenes JSON oder ein
+# Aufruf ohne Daten laesst kein Urteil zu, also sperrt der Guard (fail-closed). Gueltiges
+# JSON ohne Befehl (anderes Werkzeug, Feld leer) laeuft durch. Die Leerpruefung laeuft
+# ueber tr statt ueber ${eingabe//…}: Musterersatz ist in bash 3.2 bei langen Texten langsam.
+if [ -z "$(printf '%s' "$eingabe" | tr -d '[:space:]' | head -c 1)" ]; then
+  echo "BLOCKIERT — leere Eingabe, kein Urteil moeglich." >&2
+  exit 2
+fi
+if ! befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null); then
+  echo "BLOCKIERT — Eingabe ist kein lesbares JSON, kein Urteil moeglich." >&2
+  exit 2
+fi
+[ -n "$befehl" ] || exit 0
 # Wo der Befehl laeuft: Claude Code und Codex liefern das Feld cwd. Relative
 # Pfade im Befehl gelten dort, nicht zwingend im Arbeitsverzeichnis des Hooks.
 befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
@@ -241,6 +252,22 @@ printf '%s' "$lose" | grep -qE "${WG}(add|commit)([^a-z0-9_]|$)" && stagewort=1
 printf '%s' "$lose" | grep -qE "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" && git_stage=1
 # Weder git mit add/commit noch eine Expansion: nichts zu pruefen.
 [ "$git_stage" -eq 1 ] || [ "$expansion" -eq 1 ] || exit 0
+
+# --- Laengengrenze vor dem Zerlegen ------------------------------------------
+# Die Zerlegung laeuft in bash; ihre Dauer waechst mit der Laenge. Was laenger als
+# LAENGE_MAX Bytes ist, wird nicht zerlegt, sondern gesperrt, mit Hinweis auf den
+# kurzen Weg. Gezaehlt wird in Bytes (wc -c), nicht in Zeichen: Das haengt nicht von
+# der Spracheinstellung ab.
+LAENGE_MAX=50000
+laenge=$(printf '%s' "$befehl" | wc -c | tr -d ' ')
+if [ "$laenge" -gt "$LAENGE_MAX" ]; then
+  {
+    echo "BLOCKIERT — Befehl mit $laenge Bytes ist laenger als $LAENGE_MAX Bytes und wird nicht geprueft."
+    echo "Langen Text in eine Datei auslagern (etwa die Commit-Nachricht: git commit -F <datei>)"
+    echo "und den kurzen Befehl erneut ausfuehren."
+  } >&2
+  exit 2
+fi
 
 case "$befehl_ort" in
   /*) [ -d "$befehl_ort" ] || { echo "BLOCKIERT — cwd ist kein vorhandenes Verzeichnis." >&2; exit 2; } ;;
@@ -301,6 +328,31 @@ KLAMMER_MUSTER='*[(){}]*'
 # Begrenzer von Here-Documents: nur Grossbuchstaben und _ (ausgeschrieben, ohne Bereiche).
 HD_ZEICHEN='ABCDEFGHIJKLMNOPQRSTUVWXYZ_'
 
+# Fenster (Laufzeit): rest ist ein Ausschnitt von hoechstens etwa FENSTER Zeichen, fern der
+# noch nicht gelesene Teil. Jeder Schritt kopiert rest; mit der ganzen Zeile waere das
+# quadratisch in ihrer Laenge. nachladen haengt den naechsten Block an rest UND an mark, so
+# bleibt "verbraucht = mark minus rest" richtig. Wer weiter vorausschauen muss (Begrenzer,
+# Zeilenende, schliessendes Anfuehrungszeichen), laedt nach, bis das Gesuchte im Fenster
+# steht oder nichts mehr kommt: Die Entscheidung haengt so nicht von der Fenstergroesse ab.
+# FENSTER_MIN deckt die festen Vorausschauen ab (laengste: &>/dev/null plus ein Zeichen);
+# zu Beginn jedes Schritts stehen mindestens so viele Zeichen im Fenster, solange es mehr gibt.
+FENSTER=2000
+FENSTER_MIN=500
+nachladen() { # Rueckgabe 1 = nichts mehr zu laden
+  [ -n "$fern" ] || return 1
+  local stueck="${fern:0:$FENSTER}"
+  rest="$rest$stueck"; mark="$mark$stueck"; fern="${fern:$FENSTER}"
+  return 0
+}
+# lade_bis MUSTER — laedt nach, bis rest auf das case-Muster passt oder nichts mehr kommt.
+lade_bis() {
+  while :; do
+    # shellcheck disable=SC2254  # Muster absichtlich unquotiert
+    case "$rest" in $1) return 0 ;; esac
+    nachladen || return 0
+  done
+}
+
 merk_dazu() { case "$merk" in *"$1"*) ;; *) merk="$merk$1" ;; esac; }
 wort_beginnen() { if [ "$begonnen" -eq 0 ]; then begonnen=1; merk=""; fi; }
 wort_ende() {
@@ -315,7 +367,7 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
   local r teil d
   for r in $UMLEITUNGEN; do
     case "$rest" in
-      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); roh_t+=("$r"); unq_t+=(""); aq_t+=(""); rest="${rest#"$r"}"; return 0 ;;
+      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); roh_t+=("$r"); unq_t+=(""); aq_t+=(""); rest="${rest:${#r}}"; return 0 ;;
     esac
   done
   case "$rest" in
@@ -323,23 +375,26 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
       # Positivliste (H1): genau <<'WORT' mit WORT aus A-Z und _, danach Leerzeichen,
       # Tab oder Zeilenende. 'EOF'#x waere fuer die Shell der Begrenzer EOF#x.
       [ -z "$hd" ] || return 1
+      lade_bis "<<\'*\'?*"
       teil="${rest#<<\'}"
       d="${teil%%\'*}"
       case "$d" in '' | *[!$HD_ZEICHEN]*) return 1 ;; esac
       case "$teil" in "$d'" | "$d'"[' '$'\t'$'\n']*) ;; *) return 1 ;; esac
-      hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); unq_t+=(""); aq_t+=(""); rest="${teil#"$d'"}"; return 0 ;;
+      hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); unq_t+=(""); aq_t+=(""); rest="${teil:$((${#d} + 1))}"; return 0 ;;
   esac
   return 1
 }
 
 zerlege_zeile() {
   local zeile_rest="$1" lauf
-  rest="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""; roh=""; unq=""; aq=""; mark="$rest"
+  rest=""; fern="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""; roh=""; unq=""; aq=""; mark=""
   tok=(); art=(); roh_t=(); unq_t=(); aq_t=()
-  while [ -n "$rest" ]; do
+  while :; do
     # Was seit dem letzten Durchlauf verbraucht wurde, gehoert zur Rohform des Wortes.
     if [ "$begonnen" -eq 1 ]; then roh="$roh${mark:0:$((${#mark} - ${#rest}))}"; fi
+    while [ "${#rest}" -lt "$FENSTER_MIN" ] && nachladen; do :; done
     mark="$rest"
+    [ -n "$rest" ] || break
     case "$rest" in
       [' '$'\t']*) wort_ende; rest="${rest:1}" ;;
       $'\n'*)
@@ -347,10 +402,11 @@ zerlege_zeile() {
         if [ -n "$hd" ]; then
           # Here-Document-Text bis zur Zeile, die genau der Begrenzer ist.
           while :; do
+            lade_bis $'*\n*'
             [ -n "$rest" ] || return 1
             lauf="${rest%%$'\n'*}"
-            if [ "$lauf" = "$hd" ]; then rest="${rest#"$lauf"}"; break; fi
-            case "$rest" in *$'\n'*) rest="${rest#*$'\n'}" ;; *) return 1 ;; esac
+            if [ "$lauf" = "$hd" ]; then rest="${rest:${#lauf}}"; break; fi
+            case "$rest" in *$'\n'*) rest="${rest:$((${#lauf} + 1))}" ;; *) return 1 ;; esac
           done
           hd=""
         fi ;;
@@ -367,29 +423,32 @@ zerlege_zeile() {
           # sperrt die Zeichen-Positivliste.
           wort="$wort#"; unq="$unq#"; aq="$aq#"; rest="${rest:1}"
         else
-          rest="${rest#"${rest%%$'\n'*}"}"   # Kommentar bis Zeilenende
+          lade_bis $'*\n*'
+          lauf="${rest%%$'\n'*}"; rest="${rest:${#lauf}}"   # Kommentar bis Zeilenende
         fi ;;
       [0-9]*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
-        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}" ;;
+        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest:${#lauf}}" ;;
       '<'* | '>'*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         return 1 ;;
       "'"*)
+        lade_bis "?*\'*"
         lauf="${rest:1}"
         case "$lauf" in *"'"*) ;; *) return 1 ;; esac
         lauf="${lauf%%\'*}"
         wort_beginnen; merk_dazu q
         case "$lauf" in $SONDER_MUSTER) merk_dazu s ;; esac
-        wort="$wort$lauf"; rest="${rest:1}"; rest="${rest#*\'}" ;;
+        wort="$wort$lauf"; rest="${rest:$((${#lauf} + 2))}" ;;
       '"'*)
         wort_beginnen; merk_dazu q
         rest="${rest:1}"
         while :; do
+          lade_bis "*$DQ_HALT??*"
           lauf="${rest%%$DQ_HALT*}"
           case "$lauf" in $KLAMMER_MUSTER) merk_dazu s ;; esac
-          wort="$wort$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}"
+          wort="$wort$lauf"; aq="$aq$lauf"; rest="${rest:${#lauf}}"
           case "$rest" in
             '"'*) rest="${rest:1}"; break ;;
             '\'*) merk_dazu s; wort="$wort${rest:1:1}"; aq="$aq\\${rest:1:1}"; rest="${rest:2}" ;;
@@ -402,14 +461,13 @@ zerlege_zeile() {
         # Auch = ~ ^ ! : % sind hier Wortzeichen; ob ein Wort als PFAD taugt, entscheidet
         # allein pfad_zeichen_ok (Zeichen-Positivliste auf der Rohform).
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
-        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}" ;;
+        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest:${#lauf}}" ;;
       ['*?']* | '['* | ']'*)
         wort_beginnen; merk_dazu g; wort="$wort${rest:0:1}"; unq="$unq${rest:0:1}"; aq="$aq${rest:0:1}"; rest="${rest:1}" ;;
       *) return 1 ;;
     esac
   done
   [ -z "$hd" ] || return 1
-  if [ "$begonnen" -eq 1 ]; then roh="$roh$mark"; fi
   wort_ende
   return 0
 }

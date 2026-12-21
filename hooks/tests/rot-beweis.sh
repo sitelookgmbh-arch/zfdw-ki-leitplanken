@@ -19,6 +19,8 @@ suite="$hier/test-guard.sh"
 werkstatt=$(mktemp -d)
 trap 'rm -rf "$werkstatt"' EXIT
 erkannt=0; blind=0
+# Lange Faelle der Suite (Grenze, Laufzeit) nur fuer die Mutanten, die sie belegen.
+lange=0
 
 # Voraussetzung (N-1): Der Verhaltensvergleich und seine Werkzeug-Mutante lesen den
 # Ausgangsstand e983bd6 per git show. Im flachen Klon fehlt er — dann sofort und
@@ -51,7 +53,7 @@ mutante() { # name  awk-programm  [muster]
     printf '  ????  %-44s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"
     blind=$((blind+1)); return
   fi
-  if ausgabe=$(GUARD="$datei" "$suite" 2>&1); then
+  if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" "$suite" 2>&1); then
     printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
     printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
@@ -261,6 +263,28 @@ mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorh
 mutante "git -C logisch statt physisch" '{sub(/cd -P "\$ziel"/, "cd \"$ziel\"")} {print}'
 # Ein fehlgeschlagener Wechsel muss genau diesen Sicherheitszweig pruefen.
 mutante "cwd-Wechsel scheitert offen" '/^cd "\$befehl_ort" \|\|/{sub(/exit 2/, "exit 0")} {print}'
+
+# Eingabe, Laenge und Laufzeit (Zeitlimit 21.12.2026). Die Eingabefaelle laufen immer,
+# die langen Faelle nur hier (lange=1).
+lange=1
+# Laengengrenze fehlt: Ein Befehl ueber 50.000 Bytes wird zerlegt statt gesperrt.
+mutante "Laengengrenze fehlt" '/^if \[ "\$laenge" -gt "\$LAENGE_MAX" \]; then$/{sub(/then$/, "then :; fi; if false; then")} {print}' \
+  'ueber der Grenze, harmlos'
+# Leere Eingabe laeuft wieder durch.
+mutante "leere Eingabe laeuft durch" '/tr -d .\[:space:\]. \| head -c 1/{print "if false; then"; next} {print}' 'leere Eingabe'
+# Unlesbares JSON gilt wieder als Befehlstext (Stand vor dem Zeitlimit).
+mutante "unlesbares JSON als Befehlstext" \
+  '/^if ! befehl=\$\(/{sub(/; then$/, "; false; then")} /^\[ -n "\$befehl" \] \|\| exit 0$/{print "[ -z \"$befehl\" ] \\&\\& befehl=\"$eingabe\""; next} {print}' \
+  'abgeschnittenes JSON, harmlos'
+# Zerlegung ohne Fenster: jeder Schritt kopiert die ganze Zeile (quadratisch).
+mutante "Zerlegung ohne Fenster" '/^FENSTER=[0-9]+$/{print "FENSTER=1000000"; next} {print}' \
+  'viele Pfade unter der Grenze, harmlos'
+# Nachladen ohne mark: Die Rohform der Woerter verliert die nachgeladenen Teile.
+mutante "Nachladen vergisst mark" '{sub(/ mark="\$mark\$stueck";/, "")} {print}' '(Fenster 3)'
+# Vorausschau laedt nicht nach: Schliessende Anfuehrungszeichen hinter dem Fenster fehlen.
+mutante "Vorausschau laedt nicht nach" '/^    nachladen \|\| return 0$/{print "    return 0"; next} {print}' \
+  'langes Wort unter der Grenze, harmlos'
+lange=0
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"

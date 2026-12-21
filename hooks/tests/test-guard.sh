@@ -277,6 +277,92 @@ pruefe "-C-Pfad mit Zeilenumbruch am Ende"     2 "git -C 'sub"$'\n'"' add ."
 rm -rf sub "sub"$'\n'
 
 echo
+echo "Eingabe, Laenge und Laufzeit:"
+# pruefe_roh NAME CODE MELDUNG EINGABE — rohe Eingabe; MELDUNG (leer = egal) muss auf stderr stehen.
+pruefe_roh() {
+  local name="$1" erwartet="$2" meldung="$3" code
+  printf '%s' "$4" | "$GUARD" >/dev/null 2>"$arbeitsplatz/roh.err"; code=$?
+  if [ "$code" -eq "$erwartet" ] && { [ -z "$meldung" ] || grep -q "$meldung" "$arbeitsplatz/roh.err"; }; then
+    printf '  ok    %-46s (Code %s)\n' "$name" "$code"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet %s %s)\n' "$name" "$code" "$erwartet" "$meldung"; fehl=$((fehl+1))
+  fi
+}
+pruefe_roh "leere Eingabe"                     2 "leere Eingabe" ""
+pruefe_roh "nur Leerraum"                      2 "leere Eingabe" $' \n\t '
+pruefe_roh "abgeschnittenes JSON, git add"     2 "kein lesbares JSON" '{"tool_input":{"command":"git add harmlos.md"'
+pruefe_roh "abgeschnittenes JSON, harmlos"     2 "kein lesbares JSON" '{"tool_input":{"command":"ls"'
+pruefe_roh "kein JSON"                         2 "kein lesbares JSON" 'git add harmlos.md'
+pruefe_roh "gueltiges JSON ohne Befehl"        0 "" '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
+pruefe_roh "gueltiges JSON, Befehl leer"       0 "" '{"tool_input":{"command":""}}'
+
+# Lange Faelle (Grenze, Laufzeit): einige Sekunden je Lauf. Der Rot-Beweis schaltet sie mit
+# GUARD_LANGE_FAELLE=0 ab, ausser fuer die Mutanten, die sie belegen; sonst liefe jede seiner
+# Mutanten mit ihnen und der CI-Job ueberschritte sein Zeitlimit. Vorgabe: an.
+if [ "${GUARD_LANGE_FAELLE:-1}" = 1 ]; then
+# pruefe_lang NAME CODE MELDUNG BEFEHL — wie pruefe, aber mit Laufzeitschranke: Der Guard
+# muss in 10 s fertig sein, dem Zeitlimit der Vorlagen (perl alarm, macOS und Linux).
+pruefe_lang() {
+  local name="$1" erwartet="$2" meldung="$3" code
+  jq -n --arg cwd "$PWD" --arg command "$4" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
+    > "$arbeitsplatz/lang.json"
+  perl -e 'alarm shift; exec @ARGV' 10 "$GUARD" <"$arbeitsplatz/lang.json" >/dev/null 2>"$arbeitsplatz/lang.err"; code=$?
+  if [ "$code" -eq "$erwartet" ] && { [ -z "$meldung" ] || grep -q "$meldung" "$arbeitsplatz/lang.err"; }; then
+    printf '  ok    %-46s (Code %s, %s Bytes)\n' "$name" "$code" "$(printf '%s' "$4" | wc -c | tr -d ' ')"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet %s %s; 142 = Zeitlimit)\n' "$name" "$code" "$erwartet" "$meldung"; fehl=$((fehl+1))
+  fi
+}
+# Viele Pfade knapp unter der Grenze: die teuerste Form fuer die Zerlegung.
+mkdir -p ablage
+pfade="git add"; i=0
+while [ ${#pfade} -lt 49900 ]; do
+  d=$(printf 'ablage/datei-%05d.txt' "$i"); : > "$d"; pfade="$pfade $d"; i=$((i+1))
+done
+pruefe_lang "viele Pfade unter der Grenze, harmlos"   0 "" "$pfade"
+echo "GEHEIM=1" > .env
+pruefe_lang "viele Pfade unter der Grenze, mit .env"  2 "" "$pfade .env"
+# Langes Wort und viele Woerter in der Commit-Nachricht.
+wort=$(printf '%*s' 49900 '' | tr ' ' 'w')
+pruefe_lang "langes Wort unter der Grenze, harmlos"   0 "" "git add harmlos.md && git commit -m \"$wort\""
+pruefe_lang "langes Wort unter der Grenze, Bulk-Add"  2 "" "git add -A && git commit -m \"$wort\""
+woerter=$(printf '%*s' 9980 '' | sed 's/ /Wort /g')
+pruefe_lang "viele Woerter unter der Grenze, harmlos" 0 "" "git add harmlos.md && git commit -m \"$woerter\""
+pruefe_lang "ueber der Grenze, harmlos"               2 "laenger als 50000" "git add harmlos.md && git commit -m \"${wort}wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\""
+pruefe_lang "weit ueber der Grenze, Bulk-Add"         2 "laenger als 50000" "git add -A && git commit -m \"$wort$wort$wort\""
+pruefe_lang "ueber der Grenze ohne git: unveraendert" 0 "" "echo $wort$wort"
+# Fensterprobe: Die Zerlegung liest ein Fenster und laedt nach. Mit einem Fenster von 3
+# Zeichen liegt jede Grenze mitten in Woertern, Anfuehrungszeichen und Here-Documents; die
+# Entscheidung muss dieselbe bleiben. Die Kopie entsteht aus dem gepruefen Guard (auch aus
+# einer Mutante im Rot-Beweis).
+rm -rf .env ablage
+klein="$arbeitsplatz/guard-kleines-fenster.sh"
+sed -e 's/^FENSTER=[0-9]*$/FENSTER=3/' -e 's/^FENSTER_MIN=[0-9]*$/FENSTER_MIN=16/' "$GUARD" > "$klein"
+chmod +x "$klein"
+if [ "$(grep -cE '^FENSTER(=3|_MIN=16)$' "$klein")" -ne 2 ]; then
+  printf '  FEHL  %-46s\n' "Fensterprobe: Fenstergroesse nicht gefunden"; fehl=$((fehl+1))
+fi
+echo "inhalt" > ablage-mit-langem-namen-fuer-die-fensterprobe.md
+echo "GEHEIM=1" > zugang-mit-langem-namen-fuer-die-probe.env
+fenster() { # NAME CODE BEFEHL — gegen den Guard und gegen die Kopie mit kleinem Fenster
+  local g="$GUARD"
+  pruefe "$1" "$2" "$3"
+  GUARD="$klein"; pruefe "$1 (Fenster 3)" "$2" "$3"; GUARD="$g"
+}
+fenster "Pfad in einfachen Anfuehrungszeichen"  0 "git add 'ablage-mit-langem-namen-fuer-die-fensterprobe.md'"
+fenster "geschuetzter Pfad, einfach quotiert"  2 "git add 'zugang-mit-langem-namen-fuer-die-probe.env'"
+fenster "langer unquotierter Pfad"             0 "git add ablage-mit-langem-namen-fuer-die-fensterprobe.md"
+fenster "Here-Document ueber mehrere Zeilen"   0 "git add harmlos.md && git commit -F - <<'NACHRICHT'"$'\n'"Erste Zeile der Nachricht"$'\n'"zweite Zeile"$'\n'"NACHRICHT"
+fenster "Kommentar hinter dem Befehl"          0 "git add harmlos.md # ein Kommentar, laenger als das Fenster"
+fenster "Nachricht in doppelten Anfuehrungen"  0 "git add harmlos.md && git commit -m \"eine Nachricht, laenger als das Fenster\""
+fenster "Expansion in doppelten Anfuehrungen"  2 "git add harmlos.md && git commit -m \"eine Nachricht mit \$HOME am Ende\""
+fenster "Umleitung am Ende"                    0 "git add harmlos.md 2>&1"
+rm -f ablage-mit-langem-namen-fuer-die-fensterprobe.md zugang-mit-langem-namen-fuer-die-probe.env
+else
+  echo "  (lange Faelle abgeschaltet: GUARD_LANGE_FAELLE=0)"
+fi
+
+echo
 echo "Fail-closed ohne jq:"
 # Ohne jq kann der Guard nichts pruefen. Frueher lief er still durch.
 mkdir -p leerer_pfad

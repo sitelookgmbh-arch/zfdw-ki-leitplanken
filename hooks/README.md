@@ -381,6 +381,33 @@ schützt er gar nichts mehr.
 - **Ohne `jq` blockt er.** Ohne geparste Kommandozeile prüft er nichts — und ein Guard, der auf einem
   frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner. Fail-closed ist
   hier die einzige vertretbare Richtung.
+- **Leere oder unlesbare Eingabe sperrt er.** Ohne Eingabe oder bei JSON, das sich nicht lesen
+  lässt (etwa abgeschnitten), gibt es kein Urteil, also Exit 2. Gültiges JSON ohne Befehl
+  (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.
+- **Befehlslänge.** Befehle mit `git` und `add`/`commit` oder mit einer Expansion, die länger als
+  50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den langen Text in
+  eine Datei auszulagern (etwa `git commit -F <datei>`). Kürzere Befehle prüft er in wenigen
+  Sekunden; an der Grenze gemessen unter macOS mit bash 3.2: langes Wort, viele Wörter und
+  Here-Document unter 0,5 s, viele Pfade gut 2 s. Befehle ohne diese Merkmale lässt er wie
+  bisher ohne Zerlegung durch, gleich welcher Länge.
+- **Zeitlimit und Abbruch.** Die Vorlagen setzen `"timeout": 10` (Sekunden) und
+  `"onFailure": "block"`. Ohne `onFailure` gilt bei beiden Assistenten: Scheitert der Hook
+  (Zeitlimit, Start fehlgeschlagen, anderer Exitcode als 0 oder 2), läuft der Befehl weiter.
+  - **Claude Code:** `onFailure` braucht v2.1.295 oder neuer. Die Hook-Dokumentation
+    ([hooks](https://code.claude.com/docs/en/hooks.md)) sagt dazu: „On `PreToolUse`, a
+    timed-out `command`, `http`, or `mcp_tool` hook doesn't block the tool call, except for
+    hooks [whose failure blocks the action]“ und „Requires Claude Code v2.1.295 or later.“
+    Ältere Versionen brechen nach dem Zeitlimit ab und führen den Befehl aus. Wie sie den
+    unbekannten Schlüssel behandeln, ist nicht geprüft.
+  - **Codex:** `onFailure` (`continue` oder `block`, Vorgabe `continue`) gibt es ab Codex
+    0.173.0 ([openai/codex#62831](https://github.com/openai/codex/pull/62831)). Die
+    Hook-Seite der Codex-Dokumentation nennt den Schlüssel nicht (geprüft am 21.12.2026). In
+    älteren Versionen steht er nicht in der Handler-Struktur und wird nach dem Quelltext
+    übergangen (`codex-rs/protocol/src/hooks.rs`, 0.172.0, ohne `deny_unknown_fields`); dort
+    gilt `continue`. Das ist aus dem Quelltext abgeleitet, nicht in einem Lauf belegt.
+  - Ohne `onFailure` schützt deshalb nur, dass der Guard schnell bleibt: Die Längengrenze hält
+    die Zerlegung weit unter 10 s. Die Messung mit `git` dauert in großen Arbeitsbäumen
+    länger (siehe oben); dort ist eine Version mit `onFailure` die eigentliche Sicherung.
 
 ## Expansionsinventar (Pfadwörter)
 
