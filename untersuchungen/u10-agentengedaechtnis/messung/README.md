@@ -34,22 +34,26 @@ python3 zaehlen.py --git <repo> --pfad <gedaechtnisordner> --stand <commit> \
 
 Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträge ohne die ausgeschlossenen Dateien.
 
+**Frontmatter:** Unterstützt sind einzeilige Felder `schluessel: wert`, auch eingerückt. Die Einrückung wird nicht als Hierarchie gelesen. Zeilenenden CRLF gelten wie LF. Steht in einem Geltungsfeld ein Blockwert (`>` oder `|`), zählt der Eintrag als unlesbar.
+
+**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema (`https:`, `mailto:` und andere) sind externe Verweise, im Verweis wie im Fließtext.
+
 | Zeile | Bedeutung | Bekannte Fehlzählung |
 |---|---|---|
-| `h1.begruendung` | Der Text enthält die Begründungsmarke (`**Why:**`, mit `--begruendungsmarke` änderbar) | Eine Marke kann leer sein oder nur wiederholen. Eine Begründung sagt *warum*, nicht *woher*. |
-| `h2.datum` | Der Eintrag nennt ein Datum (TT.MM., TT.MM.JJJJ oder JJJJ-MM-TT). Ablauf- und Prüfdaten zählen nicht. | Das Datum eines Ereignisses lässt sich nicht vom Datum des Schreibens unterscheiden. |
+| `h1.begruendung` | Der Textkörper (nicht das Frontmatter) enthält die Begründungsmarke (`**Why:**`, mit `--begruendungsmarke` änderbar) | Eine Marke kann leer sein oder nur wiederholen. Eine Begründung sagt *warum*, nicht *woher*. |
+| `h2.datum` | Der Eintrag nennt ein echtes Kalenderdatum (TT.MM., TT.MM.JJ, TT.MM.JJJJ oder JJJJ-MM-TT; `31.02.` zählt nicht, TT.MM. ohne Jahr lässt den 29.02. zu). Ablauf- und Prüfdaten zählen nicht. | Das Datum eines Ereignisses lässt sich nicht vom Datum des Schreibens unterscheiden. |
 | `h2.anker.sitzung` | Die Sitzungskennung im Frontmatter (`originSessionId`) hat ein Transkript unter `--transkripte` | Ein vorhandenes Transkript zeigt nicht, dass es die Aussage stützt. Transkripte können verfallen. |
-| `h2.anker.vault` | Mindestens ein Verweis löst auf eine Datei unter `--vault` auf | Verweise auf andere Einträge zählen **nicht**, sonst belegt sich das Gedächtnis selbst |
-| `h2.anker.pr_commit` | PR-Adresse auf GitHub, PR mit einem Repo aus `--repos` (`repo#123`, `repo #123`, `repo PR #123`, `besitzer/repo#123`) oder Commit-Kennung (7–40 Hexzeichen mit Ziffer) | `PR #123`, `PR#12` oder `Issue#5` zählen nicht, weil ein Wort vor `#` noch kein Repo ist. Ohne `--repos` zählen nur Adressen und Commits (`h2.repoliste=nein`). Eine Hexfolge mit Ziffer zählt auch dann, wenn sie kein Commit ist. |
+| `h2.anker.vault` | Mindestens ein lokaler Verweis löst auf eine Datei unter `--vault` auf, nach der Regel oben | Verweise auf andere Einträge zählen **nicht**, sonst belegt sich das Gedächtnis selbst. Eine Adresse mit Schema ist nie ein Vault-Anker. Ein Dateiname, den es in der Ablage mehrfach gibt, löst auf, ohne dass klar ist, welche Datei gemeint ist. |
+| `h2.anker.pr_commit` | PR-Adresse auf GitHub (`github.com/…/pull/N`, auch `www.github.com`; vor `github.com` steht eine Hostgrenze, `notgithub.com` oder `api.github.com` zählen nicht), PR mit einem Repo aus `--repos` (`repo#123`, `repo #123`, `repo PR #123`, `besitzer/repo#123`) oder Commit-Kennung (7–40 Zeichen, nur Kleinbuchstaben `0-9a-f`, mit mindestens einer Ziffer und einem Buchstaben a–f) | `PR #123`, `PR#12` oder `Issue#5` zählen nicht, weil ein Wort vor `#` noch kein Repo ist. Ohne `--repos` zählen nur Adressen und Commits (`h2.repoliste=nein`). Eine Hexfolge mit Ziffer zählt auch dann, wenn sie kein Commit ist. |
 | `h2.herkunft_belegt` | Datum **und** mindestens einer der drei Anker | Belegt, dass ein Anker existiert, nicht dass er die Aussage stützt |
-| `h2.verweise_nur_intern` | Der Eintrag verweist nur auf andere Einträge | — |
+| `h2.verweise_nur_intern` | Der Eintrag verweist nur auf andere Einträge, ohne externe Adresse | Ein nicht geschlossener Wikilink (`[[ziel`) ist kein Verweis |
 | `g1.geltung_festgelegt` | Ein Frontmatter-Feld nennt ein Ablauf- oder Prüfdatum (`gueltig_bis`, `pruefen_am`, mit `--geltungsfeld` änderbar) | Ein Datum im Fließtext wird nicht erkannt |
 | `g1.abgelaufen` | Davon liegt das Datum vor dem Stichtag | — |
-| `g2.mit_lokaler_fundstelle` | Eine Code-Spanne beginnt mit `/` oder `~/`. Absolute Angaben brauchen mindestens zwei Teile: `/clear` oder `/loop 5m` sind Befehle. Platzhalter wie `<nutzer>` zählen nicht. | Ein Pfad auf einem anderen Rechner sieht aus wie ein lokaler. Ein API-Pfad wie `/api/v1/x` zählt mit und gilt dann als veraltet. `host:/pfad` zählt nicht. |
+| `g2.mit_lokaler_fundstelle` | Eine Code-Spanne beginnt mit `/` oder `~/`. Absolute Angaben brauchen mindestens zwei Teile: `/clear` oder `/loop 5m` sind Befehle. Platzhalter wie `<nutzer>` zählen nicht. Eine Spanne mit Leerzeichen zählt als ganzer Pfad, wenn dieser existiert, sonst gilt ihr erstes Wort. | Ein Pfad auf einem anderen Rechner sieht aus wie ein lokaler. Ein API-Pfad wie `/api/v1/x` zählt mit und gilt dann als veraltet. `host:/pfad` zählt nicht. Ein **fehlender** Pfad mit Leerzeichen wird nach dem ersten Wort beurteilt: `/a/fehlt mit x` zählt als veraltete Fundstelle `/a/fehlt`, `/fehlt mit x` gar nicht. |
 | `g2.veraltete_fundstelle` | Mindestens eine dieser Fundstellen existiert nicht | Geprüft wird das Dateisystem beim Lauf, nicht am Stand. Eine existierende Datei heißt nicht, dass die Aussage noch stimmt. |
 | `g2.fundstelle_nicht_pruefbar` | Mindestens eine Fundstelle ließ sich nicht prüfen, etwa ein Ordner ohne Leserecht | Wer mit anderen Rechten zählt, bekommt andere Zahlen |
-| `w1.angelegt`, `w1.umbenannt`, `w1.geloescht`, `w1.geloescht_commits` | Verlauf bis `--stand`, mit Git-Umbenennungserkennung. Gelöscht zählt nur, was am Stand nicht wieder da ist. | Git paart eine Löschung mit einer ähnlichen Neuanlage im selben Commit als Umbenennung. Umbenennen mit Umschreiben gilt dagegen als Löschung. |
-| `w2.restverweise`, `…_ziele`, `…_dateien` | Verweise im Bestand am Stand auf gelöschte Einträge | Ein Verweis ist keine Wirkung. Manche Verweise sind gewollt, etwa „ersetzt durch“. |
+| `w1.angelegt`, `w1.umbenannt`, `w1.geloescht`, `w1.geloescht_commits` | Verlauf bis `--stand`, mit Git-Umbenennungserkennung. `w1.angelegt` zählt verschiedene Dateinamen, eine Wiederanlage zählt nicht erneut. Gelöscht zählt nur, was am Stand nicht wieder da ist. Löschungen und Umbenennungen, die erst im Merge-Commit entstehen, zählen mit; was ein Seitenzweig schon gelöscht oder umbenannt hat, zählt nicht doppelt. | Git paart eine Löschung mit einer ähnlichen Neuanlage im selben Commit als Umbenennung. Umbenennen mit Umschreiben gilt dagegen als Löschung. Ein Merge zählt nur, was gegen jeden Elternteil gleich geändert ist (angelegt, gelöscht oder umbenannt). |
+| `w2.restverweise`, `…_ziele`, `…_dateien` | Verweise im Bestand am Stand auf gelöschte Einträge, jeweils auf den zuletzt gelöschten Namen | Ein Verweis ist keine Wirkung. Manche Verweise sind gewollt, etwa „ersetzt durch“. Wurde ein Eintrag umbenannt und dann gelöscht, zählen Verweise auf den früheren Namen nicht. |
 | `w1.klasse.*` | Summen je Klasse aus `--widerruf-zuordnung` | Die Zuordnung ist Handarbeit auf Grundlage von Selbstauskünften |
 
 Ob ein widerrufener Eintrag noch **wirkt**, zählt das Skript nicht. Inhalte können in Transkripten, Notizen und Zusammenfassungen weiterleben. Ebenso wenig lässt sich nachweisen, welcher Eintrag eine bestimmte Entscheidung beeinflusst hat.
@@ -64,14 +68,34 @@ Ob ein widerrufener Eintrag noch **wirkt**, zählt das Skript nicht. Inhalte kö
 - **Mehrere Kunden in einem Bereich:** Ein Bereich kann mehreren Kunden gehören. Fremd ist eine Kennung, deren Kunde nicht zu den Kunden des Bereichs gehört.
 - **Neutraler Bereich:** einer, der keinem Kunden gehört.
 
-Das Ergebnis geht **nur** in die Datei `--intern-aus`, mit Rechten `600`. Auf stdout steht allein `frage5=geschrieben`, auf stderr nichts. Liegt das Ziel in einem Git-Arbeitsbaum, bricht das Skript mit Exit 6 ab.
+Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `frage5=geschrieben`, auf stderr nichts.
+
+- **Schreiben:** Das Ergebnis entsteht als neue Datei mit Rechten `600` im Zielordner und ersetzt danach das Ziel. Ein bestehendes Ziel wird also nie beschrieben: Weite Rechte und Hardlinks des alten Ziels gehen nicht auf das Ergebnis über.
+- **Git-Sperre:** Liegt das Ziel (angegeben oder nach Auflösen von Symlinks) in einem Git-Arbeitsbaum, bricht das Skript mit Exit 6 ab. Geprüft wird jeder übergeordnete Ordner auf `.git`, auch ein kaputtes, und zusätzlich Git selbst, ohne `GIT_*`-Umgebung. Im Zweifel sperrt das Skript.
 
 ## Schutz und Fehler
 
-- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften) und Verweisziele des Bestands. Ein Treffer ergibt Exit 4, ohne Fundstelle. Reine Datums- und Zahlenziele sind ausgenommen.
+- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften) und Verweisziele des Bestands. Ein Treffer ergibt Exit 4, ohne Fundstelle. Reine Datums- und Zahlenziele sind ausgenommen, ebenso der feste Text `frage5=geschrieben`.
+- **Aufruffehler** (unbekannte Option, fehlende oder unverträgliche Angaben): Exit 1 mit einem festen Text, ohne das falsche Argument. `--help` zeigt die Hilfe.
+- **Git-Aufrufe** laufen ohne `GIT_*`-Umgebung und mit `LC_ALL=C`.
 - **Unlesbar** ist ein Eintrag ohne gültiges UTF-8 oder ohne geschlossenes Frontmatter. Das ergibt Exit 2 mit der Anzahl, außer mit `--tolerant`.
 - **Git-Quelle unbrauchbar** (unbekannter Stand, flacher Klon, leerer Pfad): Exit 3.
 - **Unerwarteter Fehler,** etwa ein Eintrag ohne Leserecht: Exit 7. Gemeldet wird nur die Art des Fehlers, ohne Meldungstext und ohne Traceback. Diese könnten einen Pfad oder Namen aus dem Bestand enthalten. Das gilt auch für `--frage5`.
+- **Abbruch mit Strg-C (SIGINT):** Exit 130 mit festem Text, ohne Traceback. Eine angefangene Zwischendatei von Frage 5 wird entfernt.
+- **Geschlossene Ausgabe-Pipe** (etwa `| head -1`): Das Skript endet still durch SIGPIPE (Shell: Exit 141), auch mit `python3 -u`.
+
+| Exit | Bedeutung |
+|---|---|
+| 0 | gezählt |
+| 1 | Aufruf falsch, Repo- oder Kennungsliste nicht lesbar |
+| 2 | unlesbare Einträge (ohne `--tolerant`) |
+| 3 | Git-Quelle unbrauchbar |
+| 4 | Leckschutz |
+| 5 | Widerrufs-Zuordnung unvollständig, doppelt oder mit unbekannter Klasse |
+| 6 | Ziel von Frage 5 in Git, unklar oder nicht schreibbar |
+| 7 | unerwarteter Fehler |
+| 130 | abgebrochen (SIGINT) |
+| 141 (Shell) | Ausgabe-Pipe geschlossen (SIGPIPE) |
 
 ## Prüfen
 
@@ -81,7 +105,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 
 - Der Testbestand unter `testbestand/` ist frei erfunden. Jede bekannte Falle steht darin einmal.
 - Zwei Teile entstehen erst im Test: ein Eintrag mit kaputtem UTF-8 und der Git-Verlauf für die Löschungen.
-- Der Rot-Beweis setzt zehn Mutanten ein, und jeder muss einen Test rot machen:
+- Der Rot-Beweis setzt 27 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
   - unscharfer Ausschluss,
   - Anker immer gültig,
   - interner Verweis als Herkunft,
@@ -92,6 +116,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
   - Repo-Liste ignoriert,
   - Slash-Befehl als Pfad,
   - fehlende Zuordnung unbemerkt.
+- Die übrigen 17 decken die Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`.
 
 ## Grenzen
 

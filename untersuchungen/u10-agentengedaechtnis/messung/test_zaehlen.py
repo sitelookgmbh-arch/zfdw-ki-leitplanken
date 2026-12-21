@@ -11,11 +11,14 @@ Umgebung: ZAEHLEN_SKRIPT=<pfad> prueft eine andere Fassung des Skripts (Rot-Bewe
 
 import os
 import pathlib
+import py_compile
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HIER = pathlib.Path(__file__).resolve().parent
@@ -466,6 +469,290 @@ class Frage5(unittest.TestCase):
             for wort in ("nordlicht", "ostwind"):
                 self.assertNotIn(wort, (r.stdout + r.stderr).lower())
 
+# ---------- Fixrunde 1 (Pruefbericht zu PR #44, B1 bis B10) ----------
+
+def schreibe(ordner, name, koerper, kopf="", roh=None):
+    """Eintrag mit Frontmatter; roh ersetzt den ganzen Text (etwa fuer CRLF)."""
+    ordner.mkdir(parents=True, exist_ok=True)
+    text = roh if roh is not None else f"---\nname: {name}\ndescription: erfunden {name}\n{kopf}---\n\n{koerper}\n"
+    (ordner / f"{name}.md").write_bytes(text.encode("utf-8"))
+
+
+def ein_eintrag(tmp, koerper, *extra, kopf=""):
+    d = pathlib.Path(tmp) / "g"
+    schreibe(d, "e30", koerper, kopf)
+    r = lauf("--dir", d, *extra)
+    return r, (werte(r) if r.returncode == 0 else {})
+
+
+class Aufruf(unittest.TestCase):
+    """B1: Aufruffehler mit festem Text und Exit 1, ohne das falsche Argument."""
+
+    def test_unbekannte_option_nennt_kein_argument(self):
+        r = lauf("--kunde-KundenkennungFiktiv", "/fiktiv/KundeFiktiv/privat")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+        self.assertNotIn("fiktiv", r.stderr.lower())
+        self.assertIn("Aufruf falsch", r.stderr)
+
+    def test_widerspruch_nennt_kein_argument(self):
+        r = lauf("--dir", G, "--git", "/fiktiv/geheimes-repo")
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("geheim", r.stderr)
+
+    def test_hilfe_bleibt(self):
+        r = lauf("--help")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("--intern-aus", r.stdout)
+
+
+def skript_mit_name(tmp):
+    """Das Skript unter einem Namen mit erfundener Kennung: Ein Traceback naennte ihn."""
+    ziel = pathlib.Path(tmp) / "KundeFiktiv-skript.py"
+    ziel.symlink_to(SKRIPT)
+    return ziel
+
+
+class Abbruch(unittest.TestCase):
+    """B2: SIGINT und eine geschlossene Pipe enden ohne Traceback und ohne Pfad."""
+
+    def test_sigint_beim_lesen_der_kennungen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            fifo = tmp / "kennungen-KundeFiktiv.tsv"
+            os.mkfifo(fifo)
+            p = subprocess.Popen([sys.executable, str(skript_mit_name(tmp)), "--dir", G, "--frage5",
+                                  "--kennungen", fifo, "--intern-aus", tmp / "i.txt"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            time.sleep(1.5)  # wartet beim Oeffnen der FIFO
+            p.send_signal(signal.SIGINT)
+            out, err = p.communicate(timeout=20)
+            self.assertEqual(p.returncode, 130, err)
+            self.assertEqual(out, "")
+            self.assertNotIn("Traceback", err)
+            self.assertNotIn("KundeFiktiv", err)
+            self.assertEqual(list(tmp.glob(".zaehlen-*")), [])
+
+    def test_geschlossene_pipe(self):
+        for ungepuffert in (False, True):
+            for frage5 in (False, True):
+                with self.subTest(ungepuffert=ungepuffert, frage5=frage5), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    tmp = pathlib.Path(tmp)
+                    extra = (["--frage5", "--kennungen", BESTAND / "kennungen.tsv", "--intern-aus", tmp / "i.txt"]
+                             if frage5 else [])
+                    lesen, schreiben = os.pipe()
+                    os.close(lesen)
+                    p = subprocess.Popen([sys.executable, *(["-u"] if ungepuffert else []),
+                                          str(skript_mit_name(tmp)), "--dir", G, "--tolerant", *map(str, extra)],
+                                         stdout=schreiben, stderr=subprocess.PIPE, text=True)
+                    os.close(schreiben)
+                    _, err = p.communicate(timeout=60)
+                    self.assertEqual(p.returncode, -signal.SIGPIPE, err)
+                    self.assertNotIn("Traceback", err)
+                    self.assertNotIn("KundeFiktiv", err)
+
+
+class Ziel(unittest.TestCase):
+    """B3 und B4: Das Ergebnis von Frage 5 gelangt nie in einen Git-Arbeitsbaum."""
+
+    def lauf5(self, ziel, env=None):
+        return lauf("--dir", G, "--praefix-ausschliessen", "hub-", "--frage5",
+                    "--kennungen", BESTAND / "kennungen.tsv", "--intern-aus", ziel, env=env)
+
+    def test_git_umgebung_umgeht_die_sperre_nicht(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            (repo / "unter").mkdir(parents=True)
+            git(repo, "init", "-q")
+            ziel = repo / "unter" / "intern.txt"
+            r = self.lauf5(ziel, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(repo)))
+            self.assertEqual(r.returncode, 6, r.stderr)
+            self.assertFalse(ziel.exists())
+
+    def test_leerer_git_ordner_darueber_sperrt(self):
+        # Git selbst erkennt hier kein Repo; im Zweifel sperrt das Skript.
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "x" / ".git").mkdir(parents=True)
+            (pathlib.Path(tmp) / "x" / "unter").mkdir()
+            ziel = pathlib.Path(tmp) / "x" / "unter" / "intern.txt"
+            self.assertEqual(self.lauf5(ziel).returncode, 6)
+            self.assertFalse(ziel.exists())
+
+    def test_git_umgebung_lenkt_die_quelle_nicht_um(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = verlauf(tmp)
+            fremd = pathlib.Path(tmp) / "fremd"
+            fremd.mkdir()
+            git(fremd, "init", "-q")
+            ohne = verlauf_lauf(repo).stdout
+            r = lauf("--git", repo, "--pfad", "mem", "--stand", "HEAD", "--praefix-ausschliessen", "hub-",
+                     env=dict(os.environ, GIT_DIR=str(fremd / ".git")))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, ohne)
+
+    def test_hardlink_ins_repo_bleibt_unberuehrt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            innen = repo / "innen.txt"
+            innen.write_text("alt\n", encoding="utf-8")
+            aussen = pathlib.Path(tmp) / "aussen" / "intern.txt"
+            aussen.parent.mkdir()
+            os.link(innen, aussen)
+            r = self.lauf5(aussen)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(innen.read_text(encoding="utf-8"), "alt\n")
+            self.assertIn("f5.eintraege=", aussen.read_text(encoding="utf-8"))
+
+    def test_bestehendes_ziel_wird_ersetzt_nicht_beschrieben(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ziel = pathlib.Path(tmp) / "intern.txt"
+            ziel.write_text("alt\n", encoding="utf-8")
+            ziel.chmod(0o666)
+            alt = ziel.stat().st_ino
+            r = self.lauf5(ziel)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotEqual(ziel.stat().st_ino, alt)
+            self.assertEqual(stat.S_IMODE(ziel.stat().st_mode), 0o600)
+            self.assertEqual(list(pathlib.Path(tmp).glob(".zaehlen-*")), [])
+
+
+class Frontmatter(unittest.TestCase):
+    """B5: CRLF wie LF, einzeilige Felder auch eingerueckt, Blockwert in Geltung unlesbar."""
+
+    def test_crlf_wird_gelesen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "g"
+            schreibe(d, "e31", "", roh="---\r\nname: e31\r\ndescription: erfunden\r\n---\r\n\r\nStand 21.12.2026\r\n")
+            r = lauf("--dir", d)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((werte(r)["eintraege"], werte(r)["h2.datum"]), ("1", "1"))
+
+    def test_eingeruecktes_geltungsfeld(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, w = ein_eintrag(tmp, "Text", "--stichtag", "2026-12-21", kopf="metadata:\n  gueltig_bis: 2026-12-20\n")
+            self.assertEqual((w["g1.geltung_festgelegt"], w["g1.abgelaufen"]), ("1", "1"))
+
+    def test_blockwert_in_geltungsfeld_ist_unlesbar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kopf = "gueltig_bis: >\n  2026-12-20\n"
+            r, _ = ein_eintrag(tmp, "Commit abc1234", kopf=kopf)
+            self.assertEqual(r.returncode, 2)
+            _, w = ein_eintrag(pathlib.Path(tmp) / "t", "Commit abc1234", "--tolerant", kopf=kopf)
+            self.assertEqual((w["eintraege"], w["unlesbar"], w["h2.datum"]), ("0", "1", "0"))
+
+
+class Verweise(unittest.TestCase):
+    """B6: Aufloesung wie in Obsidian, Adressen mit Schema sind extern, nur geschlossene
+    Wikilinks zaehlen. Dazu Markdown-Verweise, die vorher kein Test absicherte."""
+
+    def zaehle(self, koerper):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            vault = tmp / "vault"
+            (vault / "real").mkdir(parents=True)
+            (vault / "real" / "notiz.md").write_text("x\n", encoding="utf-8")
+            d = tmp / "g"
+            schreibe(d, "probe", "ohne Verweis")
+            schreibe(d, "e32", koerper)
+            r = lauf("--dir", d, "--vault", vault)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            return w["h2.anker.vault"], w["h2.verweise_nur_intern"]
+
+    def test_vault_aufloesung(self):
+        faelle = {"[[fehlt/notiz]]": "0", "[[real/notiz]]": "1", "[[notiz]]": "1",
+                  "[[real/notiz#Abschnitt|Alias]]": "1", "[Alias](real/notiz.md)": "1",
+                  "[Alias](./real/notiz.md#Anker)": "1", "[Alias](../vault/real/notiz.md)": "0", "[Alias](fehlt/notiz.md)": "0",
+                  "[Alias](https://example.invalid/notiz.md)": "0"}
+        for koerper, erwartet in faelle.items():
+            with self.subTest(koerper=koerper):
+                self.assertEqual(self.zaehle(koerper)[0], erwartet)
+
+    def test_nur_intern(self):
+        faelle = {"[[probe]]": "1", "[Probe](probe.md)": "1",
+                  "[[probe]] [Web](https://example.invalid/page)": "0",
+                  "[[probe]] siehe https://example.invalid/x": "0",
+                  "[[probe": "0"}
+        for koerper, erwartet in faelle.items():
+            with self.subTest(koerper=koerper):
+                self.assertEqual(self.zaehle(koerper)[1], erwartet)
+
+
+class PRAdresse(unittest.TestCase):
+    """B7 und die GitHub-PR-Adresse, die vorher kein Test absicherte."""
+
+    def test_hostgrenze(self):
+        faelle = {"https://github.com/x/y/pull/12": "1", "https://www.github.com/x/y/pull/12": "1",
+                  "https://notgithub.com/x/y/pull/12": "0", "https://api.github.com/x/y/pull/12": "0"}
+        for adresse, erwartet in faelle.items():
+            with self.subTest(adresse=adresse), tempfile.TemporaryDirectory() as tmp:
+                _, w = ein_eintrag(tmp, f"Stand 21.12.2026, {adresse}")
+                self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"]), (erwartet, erwartet))
+
+
+class Kalender(unittest.TestCase):
+    """B8: Nur echte Kalenderdaten; TT.MM. ohne Jahr laesst den 29.02. zu."""
+
+    def test_daten(self):
+        faelle = {"31.02.2026": "0", "2026-02-31": "0", "29.02.": "1", "29.02.2025": "0",
+                  "29.02.2024": "1", "2024-02-29": "1", "21.12.26": "1", "31.04.": "0"}
+        for datum, erwartet in faelle.items():
+            with self.subTest(datum=datum), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(ein_eintrag(tmp, f"am {datum} besprochen")[1]["h2.datum"], erwartet)
+
+
+class LeerzeichenPfad(unittest.TestCase):
+    """B9: Eine Code-Spanne mit Leerzeichen zaehlt als ganzer Pfad, wenn er existiert."""
+
+    def test_vorhandener_pfad_mit_leerzeichen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wurzel = pathlib.Path(tmp) / "wurzel"
+            (wurzel / "ordner mit leerzeichen").mkdir(parents=True)
+            (wurzel / "ordner mit leerzeichen" / "datei.txt").write_text("x\n", encoding="utf-8")
+            _, w = ein_eintrag(pathlib.Path(tmp) / "t", "siehe `/ordner mit leerzeichen/datei.txt`",
+                               "--wurzel", wurzel)
+            self.assertEqual((w["g2.mit_lokaler_fundstelle"], w["g2.veraltete_fundstelle"]), ("1", "0"))
+
+
+def merge_verlauf(tmp):
+    """Seitenzweig loescht und benennt um; der Merge loescht und benennt selbst noch je eine Datei."""
+    repo = pathlib.Path(tmp) / "repo"
+    m = repo / "mem"
+    m.mkdir(parents=True)
+    git(repo, "init", "-q")
+    for n in ("opfer", "seite", "bleibt", "umb", "wandert"):
+        (m / f"{n}.md").write_text(eintrag(n, f"Eintrag {n}"), encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "anlegen")
+    haupt = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    git(repo, "checkout", "-q", "-b", "seite")
+    git(repo, "rm", "-q", "mem/seite.md")
+    git(repo, "mv", "mem/umb.md", "mem/umb2.md")
+    git(repo, "commit", "-q", "-m", "seite")
+    git(repo, "checkout", "-q", haupt)
+    (m / "bleibt.md").write_text(eintrag("bleibt", "geaendert"), encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "haupt")
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", "seite")
+    git(repo, "rm", "-q", "mem/opfer.md")
+    git(repo, "mv", "mem/wandert.md", "mem/gewandert.md")
+    git(repo, "commit", "-q", "-m", "merge mit loeschung und umbenennung")
+    return repo
+
+
+class MergeVerlauf(unittest.TestCase):
+    """B10: Loeschungen und Umbenennungen erst im Merge zaehlen, aus dem Seitenzweig nicht doppelt."""
+
+    def test_loeschung_im_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = verlauf_lauf(merge_verlauf(tmp))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            self.assertEqual((w["w1.angelegt"], w["w1.umbenannt"], w["w1.geloescht"], w["w1.geloescht_commits"]),
+                             ("5", "2", "2", "2"))
+
 
 MUTANTEN = {
     "ausschluss_unscharf": ("return any(name.startswith(p) for p in args.praefix_ausschliessen)",
@@ -488,6 +775,40 @@ MUTANTEN = {
                               "Geltung.test_slash_befehl_ist_keine_fundstelle"),
     "zuordnung_fehlend_unbemerkt": ("    fehlend = len(geloescht - set(gesehen))", "    fehlend = 0",
                                     "Zuordnung.test_fehlende_zuordnung"),
+    # Fixrunde 1: je Punkt 1 bis 9 mindestens ein Mutant, dazu PR-Adresse und Markdown-Verweis.
+    "aufruf_mit_argument": ('sys.stderr.write(f"zaehlen.py: {AUFRUF_FALSCH}\\n")',
+                            'sys.stderr.write(f"zaehlen.py: {message}\\n")',
+                            "Aufruf.test_unbekannte_option_nennt_kein_argument"),
+    "sigint_mit_traceback": ("    signal.signal(signal.SIGINT, bei_sigint)\n", "",
+                             "Abbruch.test_sigint_beim_lesen_der_kennungen"),
+    "pipe_mit_traceback": ("        signal.signal(signal.SIGPIPE, signal.SIG_DFL)", "        pass",
+                           "Abbruch.test_geschlossene_pipe"),
+    "git_umgebung_bleibt": ('if not k.startswith("GIT_") and k != "LANGUAGE"', 'if k != "LANGUAGE"',
+                            "Ziel.test_git_umgebung_lenkt_die_quelle_nicht_um"),
+    "elternordner_ungeprueft": ('            if os.path.lexists(o / ".git"):', "            if False:",
+                                "Ziel.test_leerer_git_ordner_darueber_sperrt"),
+    "ziel_beschrieben": ("        os.replace(tmp, ziel)",
+                         "        pathlib.Path(ziel).write_text(pathlib.Path(tmp).read_text()); os.unlink(tmp)",
+                         "Ziel.test_hardlink_ins_repo_bleibt_unberuehrt"),
+    "crlf_unlesbar": ('    text = text.replace("\\r\\n", "\\n")\n', "", "Frontmatter.test_crlf_wird_gelesen"),
+    "blockwert_gelesen": ('    if any(BLOCKWERT.match(felder.get(f, "")) for f in args.geltungsfeld):\n        return None\n',
+                          "", "Frontmatter.test_blockwert_in_geltungsfeld_ist_unlesbar"),
+    "verweis_nur_dateiname": ('        if "/" not in ziel:\n            return bool(kandidaten)',
+                              "        if True:\n            return bool(kandidaten)", "Verweise.test_vault_aufloesung"),
+    "adresse_nicht_extern": ("    extern = bool(fremd) or bool(ADRESSE.search(text))", "    extern = False",
+                             "Verweise.test_nur_intern"),
+    "wikilink_offen": ('WIKILINK = re.compile(r"\\[\\[([^\\[\\]\\n]+?)\\]\\]")',
+                       'WIKILINK = re.compile(r"\\[\\[([^\\]|#\\n]+)")', "Verweise.test_nur_intern"),
+    "markdown_verweis_aus": ("    for ziel in MDLINK.findall(text):", "    for ziel in []:",
+                             "Verweise.test_vault_aufloesung"),
+    "github_ohne_hostgrenze": ('PR_URL = re.compile(r"(?<![\\w.-])(?:www', 'PR_URL = re.compile(r"(?:www',
+                               "PRAdresse.test_hostgrenze"),
+    "pr_adresse_aus": ("or PR_URL.search(koerper)", "or False", "PRAdresse.test_hostgrenze"),
+    "kalender_grob": ("        dt.date(jahr, monat, tag)\n        return True",
+                      "        return 1 <= monat <= 12 and 1 <= tag <= 31", "Kalender.test_daten"),
+    "leerzeichen_erstes_wort": ("            token = ganz\n", "            pass\n",
+                                "LeerzeichenPfad.test_vorhandener_pfad_mit_leerzeichen"),
+    "merge_ohne_cc": ('"log", "-M", "--cc",', '"log", "-M",', "MergeVerlauf.test_loeschung_im_merge"),
 }
 
 
@@ -501,11 +822,18 @@ class RotBeweis(unittest.TestCase):
                     self.assertEqual(quelle.count(alt), 1, f"{name}: Stelle nicht eindeutig")
                     mutant = pathlib.Path(tmp) / f"{name}.py"
                     mutant.write_text(quelle.replace(alt, neu), encoding="utf-8")
+                    # Ein Startfehler ist kein Beweis: Der Mutant muss uebersetzen und --help zeigen.
+                    py_compile.compile(str(mutant), doraise=True)
+                    hilfe = subprocess.run([sys.executable, str(mutant), "--help"], capture_output=True, text=True)
+                    self.assertEqual(hilfe.returncode, 0, f"{name}: Mutant startet nicht")
                     gruen = subprocess.run([sys.executable, __file__, test], capture_output=True, text=True)
                     rot = subprocess.run([sys.executable, __file__, test], capture_output=True, text=True,
                                          env=dict(os.environ, ZAEHLEN_SKRIPT=str(mutant)))
                     self.assertEqual(gruen.returncode, 0, gruen.stderr)
                     self.assertNotEqual(rot.returncode, 0, f"{name}: Mutant blieb gruen")
+                    # Fachlich rot: eine verfehlte Erwartung (FAIL), kein Fehler im Test (ERROR).
+                    self.assertIn("FAIL:", rot.stderr, f"{name}: kein fachlicher Fehlschlag")
+                    self.assertNotIn("ERROR:", rot.stderr, f"{name}: Fehler statt Fehlschlag")
 
 
 if __name__ == "__main__":

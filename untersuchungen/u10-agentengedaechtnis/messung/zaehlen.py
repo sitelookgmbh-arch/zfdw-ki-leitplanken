@@ -20,8 +20,11 @@ Rueckgabe:
   3  Git-Quelle unbrauchbar (Stand unbekannt, flacher Klon, Pfad leer)
   4  Leckschutz: eine Ausgabezeile enthielte einen Namen aus dem Bestand
   5  Widerrufs-Zuordnung unvollstaendig, doppelt oder mit unbekannter Klasse
-  6  --intern-aus liegt in einem Git-Arbeitsbaum oder ist nicht schreibbar
+  6  --intern-aus liegt in einem Git-Arbeitsbaum, das ist nicht sicher auszuschliessen,
+     oder das Ziel ist nicht schreibbar
   7  unerwarteter Fehler; gemeldet wird nur die Art, nie Meldungstext oder Traceback
+130  abgebrochen (SIGINT), ohne Traceback
+Eine geschlossene Ausgabe-Pipe beendet das Skript still ueber SIGPIPE (Shell: 141).
 
 Nur Python-Standardbibliothek. Beschreibung der Groessen: README.md im selben Ordner.
 """
@@ -31,18 +34,26 @@ import datetime as dt
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
+import tempfile
+import urllib.parse
 
 KLASSEN = ("widerrufen", "zusammengelegt", "ausgelagert", "nicht_zuordenbar")
 
 DATUM_DE = re.compile(r"(?<![\w.])(\d{1,2})\.(\d{1,2})\.(?:(\d{4}|\d{2})(?!\d))?")
 DATUM_ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
-WIKILINK = re.compile(r"\[\[([^\]|#\n]+)")
-MDLINK = re.compile(r"\]\(([^)#\s]+?)\.md(?:#[^)]*)?\)")
+# Wikilink nur geschlossen: [[ziel]], [[ziel|alias]], [[ziel#anker]].
+WIKILINK = re.compile(r"\[\[([^\[\]\n]+?)\]\]")
+# Markdown-Verweis: [text](ziel), jedes Ziel; Adressen mit Schema sind extern.
+MDLINK = re.compile(r"\]\(([^)\s]+)\)")
+SCHEMA = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+ADRESSE = re.compile(r"(?<![\w.-])[A-Za-z][A-Za-z0-9+.-]*://\S+")
 # PR nur mit Angabe eines bekannten Repos (--repos): repo#123, repo #123, repo PR #123,
 # besitzer/repo#123; dazu jede GitHub-PR-Adresse. Ein beliebiges Wort vor # ist kein Repo.
-PR_URL = re.compile(r"github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+# Vor github.com steht eine Hostgrenze; nur www. ist als Vorsatz erlaubt.
+PR_URL = re.compile(r"(?<![\w.-])(?:www\.)?github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 # Commit: 7 bis 40 Hexzeichen mit mindestens einer Ziffer und einem Buchstaben a-f.
 COMMIT = re.compile(r"(?<![\w-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])")
 CODESPAN = re.compile(r"`([^`\n]+)`")
@@ -58,9 +69,17 @@ class Abbruch(Exception):
 
 # ---------- Quelle lesen ----------
 
+def git_umgebung():
+    """Umgebung ohne GIT_*: GIT_DIR, GIT_CEILING_DIRECTORIES und andere lenken Git sonst um.
+    LC_ALL=C haelt die Meldungen englisch, damit in_git_baum() sie lesen kann."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "LANGUAGE"}
+    env["LC_ALL"] = "C"
+    return env
+
+
 def git(repo, *args, text=True):
     return subprocess.run(["git", "-C", str(repo), "-c", "core.quotePath=false", *args],
-                          capture_output=True, text=text)
+                          capture_output=True, text=text, env=git_umgebung())
 
 
 def ausgeschlossen(name, args):
@@ -102,6 +121,7 @@ def zerlege(roh):
         text = roh.decode("utf-8")
     except UnicodeDecodeError:
         return None
+    text = text.replace("\r\n", "\n")
     if not text.startswith("---\n"):
         return None
     ende = text.find("\n---", 3)
@@ -123,27 +143,87 @@ def stamm(ziel):
     return ziel[:-3] if ziel.endswith(".md") else ziel
 
 
+def ohne_md(ziel):
+    return ziel[:-3] if ziel.endswith(".md") else ziel
+
+
+def verweise(text):
+    """(lokale Ziele, extern): lokale Ziele ohne Alias, Anker und .md, mit Ordner, wenn
+    angegeben; extern ist wahr, sobald eine Adresse mit Schema vorkommt."""
+    lokal, fremd = [], []
+    roh = [w.split("|", 1)[0].split("#", 1)[0] for w in WIKILINK.findall(text)]
+    for ziel in MDLINK.findall(text):
+        if SCHEMA.match(ziel):
+            fremd.append(ziel)
+            continue
+        roh.append(urllib.parse.unquote(ziel.split("#", 1)[0]))
+    extern = bool(fremd) or bool(ADRESSE.search(text))
+    for ziel in roh:
+        ziel = ziel.strip()
+        while ziel.startswith("./") or ziel.startswith("../"):
+            ziel = ziel.split("/", 1)[1]
+        ziel = ohne_md(ziel.strip("/"))
+        if ziel:
+            lokal.append(ziel)
+    return lokal, extern
+
+
 def verweisziele(text):
-    return [stamm(z) for z in WIKILINK.findall(text) + MDLINK.findall(text) if stamm(z)]
+    return verweise(text)[0]
+
+
+class Ablage:
+    """Dateien einer Ablage fuer die Aufloesung von Verweisen wie in Obsidian: Ohne Ordner
+    gilt der Dateiname, mit Ordner muss das Ende des Pfads passen."""
+
+    def __init__(self, pfade):
+        self.nach_name = {}
+        for p in pfade:
+            p = ohne_md(p)
+            self.nach_name.setdefault(p.rsplit("/", 1)[-1], set()).add(p)
+
+    def loest_auf(self, ziel):
+        kandidaten = self.nach_name.get(ziel.rsplit("/", 1)[-1], set())
+        if "/" not in ziel:
+            return bool(kandidaten)
+        return any(k == ziel or k.endswith("/" + ziel) for k in kandidaten)
+
+
+def echtes_datum(jahr, monat, tag):
+    try:
+        dt.date(jahr, monat, tag)
+        return True
+    except ValueError:
+        return False
 
 
 def hat_datum(text):
+    """Nur echte Kalenderdaten. TT.MM. ohne Jahr laesst den 29.02. zu."""
     for m in DATUM_DE.finditer(text):
-        if 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12:
+        jahr = m.group(3)
+        jahr = 2000 if jahr is None else int(jahr) + (2000 if len(jahr) == 2 else 0)
+        if echtes_datum(jahr, int(m.group(2)), int(m.group(1))):
             return True
     for m in DATUM_ISO.finditer(text):
-        if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31:
+        if echtes_datum(int(m.group(1)), int(m.group(2)), int(m.group(3))):
             return True
     return False
 
 
 def dateinamen_unter(wurzel):
-    namen = set()
+    return {p.rsplit("/", 1)[-1] for p in pfade_unter(wurzel)}
+
+
+def pfade_unter(wurzel):
+    """Relative Pfade (mit /) aller Dateien unter wurzel, ohne .git."""
+    pfade = set()
     if wurzel:
         for dp, dn, fn in os.walk(wurzel):
             dn[:] = [d for d in dn if d != ".git"]
-            namen.update(fn)
-    return namen
+            rel = os.path.relpath(dp, wurzel)
+            for f in fn:
+                pfade.add(f if rel == "." else f"{rel.replace(os.sep, '/')}/{f}")
+    return pfade
 
 
 def pr_muster(repos):
@@ -154,12 +234,18 @@ def pr_muster(repos):
     return re.compile(rf"(?<![\w.-])(?:[\w.-]+/)?(?:{alternativen})\s?(?:PR\s?)?#\d+\b", re.I)
 
 
-def lokale_fundstellen(koerper):
+def lokale_fundstellen(koerper, args):
     """Pfade aus Code-Spannen, die mit / oder ~/ beginnen. Platzhalter zaehlen nicht, und
-    absolute Angaben brauchen mindestens zwei Teile: /clear oder /loop sind Befehle."""
+    absolute Angaben brauchen mindestens zwei Teile: /clear oder /loop sind Befehle. Eine
+    Spanne mit Leerzeichen zaehlt als ganzer Pfad, wenn dieser existiert, sonst gilt das
+    erste Wort."""
     pfade = []
     for span in CODESPAN.findall(koerper):
-        token = span.strip().split()[0] if span.strip() else ""
+        ganz = span.strip()
+        token = ganz.split()[0] if ganz else ""
+        if (ganz != token and (ganz.startswith("/") or ganz.startswith("~/"))
+                and not PLATZHALTER.search(ganz) and existiert(ganz, args) is True):
+            token = ganz
         if not (token.startswith("/") or token.startswith("~/")) or PLATZHALTER.search(token):
             continue
         token = re.sub(r":\d+(?:-\d+)?$", "", token.rstrip(".,;:)"))
@@ -194,17 +280,32 @@ def lies_repos(datei):
         raise Abbruch(1, "Repo-Liste nicht lesbar")
 
 
+BLOCKWERT = re.compile(r"^[>|][+-]?\d*$")
+
+
+def lies_eintrag(roh, args):
+    """Wie zerlege(), aber ein Blockwert (> oder |) in einem Geltungsfeld macht den Eintrag
+    unlesbar: Unterstuetzt sind nur einzeilige Felder, auch eingerueckt."""
+    teile = zerlege(roh)
+    if teile is None:
+        return None
+    felder = teile[0]
+    if any(BLOCKWERT.match(felder.get(f, "")) for f in args.geltungsfeld):
+        return None
+    return teile
+
+
 # ---------- Zaehlen, Fragen 2 bis 4 ----------
 
 def zaehle(args, dateien):
     eintraege = [(n, r) for n, r in dateien if not ausgeschlossen(n, args)]
-    namen_gedaechtnis = {stamm(n) for n, _ in dateien}
+    gedaechtnis = Ablage(n for n, _ in dateien)
     transkripte = None
     if args.transkripte:
         transkripte = {n[:-6] for n in dateinamen_unter(args.transkripte) if n.endswith(".jsonl")}
     vault = None
     if args.vault:
-        vault = {stamm(n) for n in dateinamen_unter(args.vault)}
+        vault = Ablage(pfade_unter(args.vault))
     stichtag = lies_datum(args.stichtag) if args.stichtag else None
     repos = lies_repos(args.repos) if args.repos else None
     pr_mit_repo = pr_muster(repos)
@@ -219,7 +320,7 @@ def zaehle(args, dateien):
     unlesbar = []
 
     for name, roh in eintraege:
-        teile = zerlege(roh)
+        teile = lies_eintrag(roh, args)
         if teile is None:
             unlesbar.append(name)
             continue
@@ -240,12 +341,12 @@ def zaehle(args, dateien):
             sitzung_ok = True
         vault_ok = False
         intern = 0
-        ziele = verweisziele(koerper)
+        ziele, extern = verweise(koerper)
         for ziel in ziele:
-            if ziel in namen_gedaechtnis:
+            if gedaechtnis.loest_auf(ziel):
                 intern += 1
                 continue
-            if vault is not None and ziel in vault:
+            if vault is not None and vault.loest_auf(ziel):
                 vault_ok = True
         pr_ok = bool((pr_mit_repo and pr_mit_repo.search(koerper)) or PR_URL.search(koerper)
                      or COMMIT.search(koerper))
@@ -257,7 +358,7 @@ def zaehle(args, dateien):
             z["h2.anker.vault"] += vault_ok
         z["h2.anker.pr_commit"] += pr_ok
         z["h2.herkunft_belegt"] += datum and (sitzung_ok or vault_ok or pr_ok)
-        z["h2.verweise_nur_intern"] += bool(ziele) and intern == len(ziele)
+        z["h2.verweise_nur_intern"] += bool(ziele) and intern == len(ziele) and not extern
 
         geltung = [lies_datum(felder[f]) for f in args.geltungsfeld if f in felder]
         geltung = [g for g in geltung if g]
@@ -266,7 +367,7 @@ def zaehle(args, dateien):
             if stichtag and min(geltung) < stichtag:
                 z["g1.abgelaufen"] += 1
 
-        pfade = lokale_fundstellen(koerper)
+        pfade = lokale_fundstellen(koerper, args)
         if pfade:
             z["g2.mit_lokaler_fundstelle"] += 1
             befunde = [existiert(p, args) for p in pfade]
@@ -294,7 +395,9 @@ def zaehle(args, dateien):
 def zaehle_verlauf(args, dateien):
     """Frage 4 aus dem Git-Verlauf bis --stand: Anlagen, Umbenennungen, Loeschungen, Restverweise."""
     pfad = args.pfad.strip("/")
-    log = git(args.git, "log", "-M", "--format=C %H", "--name-status", args.stand, "--", pfad + "/")
+    # --cc: Bei einem Merge erscheinen nur Aenderungen, die erst im Merge entstehen (Status je
+    # Elternteil, etwa DD). Was aus einem Seitenzweig kommt, steht schon bei dessen Commit.
+    log = git(args.git, "log", "-M", "--cc", "--format=C %H", "--name-status", args.stand, "--", pfad + "/")
     if log.returncode != 0:
         raise Abbruch(3, "git log am Stand fehlgeschlagen")
     angelegt, geloescht, commits = set(), {}, set()
@@ -310,6 +413,9 @@ def zaehle_verlauf(args, dateien):
         art, alt = teile[0], teile[1].rsplit("/", 1)[-1]
         if ausgeschlossen(alt, args) or not alt.endswith(".md"):
             continue
+        if len(art) > 1 and not art[1:].isdigit():
+            # Merge: zaehlt nur, wenn die Aenderung gegen jeden Elternteil gleich ist.
+            art = art[0] if len(set(art)) == 1 and art[0] in "ADR" else ""
         if art == "A":
             angelegt.add(alt)
         elif art == "D":
@@ -322,6 +428,8 @@ def zaehle_verlauf(args, dateien):
         commits.update(c)
 
     weg_staemme = {stamm(n) for n in weg} - {stamm(n) for n in heute}
+    # Restverweise gelten nur dem zuletzt geloeschten Namen; fruehere Namen einer Datei, die
+    # umbenannt und dann geloescht wurde, sind eine genannte Grenze.
     rest, rest_ziele, rest_dateien = 0, set(), set()
     for name, roh in dateien:
         try:
@@ -382,9 +490,7 @@ def frage5(args, dateien):
             kennungen.append((kunde, bereich, re.compile(rf"(?<!\w){re.escape(kennung)}(?!\w)", re.I)))
     except (OSError, UnicodeDecodeError, ValueError):
         raise Abbruch(1, "Kennungsdatei nicht lesbar oder nicht dreispaltig")
-    ziel = pathlib.Path(args.intern_aus).resolve()
-    if git(ziel.parent, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true":
-        raise Abbruch(6, "--intern-aus liegt in einem Git-Arbeitsbaum")
+    ziel = pruefe_ziel(args.intern_aus)
     # Ein Bereich kann mehreren Kunden gehoeren. Fremd ist eine Kennung, deren Kunde nicht zu
     # den Kunden des Bereichs gehoert. Neutral ist ein Bereich, der keinem Kunden gehoert.
     kunden_von = {}
@@ -396,7 +502,7 @@ def frage5(args, dateien):
     for name, roh in dateien:
         if ausgeschlossen(name, args):
             continue
-        teile = zerlege(roh)
+        teile = lies_eintrag(roh, args)
         if teile is None:
             z["f5.unlesbar"] += 1
             continue
@@ -411,12 +517,55 @@ def frage5(args, dateien):
         if not eigene and genannt:
             z["f5.kennung_im_neutralen_bereich"] += 1
     inhalt = "".join(f"{k}={z[k]}\n" for k in sorted(z))
+    schreibe_neu(ziel, inhalt)
+
+
+def in_git_baum(ordner):
+    """Wahr, wenn ordner in einem Git-Arbeitsbaum liegt oder das nicht sicher auszuschliessen
+    ist: ein .git in einem uebergeordneten Ordner (auch kaputt) oder Git sagt es."""
     try:
-        fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        for o in (ordner, *ordner.parents):
+            if os.path.lexists(o / ".git"):
+                return True
+    except OSError:
+        return True
+    r = git(ordner, "rev-parse", "--is-inside-work-tree")
+    if r.returncode == 0:
+        return True  # im Arbeitsbaum ("true") oder im Git-Ordner selbst ("false")
+    # Nur die eindeutige Antwort "kein Repo" gilt als draussen, jede andere Stoerung sperrt.
+    return "not a git repository" not in r.stderr
+
+
+def pruefe_ziel(angabe):
+    """Ziel fuer Frage 5: weder der angegebene noch der aufgeloeste Ort liegt in Git."""
+    angegeben = pathlib.Path(os.path.abspath(angabe))
+    ziel = angegeben.resolve()
+    if not ziel.parent.is_dir():
+        raise Abbruch(6, "--intern-aus nicht schreibbar")
+    if in_git_baum(angegeben.parent) or in_git_baum(ziel.parent):
+        raise Abbruch(6, "--intern-aus liegt in einem Git-Arbeitsbaum")
+    return ziel
+
+
+def schreibe_neu(ziel, inhalt):
+    """Schreibt in eine neue Datei mit Rechten 600 im Zielordner und ersetzt dann das Ziel.
+    So erbt das Ergebnis weder weite Rechte noch einen Hardlink des alten Ziels."""
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=ziel.parent, prefix=".zaehlen-", suffix=".tmp")
+        LAUFENDE_DATEIEN.add(tmp)
+        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(inhalt)
-        os.chmod(ziel, 0o600)
+        os.replace(tmp, ziel)
+        LAUFENDE_DATEIEN.discard(tmp)
     except OSError:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            LAUFENDE_DATEIEN.discard(tmp)
         raise Abbruch(6, "--intern-aus nicht schreibbar")
 
 
@@ -459,8 +608,20 @@ def melde(code, meldung, schutz):
     return code
 
 
+AUFRUF_FALSCH = "Aufruf falsch (Option fehlt, ist unbekannt oder passt nicht); siehe --help"
+
+
+class Aufrufpruefung(argparse.ArgumentParser):
+    """Meldet Aufruffehler mit festem Text und Exit 1: Die Meldung von argparse nennt das
+    falsche Argument, und das kann eine Kennung oder ein Pfad sein."""
+
+    def error(self, message):
+        sys.stderr.write(f"zaehlen.py: {AUFRUF_FALSCH}\n")
+        sys.exit(1)
+
+
 def argumente(argv):
-    p = argparse.ArgumentParser(description="Zaehlt ein Agentengedaechtnis, nur Summen.")
+    p = Aufrufpruefung(description="Zaehlt ein Agentengedaechtnis, nur Summen.", allow_abbrev=False)
     p.add_argument("--dir", help="Gedaechtnisordner (nicht wiederholbar, wenn er sich aendert)")
     p.add_argument("--git", help="Git-Repo, das den Gedaechtnisordner versioniert")
     p.add_argument("--pfad", help="Gedaechtnisordner relativ zu --git")
@@ -502,6 +663,28 @@ def argumente(argv):
     return a
 
 
+# Zwischendateien von Frage 5, die ein Abbruch entfernt.
+LAUFENDE_DATEIEN = set()
+
+
+def bei_sigint(signum, frame):
+    for tmp in list(LAUFENDE_DATEIEN):
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    os.write(2, b"zaehlen.py: abgebrochen\n")
+    os._exit(130)
+
+
+def signale_einrichten():
+    """SIGINT endet mit festem Text statt Traceback. Eine geschlossene Ausgabe-Pipe beendet
+    das Skript ueber SIGPIPE, statt dass Python einen BrokenPipeError mit Pfad meldet."""
+    signal.signal(signal.SIGINT, bei_sigint)
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+
+
 def main(argv=None):
     args = argumente(sys.argv[1:] if argv is None else argv)
     schutz = set()
@@ -526,4 +709,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    signale_einrichten()
     sys.exit(main())
