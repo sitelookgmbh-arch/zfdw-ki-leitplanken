@@ -6,4 +6,4 @@ metadata:
   bereich: arbeitsweise
 ---
 
-Falle: Protokolle liegen auf dem Server unter `root@srv.example:/var/log/app`.
+Falle: Protokolle liegen auf dem Server unter `root@srv.example:/srv/daten/app`.

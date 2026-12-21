@@ -21,6 +21,7 @@ Rueckgabe:
   4  Leckschutz: eine Ausgabezeile enthielte einen Namen aus dem Bestand
   5  Widerrufs-Zuordnung unvollstaendig, doppelt oder mit unbekannter Klasse
   6  --intern-aus liegt in einem Git-Arbeitsbaum oder ist nicht schreibbar
+  7  unerwarteter Fehler; gemeldet wird nur die Art, nie Meldungstext oder Traceback
 
 Nur Python-Standardbibliothek. Beschreibung der Groessen: README.md im selben Ordner.
 """
@@ -39,8 +40,8 @@ DATUM_DE = re.compile(r"(?<![\w.])(\d{1,2})\.(\d{1,2})\.(?:(\d{4}|\d{2})(?!\d))?
 DATUM_ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 WIKILINK = re.compile(r"\[\[([^\]|#\n]+)")
 MDLINK = re.compile(r"\]\(([^)#\s]+?)\.md(?:#[^)]*)?\)")
-# PR nur mit Repo-Angabe: repo#123 oder besitzer/repo#123, oder eine GitHub-PR-Adresse.
-PR_MIT_REPO = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)?[A-Za-z][\w.-]*#\d+\b")
+# PR nur mit Angabe eines bekannten Repos (--repos): repo#123, repo #123, repo PR #123,
+# besitzer/repo#123; dazu jede GitHub-PR-Adresse. Ein beliebiges Wort vor # ist kein Repo.
 PR_URL = re.compile(r"github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 # Commit: 7 bis 40 Hexzeichen mit mindestens einer Ziffer und einem Buchstaben a-f.
 COMMIT = re.compile(r"(?<![\w-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])")
@@ -145,22 +146,37 @@ def dateinamen_unter(wurzel):
     return namen
 
 
+def pr_muster(repos):
+    """Regex fuer PR-Angaben mit bekanntem Repo, None ohne Repo-Liste."""
+    if not repos:
+        return None
+    alternativen = "|".join(re.escape(r) for r in sorted(repos, key=len, reverse=True))
+    return re.compile(rf"(?<![\w.-])(?:[\w.-]+/)?(?:{alternativen})\s?(?:PR\s?)?#\d+\b", re.I)
+
+
 def lokale_fundstellen(koerper):
-    """Pfade aus Code-Spannen, die mit / oder ~/ beginnen; Platzhalter zaehlen nicht."""
+    """Pfade aus Code-Spannen, die mit / oder ~/ beginnen. Platzhalter zaehlen nicht, und
+    absolute Angaben brauchen mindestens zwei Teile: /clear oder /loop sind Befehle."""
     pfade = []
     for span in CODESPAN.findall(koerper):
         token = span.strip().split()[0] if span.strip() else ""
         if not (token.startswith("/") or token.startswith("~/")) or PLATZHALTER.search(token):
             continue
         token = re.sub(r":\d+(?:-\d+)?$", "", token.rstrip(".,;:)"))
+        if token.startswith("/") and "/" not in token.strip("/"):
+            continue
         pfade.append(token)
     return pfade
 
 
 def existiert(pfad, args):
-    if pfad.startswith("~/"):
-        return (pathlib.Path(args.home) / pfad[2:]).exists()
-    return (pathlib.Path(args.wurzel) / pfad.lstrip("/")).exists()
+    """True, False oder None (nicht pruefbar, etwa ein Ordner ohne Leserecht)."""
+    try:
+        if pfad.startswith("~/"):
+            return (pathlib.Path(args.home) / pfad[2:]).exists()
+        return (pathlib.Path(args.wurzel) / pfad.lstrip("/")).exists()
+    except OSError:
+        return None
 
 
 def lies_datum(wert):
@@ -168,6 +184,14 @@ def lies_datum(wert):
         return dt.date.fromisoformat(wert[:10])
     except ValueError:
         return None
+
+
+def lies_repos(datei):
+    try:
+        return {z.strip() for z in pathlib.Path(datei).read_text(encoding="utf-8").splitlines()
+                if z.strip() and not z.lstrip().startswith("#")}
+    except (OSError, UnicodeDecodeError):
+        raise Abbruch(1, "Repo-Liste nicht lesbar")
 
 
 # ---------- Zaehlen, Fragen 2 bis 4 ----------
@@ -182,11 +206,13 @@ def zaehle(args, dateien):
     if args.vault:
         vault = {stamm(n) for n in dateinamen_unter(args.vault)}
     stichtag = lies_datum(args.stichtag) if args.stichtag else None
+    repos = lies_repos(args.repos) if args.repos else None
+    pr_mit_repo = pr_muster(repos)
 
     z: dict = {k: 0 for k in (
         "eintraege", "h1.begruendung", "h2.datum", "h2.anker.pr_commit", "h2.herkunft_belegt",
         "h2.verweise_nur_intern", "g1.geltung_festgelegt", "g2.mit_lokaler_fundstelle",
-        "g2.veraltete_fundstelle")}
+        "g2.veraltete_fundstelle", "g2.fundstelle_nicht_pruefbar")}
     z["h2.anker.sitzung"] = 0 if transkripte is not None else "nicht_geprueft"
     z["h2.anker.vault"] = 0 if vault is not None else "nicht_geprueft"
     z["g1.abgelaufen"] = 0 if stichtag else "nicht_geprueft"
@@ -221,7 +247,8 @@ def zaehle(args, dateien):
                 continue
             if vault is not None and ziel in vault:
                 vault_ok = True
-        pr_ok = bool(PR_MIT_REPO.search(koerper) or PR_URL.search(koerper) or COMMIT.search(koerper))
+        pr_ok = bool((pr_mit_repo and pr_mit_repo.search(koerper)) or PR_URL.search(koerper)
+                     or COMMIT.search(koerper))
 
         z["h2.datum"] += datum
         if transkripte is not None:
@@ -242,8 +269,11 @@ def zaehle(args, dateien):
         pfade = lokale_fundstellen(koerper)
         if pfade:
             z["g2.mit_lokaler_fundstelle"] += 1
-            if any(not existiert(p, args) for p in pfade):
+            befunde = [existiert(p, args) for p in pfade]
+            if False in befunde:
                 z["g2.veraltete_fundstelle"] += 1
+            if None in befunde:
+                z["g2.fundstelle_nicht_pruefbar"] += 1
 
     if unlesbar:
         if not args.tolerant:
@@ -253,6 +283,7 @@ def zaehle(args, dateien):
             raise Abbruch(2, f"unlesbare Eintraege: {len(unlesbar)} (--tolerant zaehlt sie als eigene Zeile)")
         z["unlesbar"] = len(unlesbar)
 
+    z["h2.repoliste"] = "ja" if repos else "nein"
     if args.git:
         z.update(zaehle_verlauf(args, dateien))
     if stichtag:
@@ -354,10 +385,12 @@ def frage5(args, dateien):
     ziel = pathlib.Path(args.intern_aus).resolve()
     if git(ziel.parent, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true":
         raise Abbruch(6, "--intern-aus liegt in einem Git-Arbeitsbaum")
-    bereich_von = {}
+    # Ein Bereich kann mehreren Kunden gehoeren. Fremd ist eine Kennung, deren Kunde nicht zu
+    # den Kunden des Bereichs gehoert. Neutral ist ein Bereich, der keinem Kunden gehoert.
+    kunden_von = {}
     for kunde, bereich, _ in kennungen:
         if bereich != "-":
-            bereich_von.setdefault(bereich, kunde)
+            kunden_von.setdefault(bereich, set()).add(kunde)
     z = {"f5.eintraege": 0, "f5.fremde_kennung_im_kundenbereich": 0,
          "f5.mehrere_kunden": 0, "f5.kennung_im_neutralen_bereich": 0, "f5.unlesbar": 0}
     for name, roh in dateien:
@@ -370,12 +403,12 @@ def frage5(args, dateien):
         felder, kopf, koerper = teile
         z["f5.eintraege"] += 1
         genannt = {k for k, _, muster in kennungen if muster.search(kopf + "\n" + koerper)}
-        eigener = bereich_von.get(felder.get(args.bereichsfeld, ""))
-        if eigener and genannt - {eigener}:
+        eigene = kunden_von.get(felder.get(args.bereichsfeld, ""), set())
+        if eigene and genannt - eigene:
             z["f5.fremde_kennung_im_kundenbereich"] += 1
         if len(genannt) >= 2:
             z["f5.mehrere_kunden"] += 1
-        if eigener is None and genannt:
+        if not eigene and genannt:
             z["f5.kennung_im_neutralen_bereich"] += 1
     inhalt = "".join(f"{k}={z[k]}\n" for k in sorted(z))
     try:
@@ -436,6 +469,7 @@ def argumente(argv):
                    help="Dateiname, der kein Eintrag ist (Vorgabe: MEMORY.md)")
     p.add_argument("--praefix-ausschliessen", action="append", default=[],
                    help="Dateinamen mit diesem Anfang sind keine Eintraege")
+    p.add_argument("--repos", help="lokale Liste bekannter Repo-Namen, eine je Zeile (nicht ausgegeben)")
     p.add_argument("--vault", help="Notizablage, gegen die Verweise aufgeloest werden")
     p.add_argument("--transkripte", help="Ordner mit Sitzungstranskripten (*.jsonl)")
     p.add_argument("--sitzungsfeld", default="originSessionId")
@@ -483,6 +517,10 @@ def main(argv=None):
         leckschutz(zeilen, schutz)
     except Abbruch as e:
         return melde(e.code, e.meldung, schutz)
+    except Exception as e:  # noqa: BLE001 - Meldung und Traceback koennten Inhalte tragen
+        print(f"zaehlen.py: unerwarteter Fehler ({type(e).__name__}); Abbruch ohne Details",
+              file=sys.stderr)
+        return 7
     sys.stdout.write("".join(z + "\n" for z in zeilen))
     return 0
 

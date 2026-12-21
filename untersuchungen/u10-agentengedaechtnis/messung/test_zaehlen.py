@@ -40,15 +40,20 @@ FALLEN = {
     "PR ohne Repo": "e06-pr-ohne-repo.md",
     "Hexwort ohne Ziffer": "e08-hexwort.md",
     "erfundene Kunden fuer Frage 5": "e17-kunde-nordlicht.md",
+    "Slash-Befehl statt Pfad": "e23-slash-befehl.md",
+    "PR mit Leerzeichen": "e24-pr-mit-leerzeichen.md",
+    "Wort vor # ohne Repo": "e25-pr-wort.md",
+    "API-Pfad (Grenze)": "e26-api-pfad.md",
 }
 
 ERWARTET = {
-    "eintraege": "18", "unlesbar": "2", "stichtag": "2026-12-21",
-    "h1.begruendung": "2", "h2.datum": "9", "h2.herkunft_belegt": "4",
-    "h2.anker.sitzung": "1", "h2.anker.vault": "1", "h2.anker.pr_commit": "2",
-    "h2.verweise_nur_intern": "1",
+    "eintraege": "22", "unlesbar": "2", "stichtag": "2026-12-21",
+    "h1.begruendung": "2", "h2.datum": "11", "h2.herkunft_belegt": "5",
+    "h2.anker.sitzung": "1", "h2.anker.vault": "1", "h2.anker.pr_commit": "3",
+    "h2.verweise_nur_intern": "1", "h2.repoliste": "ja",
     "g1.geltung_festgelegt": "2", "g1.abgelaufen": "1",
-    "g2.mit_lokaler_fundstelle": "2", "g2.veraltete_fundstelle": "1",
+    "g2.mit_lokaler_fundstelle": "3", "g2.veraltete_fundstelle": "2",
+    "g2.fundstelle_nicht_pruefbar": "0",
 }
 
 
@@ -60,7 +65,8 @@ def lauf(*args, env=None):
 def voll(ordner=G, *extra):
     return lauf("--dir", ordner, "--praefix-ausschliessen", "hub-", "--tolerant",
                 "--vault", BESTAND / "vault", "--transkripte", BESTAND / "transkripte",
-                "--wurzel", BESTAND / "wurzel", "--home", BESTAND / "home",
+                "--wurzel", BESTAND / "wurzel", "--home", BESTAND / "heim",
+                "--repos", BESTAND / "repos.txt",
                 "--stichtag", "2026-12-21", *extra)
 
 
@@ -93,7 +99,7 @@ class Bestand(unittest.TestCase):
         self.assertEqual(zeilen, sorted(zeilen))
         for z in zeilen:
             wert = z.split("=", 1)[1]
-            self.assertRegex(wert, r"^(\d+|nicht_geprueft|\d{4}-\d\d-\d\d)$", z)
+            self.assertRegex(wert, r"^(\d+|nicht_geprueft|ja|nein|\d{4}-\d\d-\d\d)$", z)
 
     def test_zwei_laeufe_byte_gleich(self):
         self.assertEqual(voll().stdout, voll().stdout)
@@ -153,6 +159,19 @@ class Herkunft(unittest.TestCase):
         w = self.einzeln("e06-pr-ohne-repo.md")
         self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"]), ("0", "0"))
 
+    def test_pr_mit_leerzeichen(self):
+        w = self.einzeln("e24-pr-mit-leerzeichen.md")
+        self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"]), ("1", "1"))
+
+    def test_pr_wort_ohne_repo(self):
+        w = self.einzeln("e25-pr-wort.md")
+        self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"]), ("0", "0"))
+
+    def test_ohne_repoliste_zaehlt_kein_pr_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w = werte(lauf("--dir", nur(tmp, "e05-pr-mit-repo.md")))
+            self.assertEqual((w["h2.anker.pr_commit"], w["h2.repoliste"]), ("0", "nein"))
+
     def test_commit(self):
         self.assertEqual(self.einzeln("e07-commit.md")["h2.anker.pr_commit"], "1")
 
@@ -176,13 +195,60 @@ class Geltung(unittest.TestCase):
             w = werte(voll(nur(tmp, "e14-geltung-abgelaufen.md", "e15-geltung-offen.md")))
             self.assertEqual((w["g1.geltung_festgelegt"], w["g1.abgelaufen"]), ("2", "1"))
 
+    def test_slash_befehl_ist_keine_fundstelle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w = werte(voll(nur(tmp, "e23-slash-befehl.md")))
+            self.assertEqual((w["g2.mit_lokaler_fundstelle"], w["g2.veraltete_fundstelle"]), ("0", "0"))
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "als root greift chmod 000 nicht")
+    def test_gesperrter_ordner_wird_gezaehlt_ohne_pfad(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = nur(tmp, "e01-begruendet-mit-sitzung.md")
+            (d / "e27.md").write_text("---\nname: e27\ndescription: x\n---\n\nsiehe `/gesperrt/innen/datei.txt`\n",
+                                      encoding="utf-8")
+            wurzel = pathlib.Path(tmp) / "wurzel"
+            (wurzel / "gesperrt" / "innen").mkdir(parents=True)
+            (wurzel / "gesperrt").chmod(0)
+            try:
+                r = lauf("--dir", d, "--wurzel", wurzel)
+            finally:
+                (wurzel / "gesperrt").chmod(0o700)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            self.assertEqual((w["g2.fundstelle_nicht_pruefbar"], w["g2.veraltete_fundstelle"]), ("1", "0"))
+            self.assertNotIn("gesperrt", r.stderr)
+
     def test_fundstellen(self):
         faelle = {"e10-toter-pfad.md": ("1", "1"), "e11-lebender-pfad.md": ("1", "0"),
-                  "e12-server-pfad.md": ("0", "0"), "e13-platzhalter.md": ("0", "0")}
+                  "e12-server-pfad.md": ("0", "0"), "e13-platzhalter.md": ("0", "0"),
+                  "e26-api-pfad.md": ("1", "1")}
         for datei, erwartet in faelle.items():
             with self.subTest(datei=datei), tempfile.TemporaryDirectory() as tmp:
                 w = werte(voll(nur(tmp, datei)))
                 self.assertEqual((w["g2.mit_lokaler_fundstelle"], w["g2.veraltete_fundstelle"]), erwartet)
+
+
+class UnerwarteterFehler(unittest.TestCase):
+    """Ein unerwarteter Fehler meldet nur seine Art, nie Pfad, Name oder Traceback."""
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "als root greift chmod 000 nicht")
+    def test_gesperrter_eintrag(self):
+        for frage5 in (False, True):
+            with self.subTest(frage5=frage5), tempfile.TemporaryDirectory() as tmp:
+                d = nur(tmp, "e01-begruendet-mit-sitzung.md")
+                gesperrt = d / "vertraulicher-eintrag.md"
+                gesperrt.write_text("---\nname: vertraulicher-eintrag\n---\n", encoding="utf-8")
+                gesperrt.chmod(0)
+                extra = (["--frage5", "--kennungen", BESTAND / "kennungen.tsv",
+                          "--intern-aus", pathlib.Path(tmp) / "i.txt"] if frage5 else [])
+                try:
+                    r = lauf("--dir", d, *extra)
+                finally:
+                    gesperrt.chmod(0o600)
+                self.assertEqual(r.returncode, 7)
+                self.assertEqual(r.stdout, "")
+                self.assertNotIn("vertraulich", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
 
 
 class Unlesbar(unittest.TestCase):
@@ -370,9 +436,24 @@ class Frage5(unittest.TestCase):
             self.assertEqual(r.stderr, "")
             self.assertEqual(stat.S_IMODE(ziel.stat().st_mode), 0o600)
             w = dict(z.split("=", 1) for z in ziel.read_text(encoding="utf-8").splitlines())
-            self.assertEqual(w, {"f5.eintraege": "18", "f5.fremde_kennung_im_kundenbereich": "1",
+            self.assertEqual(w, {"f5.eintraege": "22", "f5.fremde_kennung_im_kundenbereich": "1",
                                  "f5.mehrere_kunden": "1", "f5.kennung_im_neutralen_bereich": "1",
                                  "f5.unlesbar": "2"})
+
+    def test_zwei_kunden_in_einem_bereich(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "k.tsv").write_text("sued\tgemeinsam\tSuedhafen\nwest\tgemeinsam\tWestmole\n", encoding="utf-8")
+            d = tmp / "g"
+            d.mkdir()
+            for n, kennung in (("e28", "Suedhafen"), ("e29", "Westmole")):
+                (d / f"{n}.md").write_text(f"---\nname: {n}\nbereich: gemeinsam\n---\n\nGilt fuer {kennung}.\n",
+                                           encoding="utf-8")
+            r = lauf("--dir", d, "--frage5", "--kennungen", tmp / "k.tsv", "--intern-aus", tmp / "i.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = dict(z.split("=", 1) for z in (tmp / "i.txt").read_text(encoding="utf-8").splitlines())
+            self.assertEqual((w["f5.fremde_kennung_im_kundenbereich"], w["f5.mehrere_kunden"],
+                              w["f5.kennung_im_neutralen_bereich"]), ("0", "0", "0"))
 
     def test_ziel_im_git_arbeitsbaum_wird_abgelehnt(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -400,8 +481,11 @@ MUTANTEN = {
                        "Leckschutz.test_dateiname"),
     "unlesbar_still": ("            unlesbar.append(name)\n            continue", "            continue",
                        "Unlesbar.test_ohne_tolerant_exit_2_und_nichts_auf_stdout"),
-    "pr_ohne_repo": (r'PR_MIT_REPO = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)?[A-Za-z][\w.-]*#\d+\b")',
-                     r'PR_MIT_REPO = re.compile(r"#\d+\b")', "Herkunft.test_pr_ohne_repo"),
+    "pr_ohne_repo": ("(?:{alternativen})\\s?(?:PR", "(?:(?:{alternativen})\\s?)?(?:PR", "Herkunft.test_pr_ohne_repo"),
+    "repoliste_ignoriert": ('alternativen = "|".join(re.escape(r) for r in sorted(repos, key=len, reverse=True))',
+                            'alternativen = r"[A-Za-z][\w.-]*"', "Herkunft.test_pr_wort_ohne_repo"),
+    "slash_befehl_als_pfad": ('        if token.startswith("/") and "/" not in token.strip("/"):\n            continue\n', "",
+                              "Geltung.test_slash_befehl_ist_keine_fundstelle"),
     "zuordnung_fehlend_unbemerkt": ("    fehlend = len(geloescht - set(gesehen))", "    fehlend = 0",
                                     "Zuordnung.test_fehlende_zuordnung"),
 }

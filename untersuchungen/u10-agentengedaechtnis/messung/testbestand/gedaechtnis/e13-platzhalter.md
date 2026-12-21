@@ -6,4 +6,4 @@ metadata:
   bereich: arbeitsweise
 ---
 
-Falle: `/home/<nutzer>/ablage` ist ein Platzhalter, kein Pfad.
+Falle: `/daten/<nutzer>/ablage` ist ein Platzhalter, kein Pfad.
