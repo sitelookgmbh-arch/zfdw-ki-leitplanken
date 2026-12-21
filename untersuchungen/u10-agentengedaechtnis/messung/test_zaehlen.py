@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 
 HIER = pathlib.Path(__file__).resolve().parent
@@ -798,6 +799,204 @@ class VerweisMitOrdner(unittest.TestCase):
             self.assertEqual(r.stdout, "")
 
 
+# ---------- Fixrunde 2: festlegen, was gelesen wird, alles andere ablehnen ----------
+
+def nfd(text):
+    return unicodedata.normalize("NFD", text)
+
+
+class Geltungsfeld(unittest.TestCase):
+    """F2: Ein Geltungsfeld ist leer oder genau ein Datum, ohne Folgezeilen. Sonst unlesbar,
+    damit ein Ablaufdatum nie als Herkunftsdatum zaehlt."""
+
+    def test_nur_leer_oder_ein_datum(self):
+        unlesbar = ["gueltig_bis: > # Ablauf\n  2026-12-20\n", "gueltig_bis: |- # Ablauf\n  2026-12-20\n",
+                    "gueltig_bis: >2-\n  2026-12-20\n", "gueltig_bis: |2+\n  2026-12-20\n",
+                    "gueltig_bis:\n  2026-12-20\n", "gueltig_bis:\n  - 2026-12-20\n",
+                    "gueltig_bis: 2026-12-20 und 2027-01-01\n", "gueltig_bis: bald\n",
+                    "gueltig_bis: 2026-12-20T10:00\n", "gueltig_bis: 31.12.\n", "gueltig_bis: 2026-02-31\n",
+                    "metadata:\n  pruefen_am: >\n    2026-12-20\n"]
+        for kopf in unlesbar:
+            with self.subTest(kopf=kopf), tempfile.TemporaryDirectory() as tmp:
+                r, _ = ein_eintrag(tmp, "Commit abc1234", kopf=kopf)
+                self.assertEqual(r.returncode, 2, r.stdout)
+
+    def test_gueltige_werte(self):
+        gueltig = {"gueltig_bis: 2026-12-20 # Ablauf\n": "1", 'gueltig_bis: "2026-12-20"\n': "1",
+                   "gueltig_bis: '20.12.2026'\n": "1", "gueltig_bis: 20.12.26\n": "1",
+                   "gueltig_bis:\n": "0", "gueltig_bis: # spaeter\n": "0",
+                   "metadata:\n  gueltig_bis: 2026-12-20\nname2: x\n": "1"}
+        for kopf, festgelegt in gueltig.items():
+            with self.subTest(kopf=kopf), tempfile.TemporaryDirectory() as tmp:
+                r, w = ein_eintrag(tmp, "Commit abc1234", "--stichtag", "2026-12-21", kopf=kopf)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((w["g1.geltung_festgelegt"], w["g1.abgelaufen"], w["h2.datum"],
+                                  w["h2.herkunft_belegt"]), (festgelegt, festgelegt, "0", "0"))
+
+
+class Adressen(unittest.TestCase):
+    """F3 und F6: Adressen zerlegt urlsplit. mailto: ist auch im Fliesstext extern; eine
+    PR zaehlt nur mit Host github.com oder www.github.com."""
+
+    def test_mailto_im_fliesstext_ist_extern(self):
+        faelle = {"[[probe]] mailto:p@example.invalid": "0", "[[probe]] [x](mailto:p@example.invalid)": "0",
+                  "[[probe]] MAILTO:p@example.invalid": "0", "[[probe]] schreib an p@example.invalid": "1"}
+        for koerper, erwartet in faelle.items():
+            with self.subTest(koerper=koerper):
+                self.assertEqual(Verweise.zaehle(self, koerper)[1], erwartet)
+
+    def test_github_nur_als_host(self):
+        faelle = {"https://example.invalid/github.com/x/y/pull/12": "0",
+                  "https://example.invalid/?q=github.com/x/y/pull/12": "0",
+                  "https://github.com@example.invalid/x/y/pull/12": "0",
+                  "ftp://github.com/x/y/pull/12": "0",
+                  "https://github.com/x/y/pull/12#Diskussion": "1", "https://GitHub.com/x/y/pull/12": "1",
+                  "github.com/x/y/pull/12": "1", "(siehe github.com/x/y/pull/12)": "1",
+                  "https://github.com/x/y/issues/12": "0"}
+        for adresse, erwartet in faelle.items():
+            with self.subTest(adresse=adresse), tempfile.TemporaryDirectory() as tmp:
+                _, w = ein_eintrag(tmp, f"Stand 21.12.2026, {adresse}")
+                self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"]), (erwartet, erwartet))
+
+
+class Umlaute(unittest.TestCase):
+    """F4: Namen und Ziele gelten in NFC, gleich in welcher Form Datei und Verweis stehen."""
+
+    def test_vault_und_intern(self):
+        for datei, ziel in (("NFC", "NFD"), ("NFD", "NFC"), ("NFC", "NFC")):
+            form = {"NFC": lambda s: unicodedata.normalize("NFC", s), "NFD": nfd}
+            with self.subTest(datei=datei, ziel=ziel), tempfile.TemporaryDirectory() as tmp:
+                tmp = pathlib.Path(tmp)
+                vault = tmp / "vault"
+                vault.mkdir()
+                (vault / form[datei]("prüfung.md")).write_text("x\n", encoding="utf-8")
+                d = tmp / "g"
+                schreibe(d, form[datei]("übersicht"), "ohne Verweis")
+                schreibe(d, "e40", "Stand 21.12.2026 " + form[ziel]("[[prüfung]] [v](pr%C3%BCfung.md)"
+                                                                  if ziel == "NFC" else "[[prüfung]]"))
+                schreibe(d, "e41", form[ziel]("[[übersicht]]"))
+                r = lauf("--dir", d, "--vault", vault)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                w = werte(r)
+                self.assertEqual((w["h2.anker.vault"], w["h2.verweise_nur_intern"]), ("1", "1"))
+
+    def test_restverweise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            m = repo / "mem"
+            m.mkdir(parents=True)
+            git(repo, "init", "-q")
+            (m / "prüfung.md").write_text(eintrag("pruefung", "Eintrag"), encoding="utf-8")
+            (m / "zeiger.md").write_text(eintrag("zeiger", nfd("[[prüfung]] [[mem/prüfung]]")), encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "anlegen")
+            git(repo, "rm", "-q", "mem/prüfung.md")
+            git(repo, "commit", "-q", "-m", "loeschen")
+            w = werte(verlauf_lauf(repo))
+            self.assertEqual((w["w1.geloescht"], w["w2.restverweise"], w["w2.restverweis_ziele"]), ("1", "2", "1"))
+
+
+class Unterordner(unittest.TestCase):
+    """F5: Das Gedaechtnis ist flach. Eine .md-Datei in einem Unterordner der Quelle bricht ab
+    (Exit 8, fester Text); im Verlauf zaehlt nur die oberste Ebene."""
+
+    def test_dir_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "g"
+            schreibe(d, "zeiger", "Stand 21.12.2026 [[unter/notizprobe]]")
+            schreibe(d / "unter", "notizprobe", "Eintrag")
+            r = lauf("--dir", d)
+            self.assertEqual((r.returncode, r.stdout), (8, ""))
+            self.assertNotIn("notizprobe", r.stderr)
+            self.assertNotIn("unter", r.stderr.replace("Unterordner", ""))
+
+    def test_git_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            (repo / "mem" / "unter").mkdir(parents=True)
+            git(repo, "init", "-q")
+            (repo / "mem" / "zeiger.md").write_text(eintrag("zeiger", "[[unter/notizprobe]]"), encoding="utf-8")
+            (repo / "mem" / "unter" / "notizprobe.md").write_text(eintrag("notizprobe", "x"), encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "anlegen")
+            r = verlauf_lauf(repo)
+            self.assertEqual((r.returncode, r.stdout), (8, ""))
+            self.assertNotIn("notizprobe", r.stderr)
+
+    def test_verlauf_nur_oberste_ebene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            m = repo / "mem"
+            for o in ("eins", "zwei", "unter"):
+                (m / o).mkdir(parents=True)
+            git(repo, "init", "-q")
+            (m / "zeiger.md").write_text(eintrag("zeiger", "[[eins/opfer]] [[zwei/opfer]] [[opfer]]"), encoding="utf-8")
+            (m / "wandert.md").write_text(eintrag("wandert", "wandert hinaus"), encoding="utf-8")
+            (m / "eins" / "opfer.md").write_text(eintrag("opfer1", "eins"), encoding="utf-8")
+            (m / "zwei" / "opfer.md").write_text(eintrag("opfer2", "zwei"), encoding="utf-8")
+            (m / "unter" / "kommt.md").write_text(eintrag("kommt", "kommt herein"), encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "anlegen")
+            git(repo, "mv", "mem/wandert.md", "mem/eins/wandert.md")
+            git(repo, "mv", "mem/unter/kommt.md", "mem/kommt.md")
+            git(repo, "commit", "-q", "-m", "ueber die Ebene")
+            git(repo, "rm", "-q", "-r", "mem/eins", "mem/zwei")
+            git(repo, "commit", "-q", "-m", "unterordner weg")
+            r = verlauf_lauf(repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            # angelegt: zeiger, wandert, kommt (hinein); geloescht: wandert (hinaus)
+            self.assertEqual((w["w1.angelegt"], w["w1.umbenannt"], w["w1.geloescht"], w["w2.restverweise"]),
+                             ("3", "0", "1", "0"))
+
+
+SIGNALTREIBER = """
+import importlib.util, os, signal, sys, tempfile
+spec = importlib.util.spec_from_file_location("zaehlen_probe", sys.argv[1])
+z = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(z)
+sig, punkt = getattr(signal, sys.argv[2]), sys.argv[3]
+if punkt == "vor_ersetzen":
+    def ersetzen(a, b):
+        os.kill(os.getpid(), sig)
+        raise SystemExit("Signal kam nicht an")
+    z.os.replace = ersetzen
+else:
+    original = z.tempfile.mkstemp
+    def anlegen(*a, **k):
+        ergebnis = original(*a, **k)
+        os.kill(os.getpid(), sig)
+        return ergebnis
+    z.tempfile.mkstemp = anlegen
+z.signale_einrichten()
+sys.exit(z.main(sys.argv[4:]))
+"""
+
+
+class AbbruchBeimSchreiben(unittest.TestCase):
+    """F1: SIGINT und SIGTERM raeumen die Zwischendatei von Frage 5 auf, auch zwischen Anlegen
+    und Registrieren. Das alte Ziel bleibt unveraendert."""
+
+    def test_signal_waehrend_des_schreibens(self):
+        for sig, code in (("SIGINT", 130), ("SIGTERM", 143)):
+            for punkt in ("vor_ersetzen", "nach_anlegen"):
+                with self.subTest(signal=sig, punkt=punkt), tempfile.TemporaryDirectory() as tmp:
+                    tmp = pathlib.Path(tmp)
+                    treiber = tmp / "treiber.py"
+                    treiber.write_text(SIGNALTREIBER, encoding="utf-8")
+                    ziel = tmp / "aus" / "i.txt"
+                    ziel.parent.mkdir()
+                    ziel.write_text("alt\n", encoding="utf-8")
+                    r = subprocess.run([sys.executable, str(treiber), str(SKRIPT), sig, punkt, "--dir", str(G),
+                                        "--frage5", "--kennungen", str(BESTAND / "kennungen.tsv"),
+                                        "--intern-aus", str(ziel)], capture_output=True, text=True, timeout=60,
+                                       preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                    self.assertEqual(r.returncode, code, r.stderr)
+                    self.assertEqual(sorted(p.name for p in ziel.parent.iterdir()), ["i.txt"])
+                    self.assertEqual(ziel.read_text(encoding="utf-8"), "alt\n")
+                    self.assertNotIn("Traceback", r.stderr)
+
+
 MUTANTEN = {
     "ausschluss_unscharf": ("return any(name.startswith(p) for p in args.praefix_ausschliessen)",
                             "return any(p in name for p in args.praefix_ausschliessen)",
@@ -823,7 +1022,7 @@ MUTANTEN = {
     "aufruf_mit_argument": ('sys.stderr.write(f"zaehlen.py: {AUFRUF_FALSCH}\\n")',
                             'sys.stderr.write(f"zaehlen.py: {message}\\n")',
                             "Aufruf.test_unbekannte_option_nennt_kein_argument"),
-    "sigint_mit_traceback": ("    signal.signal(signal.SIGINT, bei_sigint)\n", "",
+    "sigint_mit_traceback": ("    for s in ABBRUCHSIGNALE:\n        signal.signal(s, bei_abbruch)\n", "",
                              "Abbruch.test_sigint_beim_lesen_der_kennungen"),
     "pipe_mit_traceback": ("        signal.signal(signal.SIGPIPE, signal.SIG_DFL)", "        pass",
                            "Abbruch.test_geschlossene_pipe"),
@@ -835,8 +1034,10 @@ MUTANTEN = {
                          "        pathlib.Path(ziel).write_text(pathlib.Path(tmp).read_text()); os.unlink(tmp)",
                          "Ziel.test_hardlink_ins_repo_bleibt_unberuehrt"),
     "crlf_unlesbar": ('    text = text.replace("\\r\\n", "\\n")\n', "", "Frontmatter.test_crlf_wird_gelesen"),
-    "blockwert_gelesen": ('    if any(BLOCKWERT.match(felder.get(f, "")) for f in args.geltungsfeld):\n        return None\n',
-                          "", "Frontmatter.test_blockwert_in_geltungsfeld_ist_unlesbar"),
+    # Seit Fixrunde 2 faengt auch die Folgezeilen-Regel jeden Blockwert ab; die Datumspruefung
+    # allein belegen nur einzeilige Werte wie "bald" (Geltungsfeld-Test).
+    "blockwert_gelesen": ("        if datum is None:\n            return None\n",
+                          "", "Geltungsfeld.test_nur_leer_oder_ein_datum"),
     "verweis_nur_dateiname": ('        if "/" not in ziel:\n            return bool(kandidaten)',
                               "        if True:\n            return bool(kandidaten)", "Verweise.test_vault_aufloesung"),
     "adresse_nicht_extern": ("    extern = bool(fremd) or bool(ADRESSE.search(text))", "    extern = False",
@@ -845,9 +1046,9 @@ MUTANTEN = {
                        'WIKILINK = re.compile(r"\\[\\[([^\\]|#\\n]+)")', "Verweise.test_nur_intern"),
     "markdown_verweis_aus": ("    for ziel in MDLINK.findall(text):", "    for ziel in []:",
                              "Verweise.test_vault_aufloesung"),
-    "github_ohne_hostgrenze": ('PR_URL = re.compile(r"(?<![\\w.-])(?:www', 'PR_URL = re.compile(r"(?:www',
+    "github_ohne_hostgrenze": ("and host in GITHUB_HOSTS", 'and host.endswith("github.com")',
                                "PRAdresse.test_hostgrenze"),
-    "pr_adresse_aus": ("or PR_URL.search(koerper)", "or False", "PRAdresse.test_hostgrenze"),
+    "pr_adresse_aus": ("or any(ist_pr_adresse(a) for a in adressen(koerper))", "or False", "PRAdresse.test_hostgrenze"),
     "kalender_grob": ("        dt.date(jahr, monat, tag)\n        return True",
                       "        return 1 <= monat <= 12 and 1 <= tag <= 31", "Kalender.test_daten"),
     "leerzeichen_erstes_wort": ("            token = ganz\n", "            pass\n",
@@ -860,6 +1061,29 @@ MUTANTEN = {
                            "VerweisMitOrdner.test_interner_verweis_mit_ordner"),
     "leckschutz_ohne_dateiname": ('        namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein',
                                   "        pass", "VerweisMitOrdner.test_leckschutz_kennt_den_dateinamen_allein"),
+    # Fixrunde 2: je Punkt 1 bis 5 mindestens ein Mutant, dazu die Aufraeumregel selbst (P16).
+    "geltung_folgezeilen_erlaubt": ("        if folge is not None and einrueckung(folge) > einrueckung(zeile):\n            return None\n",
+                                    "", "Geltungsfeld.test_nur_leer_oder_ein_datum"),
+    "geltung_rest_erlaubt": ("    m = GELTUNG_ISO.fullmatch(wert)", "    m = GELTUNG_ISO.match(wert)",
+                             "Geltungsfeld.test_nur_leer_oder_ein_datum"),
+    "geltung_kommentar_bleibt": ('    wert = "" if wert.startswith("#") else re.sub(r"\\s+#.*$", "", wert).strip()\n', "",
+                                 "Geltungsfeld.test_gueltige_werte"),
+    "mailto_nicht_extern": ("://|mailto:)", "://)", "Adressen.test_mailto_im_fliesstext_ist_extern"),
+    "github_im_fremden_pfad": ("        if not any(a <= m.start() < b for a, b in belegt):", "        if True:",
+                               "Adressen.test_github_nur_als_host"),
+    "nfc_aus": ('    return unicodedata.normalize("NFC", text)', "    return text", "Umlaute.test_vault_und_intern"),
+    "unterordner_erlaubt": ('            if pathlib.Path(dp) != ordner and any(f.endswith(".md") for f in fn):',
+                            "            if False:", "Unterordner.test_dir_bricht_ab"),
+    "verlauf_mit_unterordnern": ("        if not oben[0]:\n            continue\n", "",
+                                 "Unterordner.test_verlauf_nur_oberste_ebene"),
+    "sigterm_unbehandelt": ("ABBRUCHSIGNALE = {signal.SIGINT, signal.SIGTERM}", "ABBRUCHSIGNALE = {signal.SIGINT}",
+                            "AbbruchBeimSchreiben.test_signal_waehrend_des_schreibens"),
+    "signale_nicht_blockiert": ("signal.pthread_sigmask(signal.SIG_BLOCK, ABBRUCHSIGNALE)",
+                                "signal.pthread_sigmask(signal.SIG_BLOCK, set())",
+                                "AbbruchBeimSchreiben.test_signal_waehrend_des_schreibens"),
+    "aufraeumen_aus": ("    for tmp in list(LAUFENDE_DATEIEN):\n        try:\n            os.unlink(tmp)\n"
+                       "        except OSError:\n            pass\n", "",
+                       "AbbruchBeimSchreiben.test_signal_waehrend_des_schreibens"),
 }
 
 

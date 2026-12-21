@@ -16,6 +16,10 @@ python3 zaehlen.py --git <repo> --pfad <gedaechtnisordner> --stand <commit> \
 
 **Mit `--dir <ordner>`** zählt das Skript einen Ordner direkt. Das ist für Proben gedacht. Ein Ordner, in den ein Agent schreibt, ändert sich zwischen zwei Läufen.
 
+**Flache Ablage:** Das Gedächtnis ist ein Ordner ohne Unterordner. Liegt eine `.md`-Datei in einem Unterordner der Quelle (`--dir` oder `--pfad` am Stand), bricht das Skript mit Exit 8 und festem Text ab, ohne den Namen. Im Verlauf zählen nur Dateien der obersten Ebene. Eine Umbenennung in einen Unterordner zählt als Löschung, eine aus einem Unterordner heraus als Anlage. Unterordner in `--vault` sind erlaubt.
+
+**Umlaute:** Dateinamen, Ordner und Verweisziele gelten in einer Schreibweise (Unicode NFC), aus `--dir`, `--git`, `--vault`, dem Verlauf und für den Leckschutz. `prüfung` mit zusammengesetztem oder zerlegtem `ü` ist derselbe Name. Geöffnet wird die Datei unter ihrem Originalnamen.
+
 **Wiederholbarkeit:** Zwei Läufe am selben Stand sind byte-gleich. Festgehalten werden der Befehl, der Stichtag und `sha256` der Ausgabe.
 
 | Option | Bedeutung |
@@ -34,9 +38,9 @@ python3 zaehlen.py --git <repo> --pfad <gedaechtnisordner> --stand <commit> \
 
 Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträge ohne die ausgeschlossenen Dateien.
 
-**Frontmatter:** Unterstützt sind einzeilige Felder `schluessel: wert`, auch eingerückt. Die Einrückung wird nicht als Hierarchie gelesen. Zeilenenden CRLF gelten wie LF. Steht in einem Geltungsfeld ein Blockwert (`>` oder `|`), zählt der Eintrag als unlesbar.
+**Frontmatter:** Unterstützt sind einzeilige Felder `schluessel: wert`, auch eingerückt. Die Einrückung wird nicht als Hierarchie gelesen. Zeilenenden CRLF gelten wie LF. **Geltungsfelder** sind streng: Nach Entfernen eines Kommentars (`# …`) und eines Paars Anführungszeichen ist der Wert leer oder genau ein Datum, `JJJJ-MM-TT`, `TT.MM.JJJJ` oder `TT.MM.JJ`. Folgezeilen, die tiefer eingerückt sind, sind nicht erlaubt. Alles andere macht den Eintrag unlesbar: ein Blockwert (`>`, `|-`, `>2-` …), eine Liste, ein Text, zwei Daten, eine Uhrzeit, `TT.MM.` ohne Jahr oder ein unmögliches Datum. So zählt ein Ablaufdatum nie als Herkunftsdatum.
 
-**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Für Verweise auf andere Einträge und für Restverweise ist der Ort des Gedächtnisses der Pfad im Repo (`--pfad`) oder der Name des Ordners (`--dir`). Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema (`https:`, `mailto:` und andere) sind externe Verweise, im Verweis wie im Fließtext.
+**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Für Verweise auf andere Einträge und für Restverweise ist der Ort des Gedächtnisses der Pfad im Repo (`--pfad`) oder der Name des Ordners (`--dir`). Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema sind externe Verweise: im Markdown-Verweis jedes Schema (`https:`, `mailto:` und andere), im Fließtext Adressen mit `://` und `mailto:`. Eine E-Mail-Adresse ohne `mailto:` ist kein Verweis.
 
 | Zeile | Bedeutung | Bekannte Fehlzählung |
 |---|---|---|
@@ -44,7 +48,7 @@ Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträg
 | `h2.datum` | Der Eintrag nennt ein echtes Kalenderdatum (TT.MM., TT.MM.JJ, TT.MM.JJJJ oder JJJJ-MM-TT; `31.02.` zählt nicht, TT.MM. ohne Jahr lässt den 29.02. zu). Ablauf- und Prüfdaten zählen nicht. | Das Datum eines Ereignisses lässt sich nicht vom Datum des Schreibens unterscheiden. |
 | `h2.anker.sitzung` | Die Sitzungskennung im Frontmatter (`originSessionId`) hat ein Transkript unter `--transkripte` | Ein vorhandenes Transkript zeigt nicht, dass es die Aussage stützt. Transkripte können verfallen. |
 | `h2.anker.vault` | Mindestens ein lokaler Verweis löst auf eine Datei unter `--vault` auf, nach der Regel oben | Verweise auf andere Einträge zählen **nicht**, sonst belegt sich das Gedächtnis selbst. Eine Adresse mit Schema ist nie ein Vault-Anker. Ein Dateiname, den es in der Ablage mehrfach gibt, löst auf, ohne dass klar ist, welche Datei gemeint ist. |
-| `h2.anker.pr_commit` | PR-Adresse auf GitHub (`github.com/…/pull/N`, auch `www.github.com`; vor `github.com` steht eine Hostgrenze, `notgithub.com` oder `api.github.com` zählen nicht), PR mit einem Repo aus `--repos` (`repo#123`, `repo #123`, `repo PR #123`, `besitzer/repo#123`) oder Commit-Kennung (7–40 Zeichen, nur Kleinbuchstaben `0-9a-f`, mit mindestens einer Ziffer und einem Buchstaben a–f) | `PR #123`, `PR#12` oder `Issue#5` zählen nicht, weil ein Wort vor `#` noch kein Repo ist. Ohne `--repos` zählen nur Adressen und Commits (`h2.repoliste=nein`). Eine Hexfolge mit Ziffer zählt auch dann, wenn sie kein Commit ist. |
+| `h2.anker.pr_commit` | PR-Adresse auf GitHub: Die Adresse wird mit `urllib.parse.urlsplit` zerlegt, der Host muss `github.com` oder `www.github.com` sein (Groß- und Kleinschreibung egal), das Schema `http` oder `https`, der Pfad `besitzer/repo/pull/N`. Ohne Schema zählt `github.com/…/pull/N` nur außerhalb einer anderen Adresse. `notgithub.com`, `api.github.com`, `github.com@example.invalid/…` und GitHub-Text im Pfad oder in der Abfrage eines fremden Hosts zählen nicht, PR mit einem Repo aus `--repos` (`repo#123`, `repo #123`, `repo PR #123`, `besitzer/repo#123`) oder Commit-Kennung (7–40 Zeichen, nur Kleinbuchstaben `0-9a-f`, mit mindestens einer Ziffer und einem Buchstaben a–f) | `PR #123`, `PR#12` oder `Issue#5` zählen nicht, weil ein Wort vor `#` noch kein Repo ist. Ohne `--repos` zählen nur Adressen und Commits (`h2.repoliste=nein`). Eine Hexfolge mit Ziffer zählt auch dann, wenn sie kein Commit ist. |
 | `h2.herkunft_belegt` | Datum **und** mindestens einer der drei Anker | Belegt, dass ein Anker existiert, nicht dass er die Aussage stützt |
 | `h2.verweise_nur_intern` | Der Eintrag verweist nur auf andere Einträge, ohne externe Adresse | Ein nicht geschlossener Wikilink (`[[ziel`) ist kein Verweis |
 | `g1.geltung_festgelegt` | Ein Frontmatter-Feld nennt ein Ablauf- oder Prüfdatum (`gueltig_bis`, `pruefen_am`, mit `--geltungsfeld` änderbar) | Ein Datum im Fließtext wird nicht erkannt |
@@ -81,7 +85,9 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 - **Unlesbar** ist ein Eintrag ohne gültiges UTF-8 oder ohne geschlossenes Frontmatter. Das ergibt Exit 2 mit der Anzahl, außer mit `--tolerant`.
 - **Git-Quelle unbrauchbar** (unbekannter Stand, flacher Klon, leerer Pfad): Exit 3.
 - **Unerwarteter Fehler,** etwa ein Eintrag ohne Leserecht: Exit 7. Gemeldet wird nur die Art des Fehlers, ohne Meldungstext und ohne Traceback. Diese könnten einen Pfad oder Namen aus dem Bestand enthalten. Das gilt auch für `--frage5`.
-- **Abbruch mit Strg-C (SIGINT):** Exit 130 mit festem Text, ohne Traceback. Eine angefangene Zwischendatei von Frage 5 wird entfernt.
+- **Abbruch mit SIGINT (Strg-C) oder SIGTERM:** Exit 130 bzw. 143 mit festem Text, ohne Traceback. Eine angefangene Zwischendatei von Frage 5 wird entfernt, auch wenn das Signal zwischen Anlegen und Registrieren der Datei kommt: Dort sind beide Signale kurz blockiert und werden danach zugestellt. Das bisherige Ziel bleibt unverändert.
+- **Grenze SIGKILL:** Nach `kill -9` kann eine Zwischendatei `.zaehlen-*.tmp` mit Rechten `600` im Zielordner liegen bleiben. Sie enthält dann die Summen von Frage 5.
+- **Unterordner in der Quelle:** Exit 8 mit festem Text, siehe „Flache Ablage“.
 - **Geschlossene Ausgabe-Pipe** (etwa `| head -1`): Das Skript endet still durch SIGPIPE (Shell: Exit 141), auch mit `python3 -u`.
 
 | Exit | Bedeutung |
@@ -94,7 +100,9 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 | 5 | Widerrufs-Zuordnung unvollständig, doppelt oder mit unbekannter Klasse |
 | 6 | Ziel von Frage 5 in Git, unklar oder nicht schreibbar |
 | 7 | unerwarteter Fehler |
+| 8 | `.md`-Dateien in Unterordnern der Quelle |
 | 130 | abgebrochen (SIGINT) |
+| 143 | abgebrochen (SIGTERM) |
 | 141 (Shell) | Ausgabe-Pipe geschlossen (SIGPIPE) |
 
 ## Prüfen
@@ -105,7 +113,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 
 - Der Testbestand unter `testbestand/` ist frei erfunden. Jede bekannte Falle steht darin einmal.
 - Zwei Teile entstehen erst im Test: ein Eintrag mit kaputtem UTF-8 und der Git-Verlauf für die Löschungen.
-- Der Rot-Beweis setzt 30 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
+- Der Rot-Beweis setzt 41 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
   - unscharfer Ausschluss,
   - Anker immer gültig,
   - interner Verweis als Herkunft,
@@ -116,7 +124,8 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
   - Repo-Liste ignoriert,
   - Slash-Befehl als Pfad,
   - fehlende Zuordnung unbemerkt.
-- Die übrigen 20 decken die Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`, Restverweis und interner Verweis nur ohne Ordner, Leckschutz ohne Dateinamen allein.
+- 20 decken die erste Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`, Restverweis und interner Verweis nur ohne Ordner, Leckschutz ohne Dateinamen allein.
+- 11 decken die zweite Fixrunde ab: Folgezeilen und Resttext im Geltungsfeld erlaubt, Kommentar im Geltungsfeld nicht entfernt, `mailto:` im Fließtext nicht extern, GitHub im Pfad einer fremden Adresse, keine NFC-Angleichung, Unterordner erlaubt, Verlauf mit Unterordnern, SIGTERM unbehandelt, Signale beim Anlegen nicht blockiert, Aufräumen beim Abbruch aus.
 
 ## Grenzen
 

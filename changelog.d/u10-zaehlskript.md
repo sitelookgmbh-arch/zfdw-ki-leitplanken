@@ -9,6 +9,10 @@ Added
   Argument, Pfad und Traceback. Die Zählung zur Übertragung zwischen Kundenkontexten schreibt
   nur in eine neue lokale Datei mit Rechten 600 außerhalb jedes Git-Arbeitsbaums. Verweise
   lösen wie in Obsidian auf, nur echte Kalenderdaten zählen, und Löschungen im Merge-Commit
-  zählen mit. Dazu kommen ein frei erfundener Testbestand mit jeder bekannten Falle, Tests mit
-  Rot-Beweis (30 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene
-  Ergebnisse liegen noch nicht vor.
+  zählen mit. Die Eingaberegeln sind eng: Ein Geltungsfeld ist leer oder genau ein Datum,
+  sonst ist der Eintrag unlesbar; Adressen zerlegt `urlsplit`, eine PR zählt nur mit dem Host
+  `github.com`; Namen und Verweisziele gelten in Unicode NFC; das Gedächtnis ist eine flache
+  Ablage, Unterordner brechen ab. SIGINT und SIGTERM räumen die Zwischendatei auf. Dazu
+  kommen ein frei erfundener Testbestand mit jeder bekannten Falle, Tests mit Rot-Beweis
+  (41 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene Ergebnisse
+  liegen noch nicht vor.
