@@ -1,6 +1,6 @@
 # U10 Messung: Zählskript für ein Agentengedächtnis
 
-**Stand: Werkzeug ohne Ergebnis.** Hier liegen das Zählskript, ein frei erfundener Testbestand und die Tests. Eigene Zahlen, Bericht und Methodenseite folgen getrennt.
+Hier liegen das Zählskript, ein frei erfundener Testbestand und die Tests. Die eigene Zählung steht in [`../ergebnisse/zaehlung.txt`](../ergebnisse/zaehlung.txt), Prüfsumme in [`SHA256SUMS`](SHA256SUMS), ausgewertet im [Bericht U10](../README.md) und in [Methode 13](../../../methode/13_Agentengedaechtnis.md).
 
 `zaehlen.py` zählt Eigenschaften eines dauerhaften Agentengedächtnisses. Gemeint ist ein Ordner mit einer Markdown-Datei je Eintrag, jede mit YAML-Frontmatter. Ausgegeben werden **nur Summen**, nie ein Dateiname, ein Titel oder ein Verweisziel. Es gibt nur die Python-3-Standardbibliothek und keine Netzverbindung.
 
