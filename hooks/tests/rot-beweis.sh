@@ -57,6 +57,7 @@ mutante() { # name  awk-programm  [muster]
     printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
     printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
+    printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | head -n 5 | sed 's/^ */          stattdessen: /'
   else
     printf '  rot   %-44s erkannt\n' "$name"; erkannt=$((erkannt+1))
   fi
@@ -294,9 +295,11 @@ mutante "Nachladen vergisst mark" '{sub(/ mark="\$mark\$stueck";/, "")} {print}'
 # Vorausschau laedt nicht nach: Schliessende Anfuehrungszeichen hinter dem Fenster fehlen.
 mutante "Vorausschau laedt nicht nach" '/^    nachladen \|\| return 0$/{print "    return 0"; next} {print}' \
   'langes Wort unter der Grenze, harmlos'
-# Fixrunde 1 zu #45: Zeilenfortsetzungen wieder per Musterersatz (quadratisch in bash 3.2).
+# Fixrunde 1 zu #45: Zeilenfortsetzungen wieder per Musterersatz (quadratisch). Zielfall sind
+# 300.000 Bytes mit 150.000 Fortsetzungen: Unter bash 5.2 (CI, Linux) blieben 50.000 Bytes
+# unter dem Zeitlimit, unter bash 3.2 (macOS) auch 300.000 Bytes nicht.
 mutante "Zeilenfortsetzung per Musterersatz" "$(ersetze '^zeile="[$][{]zeile%x[}]"; zeile=' fortsetzung_alt)" \
-  'viele Zeilenfortsetzungen, harmlos'
+  'Fortsetzungen weit ueber der Grenze'
 # Ohne Schrittgrenze wird jedes $ einzeln zerlegt; die Zeile wird spaet und anders gesperrt.
 mutante "Schrittgrenze fehlt" '/^SCHRITTE_MAX=[0-9]+$/{print "SCHRITTE_MAX=100000000"; next} {print}' \
   'viele $ in doppelten Anfuehrungszeichen'
