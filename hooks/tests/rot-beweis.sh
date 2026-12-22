@@ -287,9 +287,12 @@ mutante "leere Eingabe laeuft durch" '/tr -d .\[:space:\]. \| head -c 1/{print "
 mutante "unlesbares JSON als Befehlstext" \
   '/^if ! befehl=\$\(/{sub(/; then$/, "; false; then")} /^\[ -n "\$befehl" \] \|\| exit 0$/{print "[ -z \"$befehl\" ] \\&\\& befehl=\"$eingabe\""; next} {print}' \
   'abgeschnittenes JSON, harmlos'
-# Zerlegung ohne Fenster: jeder Schritt kopiert die ganze Zeile (quadratisch).
+# Zerlegung ohne Fenster: jeder Schritt kopiert die ganze Zeile (quadratisch). Gebunden an
+# die Messung des Fensters, nicht an einen Zeitlimit-Fall: Welche davon ohne Fenster ins
+# Zeitlimit laufen, haengt vom Rechner ab (#45: Mac 4, Linux-Runner 2, der fruehere Zielfall
+# nicht darunter).
 mutante "Zerlegung ohne Fenster" '/^FENSTER=[0-9]+$/{print "FENSTER=1000000"; next} {print}' \
-  'viele Pfade unter der Grenze, harmlos'
+  'Fenster begrenzt den Arbeitsausschnitt'
 # Nachladen ohne mark: Die Rohform der Woerter verliert die nachgeladenen Teile.
 mutante "Nachladen vergisst mark" '{sub(/ mark="\$mark\$stueck";/, "")} {print}' '(Fenster 3)'
 # Vorausschau laedt nicht nach: Schliessende Anfuehrungszeichen hinter dem Fenster fehlen.

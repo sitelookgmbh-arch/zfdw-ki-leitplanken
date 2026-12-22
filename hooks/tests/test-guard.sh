@@ -394,6 +394,33 @@ else
 fi
 
 echo
+echo "Fenstergroesse (gemessen, nicht ueber die Laufzeit):"
+# Die langen Faelle belegen das Fenster nur ueber das Zeitlimit, und ob ein Rechner es
+# reisst, haengt von seiner Geschwindigkeit ab (#45: ohne Fenster auf dem Mac 4 Faelle im
+# Zeitlimit, auf dem Linux-Runner 2). Hier wird das Fenster selbst gemessen: Der Guard laeuft
+# mit bash -x, und jede Zuweisung mark="$rest" zeigt den Ausschnitt eines Zerlegungsschritts.
+# Bei 2.000 Zeichen Eingabe ist die laengste dieser Zeilen mit Fenster 667 Zeichen lang
+# (FENSTER=512, FENSTER_MIN=128), ohne Fenster so lang wie die Eingabe. Grenze: 1.000.
+mkdir -p fensterablage
+fpfade="git add"; i=0
+while [ ${#fpfade} -lt 2000 ]; do
+  d=$(printf 'fensterablage/datei-%05d.txt' "$i"); : > "$d"; fpfade="$fpfade $d"; i=$((i+1))
+done
+printf '%s' "$fpfade" | jq -Rs --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: .}}' \
+  > "$arbeitsplatz/fenster.json"
+read -r fschritte flaengste <<EOF
+$(bash -x "$GUARD" <"$arbeitsplatz/fenster.json" 2>&1 >/dev/null \
+  | awk '/^\++ mark=/ {n++; if (length($0) > m) m = length($0)} END {print n + 0, m + 0}')
+EOF
+# Ohne Schritte waere die Messung leer und bewiese nichts.
+if [ "$fschritte" -gt 0 ] && [ "$flaengste" -le 1000 ]; then
+  printf '  ok    %-46s (%s Schritte, laengste Zeile %s)\n' "Fenster begrenzt den Arbeitsausschnitt" "$fschritte" "$flaengste"; ok=$((ok+1))
+else
+  printf '  FEHL  %-46s (%s Schritte, laengste Zeile %s, erlaubt 1000)\n' "Fenster begrenzt den Arbeitsausschnitt" "$fschritte" "$flaengste"; fehl=$((fehl+1))
+fi
+rm -rf fensterablage
+
+echo
 echo "Fail-closed ohne jq:"
 # Ohne jq kann der Guard nichts pruefen. Frueher lief er still durch.
 mkdir -p leerer_pfad
