@@ -10,9 +10,13 @@ Added
   nur in eine neue lokale Datei mit Rechten 600 außerhalb jedes Git-Arbeitsbaums. Verweise
   lösen wie in Obsidian auf, nur echte Kalenderdaten zählen, und Löschungen im Merge-Commit
   zählen mit. Die Eingaberegeln sind eng: Ein Geltungsfeld ist leer oder genau ein Datum,
-  sonst ist der Eintrag unlesbar; Adressen zerlegt `urlsplit`, eine PR zählt nur mit dem Host
-  `github.com`; Namen und Verweisziele gelten in Unicode NFC; das Gedächtnis ist eine flache
-  Ablage, Unterordner brechen ab. SIGINT und SIGTERM räumen die Zwischendatei auf. Dazu
+  sonst ist der Eintrag unlesbar, auch wenn danach eine Kommentarzeile folgt; Adressen zerlegt
+  `urlsplit`, eine PR zählt nur mit dem Host `github.com` oder `www.github.com`, eine Adresse
+  mit `[` im Host ist fremd; Namen der Quelle und des Verlaufs bestehen nur aus
+  `A-Z a-z 0-9 . _ -`, sonst Abbruch; Vault-Namen und Verweisziele gelten in Unicode NFC; das
+  Gedächtnis ist eine flache Ablage, Unterordner, nicht lesbare Ordner und Ordner-Symlinks
+  brechen ab. Der Leckschutz gilt für Überschriften jeder Ebene und für die Datei von Frage 5.
+  Löschungen lassen sich fünf Klassen zuordnen, darunter `doppelt`. SIGINT und SIGTERM räumen die Zwischendatei auf. Dazu
   kommen ein frei erfundener Testbestand mit jeder bekannten Falle, Tests mit Rot-Beweis
-  (41 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene Ergebnisse
+  (50 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene Ergebnisse
   liegen noch nicht vor.

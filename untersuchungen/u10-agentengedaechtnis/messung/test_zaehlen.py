@@ -860,7 +860,8 @@ class Adressen(unittest.TestCase):
 
 
 class Umlaute(unittest.TestCase):
-    """F4: Namen und Ziele gelten in NFC, gleich in welcher Form Datei und Verweis stehen."""
+    """F4: Vault-Namen und Verweisziele gelten in NFC, gleich in welcher Form Datei und Verweis
+    stehen. Namen der Quelle sind seit der Abschlussrunde nur ASCII."""
 
     def test_vault_und_intern(self):
         for datei, ziel in (("NFC", "NFD"), ("NFD", "NFC"), ("NFC", "NFC")):
@@ -871,16 +872,18 @@ class Umlaute(unittest.TestCase):
                 vault.mkdir()
                 (vault / form[datei]("prüfung.md")).write_text("x\n", encoding="utf-8")
                 d = tmp / "g"
-                schreibe(d, form[datei]("übersicht"), "ohne Verweis")
+                schreibe(d, "uebersicht", "ohne Verweis")
                 schreibe(d, "e40", "Stand 21.12.2026 " + form[ziel]("[[prüfung]] [v](pr%C3%BCfung.md)"
                                                                   if ziel == "NFC" else "[[prüfung]]"))
-                schreibe(d, "e41", form[ziel]("[[übersicht]]"))
+                schreibe(d, "e41", "[[uebersicht]]")
                 r = lauf("--dir", d, "--vault", vault)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 w = werte(r)
                 self.assertEqual((w["h2.anker.vault"], w["h2.verweise_nur_intern"]), ("1", "1"))
 
-    def test_restverweise(self):
+    def test_umlaut_im_verlauf_bricht_ab(self):
+        # Abschlussrunde: Ein Name mit Umlaut in der Quelle bricht ab (Exit 9), auch wenn er nur
+        # noch im Verlauf steht. Bis Fixrunde 2 wurde er angeglichen und gezaehlt.
         with tempfile.TemporaryDirectory() as tmp:
             repo = pathlib.Path(tmp) / "repo"
             m = repo / "mem"
@@ -892,8 +895,9 @@ class Umlaute(unittest.TestCase):
             git(repo, "commit", "-q", "-m", "anlegen")
             git(repo, "rm", "-q", "mem/prüfung.md")
             git(repo, "commit", "-q", "-m", "loeschen")
-            w = werte(verlauf_lauf(repo))
-            self.assertEqual((w["w1.geloescht"], w["w2.restverweise"], w["w2.restverweis_ziele"]), ("1", "2", "1"))
+            r = verlauf_lauf(repo)
+            self.assertEqual((r.returncode, r.stdout), (9, ""))
+            self.assertNotIn("pr", r.stderr.replace("pruefen", ""))
 
 
 class Unterordner(unittest.TestCase):
@@ -997,6 +1001,179 @@ class AbbruchBeimSchreiben(unittest.TestCase):
                     self.assertNotIn("Traceback", r.stderr)
 
 
+# ---------- Abschlussrunde: was sich nicht sicher zuordnen laesst, bricht ab ----------
+
+# Woerter aus den erfundenen Namen der Proben; keines darf in einer Ausgabe stehen (AK4).
+PROBENWOERTER = ("notiz", "alt", "prüfung", "pruefung", "versteckt", "gesperrt", "verweis", "anderswo")
+
+
+def baum(repo, dateien, eltern=None, nachricht="baum"):
+    """Commit aus einem synthetischen Baum mit mem/<name> (Bytes-Namen moeglich, etwa NFC und
+    NFD nebeneinander, was das Dateisystem nicht zulaesst)."""
+    def lauf_git(*args, eingabe=None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                   GIT_AUTHOR_DATE="2026-11-01T10:00:00+00:00", GIT_COMMITTER_DATE="2026-11-01T10:00:00+00:00")
+        r = subprocess.run(["git", "-C", str(repo), *args], input=eingabe, capture_output=True, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.decode())
+        return r.stdout.decode().strip()
+    zeilen = b""
+    for name, text in dateien.items():
+        blob = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=text.encode(),
+                              capture_output=True, check=True).stdout.decode().strip()
+        zeilen += b"100644 blob " + blob.encode() + b"\t" + name.encode("utf-8") + b"\0"
+    mem = lauf_git("mktree", "-z", eingabe=zeilen)
+    wurzel = lauf_git("mktree", "-z", eingabe=b"040000 tree " + mem.encode() + b"\tmem\0")
+    args = ["commit-tree", wurzel, "-m", nachricht] + (["-p", eltern] if eltern else [])
+    return lauf_git(*args)
+
+
+class Abschluss(unittest.TestCase):
+    """Abschlussrunde nach Pruefung 3 (B1 bis B5): Namen nur aus A-Z a-z 0-9 . _ -, Verlauf mit
+    -z, Unterordner pruefbar, Geltungsfeld ohne fremde Folgezeile, Adresse mit [ im Host fremd,
+    Leckschutz fuer alle Ueberschriften und fuer Frage 5."""
+
+    def ohne_namen(self, r, *ausgabedateien):
+        text = (r.stdout + r.stderr).lower()
+        for datei in ausgabedateien:
+            if datei.exists():
+                text += datei.read_text(encoding="utf-8").lower()
+        for wort in PROBENWOERTER:
+            self.assertNotIn(wort, text)
+        self.assertNotIn("/", r.stderr)  # kein Pfad
+
+    def test_b1_kommentar_nach_geltungsfeld(self):
+        # Fester Probetext aus dem Pruefbericht und die Umkehrung (Kommentar nach gueltigem Datum).
+        for kopf in ("gueltig_bis:\n# Kommentar\n  2026-12-20\n", "gueltig_bis: 2026-12-20\n# Kommentar\n",
+                     "gueltig_bis: 2026-12-20\n  # Kommentar\n", "gueltig_bis: 2026-12-20\n- 2027-01-01\n"):
+            with self.subTest(kopf=kopf), tempfile.TemporaryDirectory() as tmp:
+                r, _ = ein_eintrag(tmp, "Commit abc1234", kopf=kopf)
+                self.assertEqual((r.returncode, r.stdout), (2, ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            r, w = ein_eintrag(tmp, "Commit abc1234", kopf="gueltig_bis: 2026-12-20\nname2: x\n")
+            self.assertEqual((r.returncode, w.get("g1.geltung_festgelegt")), (0, "1"))
+
+    def test_b2_ipv6_ist_fremd(self):
+        for adresse in ("https://[::1]/github.com/x/y/pull/12", "https://[::1]/?next=github.com/x/y/pull/12",
+                        "https://user@[::1]:8080/github.com/x/y/pull/12", "https://[::1/github.com/x/y/pull/12",
+                        "https://[github.com]/x/y/pull/12"):
+            with self.subTest(adresse=adresse), tempfile.TemporaryDirectory() as tmp:
+                d = pathlib.Path(tmp) / "g"
+                schreibe(d, "probe", "ohne Verweis")
+                schreibe(d, "e30", f"Stand 21.12.2026 [[probe]] {adresse}")
+                r = lauf("--dir", d)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                w = werte(r)
+                self.assertEqual((w["h2.anker.pr_commit"], w["h2.verweise_nur_intern"]), ("0", "0"))
+
+    def test_b3_nfc_kollision_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp) / "repo"
+            repo.mkdir()
+            git(repo, "init", "-q")
+            nfc_name = unicodedata.normalize("NFC", "prüfung.md")
+            stand = baum(repo, {nfc_name: eintrag("a", "NFC"), nfd(nfc_name): eintrag("b", "NFD")})
+            r = verlauf_lauf(repo, stand=stand)
+            self.assertEqual((r.returncode, r.stdout), (9, ""))
+            self.ohne_namen(r)
+
+    def test_b3_umlaut_in_der_quelle_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "g"
+            schreibe(d, "probe", "ohne Verweis")
+            schreibe(d, "prüfung", "Eintrag")
+            r = lauf("--dir", d)
+            self.assertEqual((r.returncode, r.stdout), (9, ""))
+            self.ohne_namen(r)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "als root greift chmod 000 nicht")
+    def test_b4_gesperrter_unterordner_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "g"
+            schreibe(d, "probe", "Stand 21.12.2026")
+            schreibe(d / "gesperrt", "versteckt", "Eintrag")
+            (d / "gesperrt").chmod(0)
+            try:
+                r = lauf("--dir", d)
+            finally:
+                (d / "gesperrt").chmod(0o700)
+            self.assertEqual((r.returncode, r.stdout), (8, ""))
+            self.ohne_namen(r)
+
+    def test_b4_ordner_symlink_bricht_ab(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            schreibe(tmp / "anderswo", "versteckt", "Eintrag")
+            d = tmp / "g"
+            schreibe(d, "probe", "Stand 21.12.2026")
+            (d / "verweis").symlink_to(tmp / "anderswo", target_is_directory=True)
+            r = lauf("--dir", d)
+            self.assertEqual((r.returncode, r.stdout), (8, ""))
+            self.ohne_namen(r)
+
+    def test_b5_quotierter_name_im_verlauf_bricht_ab(self):
+        for name in ('notiz"alt.md', "notiz\talt.md", "notiz alt.md"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                repo = pathlib.Path(tmp) / "repo"
+                repo.mkdir()
+                git(repo, "init", "-q")
+                eins = baum(repo, {"probe.md": eintrag("probe", "Eintrag"), name: eintrag("n", "Notiz")})
+                zwei = baum(repo, {"probe.md": eintrag("probe", "Eintrag")}, eltern=eins)
+                for stand in (eins, zwei):
+                    r = verlauf_lauf(repo, stand=stand)
+                    self.assertEqual((r.returncode, r.stdout), (9, ""))
+                    self.ohne_namen(r)
+
+    def test_ak6_fuenf_klassen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / "repo"
+            m = repo / "mem"
+            m.mkdir(parents=True)
+            git(repo, "init", "-q")
+            klassen = {"k1": "widerrufen", "k2": "zusammengelegt", "k3": "ausgelagert", "k4": "doppelt",
+                       "k5": "doppelt", "k6": "nicht_zuordenbar"}
+            for n in ("bleibt", *klassen):
+                (m / f"{n}.md").write_text(eintrag(n, f"Eintrag {n}"), encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "anlegen")
+            git(repo, "rm", "-q", *(f"mem/{n}.md" for n in klassen))
+            git(repo, "commit", "-q", "-m", "loeschen")
+            datei = tmp / "zuordnung.tsv"
+            datei.write_text("".join(f"{n}.md\t{k}\n" for n, k in klassen.items()), encoding="utf-8")
+            r = verlauf_lauf(repo, "--widerruf-zuordnung", datei)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            w = werte(r)
+            self.assertEqual({k: w[f"w1.klasse.{k}"] for k in set(klassen.values())},
+                             {"widerrufen": "1", "zusammengelegt": "1", "ausgelagert": "1", "doppelt": "2",
+                              "nicht_zuordenbar": "1"})
+            datei.write_text(datei.read_text(encoding="utf-8").replace("k5.md\tdoppelt", "k5.md\tdublette"),
+                             encoding="utf-8")
+            r = verlauf_lauf(repo, "--widerruf-zuordnung", datei)
+            self.assertEqual((r.returncode, r.stdout), (5, ""))
+            self.assertIn("1 unbekannt", r.stderr)
+
+    def test_ak2_ueberschrift_jeder_ebene(self):
+        for ebene in ("#", "##", "######"):
+            with self.subTest(ebene=ebene), tempfile.TemporaryDirectory() as tmp:
+                r, _ = ein_eintrag(tmp, f"{ebene} eintraege\n\nStand 21.12.2026")
+                self.assertEqual((r.returncode, r.stdout), (4, ""))
+                self.assertNotIn("eintraege", r.stderr.lower())
+
+    def test_ak2_frage5_mit_leckschutz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            d = nur(tmp, "e01-begruendet-mit-sitzung.md")
+            shutil.copy(G / "e07-commit.md", d / "eintraege.md")
+            ziel = tmp / "aus" / "i.txt"
+            ziel.parent.mkdir()
+            r = lauf("--dir", d, "--frage5", "--kennungen", BESTAND / "kennungen.tsv", "--intern-aus", ziel)
+            self.assertEqual((r.returncode, r.stdout), (4, ""))
+            self.assertEqual(list(ziel.parent.iterdir()), [])
+            self.assertNotIn("eintraege", r.stderr.lower())
+
+
 MUTANTEN = {
     "ausschluss_unscharf": ("return any(name.startswith(p) for p in args.praefix_ausschliessen)",
                             "return any(p in name for p in args.praefix_ausschliessen)",
@@ -1062,7 +1239,7 @@ MUTANTEN = {
     "leckschutz_ohne_dateiname": ('        namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein',
                                   "        pass", "VerweisMitOrdner.test_leckschutz_kennt_den_dateinamen_allein"),
     # Fixrunde 2: je Punkt 1 bis 5 mindestens ein Mutant, dazu die Aufraeumregel selbst (P16).
-    "geltung_folgezeilen_erlaubt": ("        if folge is not None and einrueckung(folge) > einrueckung(zeile):\n            return None\n",
+    "geltung_folgezeilen_erlaubt": ("        if folge is not None and not (FELD.match(folge) and einrueckung(folge) <= einrueckung(zeile)):\n            return None\n",
                                     "", "Geltungsfeld.test_nur_leer_oder_ein_datum"),
     "geltung_rest_erlaubt": ("    m = GELTUNG_ISO.fullmatch(wert)", "    m = GELTUNG_ISO.match(wert)",
                              "Geltungsfeld.test_nur_leer_oder_ein_datum"),
@@ -1084,6 +1261,24 @@ MUTANTEN = {
     "aufraeumen_aus": ("    for tmp in list(LAUFENDE_DATEIEN):\n        try:\n            os.unlink(tmp)\n"
                        "        except OSError:\n            pass\n", "",
                        "AbbruchBeimSchreiben.test_signal_waehrend_des_schreibens"),
+    # Abschlussrunde: je Regel 1 bis 5 mindestens ein Mutant.
+    "namen_frei": ('    if not all(NAME_ERLAUBT.fullmatch(teil) for teil in rel.split("/")):', "    if False:",
+                   "Abschluss.test_b5_quotierter_name_im_verlauf_bricht_ab"),
+    "nfc_kollision_erlaubt": ("NAME_ERLAUBT = re.compile(r\"[A-Za-z0-9._-]+\")", "NAME_ERLAUBT = re.compile(r\"[^/]+\")",
+                              "Abschluss.test_b3_nfc_kollision_bricht_ab"),
+    "walk_ohne_onerror": ("os.walk(ordner, onerror=walk_fehler)", "os.walk(ordner)",
+                          "Abschluss.test_b4_gesperrter_unterordner_bricht_ab"),
+    "ordner_symlink_erlaubt": ("            if any(os.path.islink(os.path.join(dp, d)) for d in dn):", "            if False:",
+                               "Abschluss.test_b4_ordner_symlink_bricht_ab"),
+    "geltung_kommentar_folgt": ("not (FELD.match(folge) and einrueckung(folge) <= einrueckung(zeile))",
+                                "einrueckung(folge) > einrueckung(zeile)", "Abschluss.test_b1_kommentar_nach_geltungsfeld"),
+    "ipv6_durchsucht": ('(?:{ADRESSE_KLAMMER}|', "(?:", "Abschluss.test_b2_ipv6_ist_fremd"),
+    "ueberschrift_nur_ebene1": ('r"^#{1,6}\\s+(.+?)\\s*$"', 'r"^#\\s+(.+?)\\s*$"',
+                                "Abschluss.test_ak2_ueberschrift_jeder_ebene"),
+    "frage5_ohne_leckschutz": ("    leckschutz(zeilen, schutz)\n    schreibe_neu(", "    schreibe_neu(",
+                               "Abschluss.test_ak2_frage5_mit_leckschutz"),
+    "klasse_doppelt_fehlt": ('"ausgelagert", "doppelt", "nicht_zuordenbar")', '"ausgelagert", "nicht_zuordenbar")',
+                             "Abschluss.test_ak6_fuenf_klassen"),
 }
 
 

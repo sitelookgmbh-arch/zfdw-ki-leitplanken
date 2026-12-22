@@ -43,7 +43,8 @@ import tempfile
 import unicodedata
 import urllib.parse
 
-KLASSEN = ("widerrufen", "zusammengelegt", "ausgelagert", "nicht_zuordenbar")
+# Loeschgruende; doppelt = der Inhalt stand schon an anderer Stelle (Textfreigabe Methode 13).
+KLASSEN = ("widerrufen", "zusammengelegt", "ausgelagert", "doppelt", "nicht_zuordenbar")
 
 DATUM_DE = re.compile(r"(?<![\w.])(\d{1,2})\.(\d{1,2})\.(?:(\d{4}|\d{2})(?!\d))?")
 DATUM_ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
@@ -54,7 +55,10 @@ MDLINK = re.compile(r"\]\(([^)\s]+)\)")
 SCHEMA = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Adressen im Text: mit Schema und //, dazu mailto: ohne //. GitHub-Adressen ohne Schema
 # (github.com/...) zaehlen fuer PR-Angaben, aber nur ausserhalb einer anderen Adresse.
-ADRESSE = re.compile(r"(?<![\w.+-])(?:[A-Za-z][A-Za-z0-9+.-]*://|mailto:)[^\s<>()\[\]\"'`]+", re.I)
+# Eine Adresse mit [ im Host (etwa IPv6) reicht bis zum naechsten Leerraum und ist fremd.
+ADRESSE_KLAMMER = r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\s<>()\[\]\"'`/?#@]*@)?\[\S*"
+ADRESSE = re.compile(rf"(?<![\w.+-])(?:{ADRESSE_KLAMMER}|(?:[A-Za-z][A-Za-z0-9+.-]*://|mailto:)"
+                     r"[^\s<>()\[\]\"'`]+)", re.I)
 GITHUB_OHNE_SCHEMA = re.compile(r"(?<![\w.-])(?:www\.)?github\.com/[^\s<>()\[\]\"'`]+", re.I)
 GITHUB_HOSTS = ("github.com", "www.github.com")
 PR_PFAD = re.compile(r"/[\w.-]+/[\w.-]+/pull/\d+(?:/.*)?")
@@ -101,32 +105,56 @@ def nfc(text):
 
 UNTERORDNER = ("die Quelle hat .md-Dateien in Unterordnern; das Gedaechtnis ist eine flache "
                "Ablage (siehe README)")
+UNPRUEFBAR = ("die Quelle hat einen Ordner, der sich nicht pruefen laesst (Lesefehler oder "
+              "Ordner-Symlink); Abbruch ohne Namen")
+NAME_FREMD = ("die Quelle hat einen .md-Namen mit Zeichen ausserhalb A-Z a-z 0-9 . _ - "
+              "(auch im Verlauf); Abbruch ohne Namen")
+# Erlaubte Namen in der Quelle: Mehr laesst sich nicht sicher zuordnen (NFC-Kollisionen,
+# von Git quotierte Namen).
+NAME_ERLAUBT = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def pruefe_name(rel):
+    """rel: Pfad einer .md-Datei relativ zur Quelle. Jeder Teil muss erlaubt sein."""
+    if not all(NAME_ERLAUBT.fullmatch(teil) for teil in rel.split("/")):
+        raise Abbruch(9, NAME_FREMD)
+
+
+def walk_fehler(fehler):
+    raise Abbruch(8, UNPRUEFBAR)
 
 
 def lies_quelle(args):
     """Liste (dateiname in NFC, bytes) aller .md-Dateien der Quelle, sortiert. Geoeffnet wird
-    der Originalpfad. Eine .md-Datei in einem Unterordner bricht ab (Exit 8)."""
+    der Originalpfad. Eine .md-Datei in einem Unterordner, ein nicht lesbarer Ordner oder ein
+    Ordner-Symlink bricht ab (Exit 8), ein .md-Name ausserhalb A-Z a-z 0-9 . _ - ebenso (Exit 9)."""
     if args.dir:
         ordner = pathlib.Path(args.dir)
         if not ordner.is_dir():
             raise Abbruch(1, "--dir ist kein Ordner")
-        for dp, dn, fn in os.walk(ordner):
+        for dp, dn, fn in os.walk(ordner, onerror=walk_fehler):
             dn[:] = [d for d in dn if d != ".git"]
+            if any(os.path.islink(os.path.join(dp, d)) for d in dn):
+                raise Abbruch(8, UNPRUEFBAR)
             if pathlib.Path(dp) != ordner and any(f.endswith(".md") for f in fn):
                 raise Abbruch(8, UNTERORDNER)
-        return sorted((nfc(p.name), p.read_bytes()) for p in ordner.iterdir()
-                      if p.is_file() and p.name.endswith(".md"))
+        md = [p for p in ordner.iterdir() if p.is_file() and p.name.endswith(".md")]
+        for p in md:
+            pruefe_name(p.name)
+        return sorted((nfc(p.name), p.read_bytes()) for p in md)
     repo, stand, pfad = args.git, args.stand, args.pfad.strip("/")
     if git(repo, "rev-parse", "--verify", "--quiet", f"{stand}^{{commit}}").returncode != 0:
         raise Abbruch(3, "--stand ist kein Commit in --git")
     flach = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip()
     if flach != "false":
         raise Abbruch(3, "flacher Klon: der Verlauf ist unvollstaendig")
-    liste = git(repo, "ls-tree", "-r", "--name-only", "-z", stand, "--", pfad + "/")
+    liste = git(repo, "ls-tree", "-r", "--name-only", "-z", stand, "--", pfad + "/", text=False)
     namen = []
-    for n in liste.stdout.split("\0"):
+    # Bytes, die kein UTF-8 sind, werden zu U+FFFD und damit zu einem fremden Namen.
+    for n in liste.stdout.decode("utf-8", "replace").split("\0"):
         if not n.endswith(".md"):
             continue
+        pruefe_name(n[len(pfad) + 1:])
         if "/" in n[len(pfad) + 1:]:
             raise Abbruch(8, UNTERORDNER)
         namen.append(n[len(pfad) + 1:])
@@ -193,7 +221,10 @@ def adressen(text):
 
 
 def ist_pr_adresse(adresse):
-    """GitHub-PR: Host github.com oder www.github.com und Pfad besitzer/repo/pull/N."""
+    """GitHub-PR: Host github.com oder www.github.com und Pfad besitzer/repo/pull/N. Eine
+    Adresse mit [ im Host ist nie eine PR-Adresse."""
+    if "[" in adresse.netloc:
+        return False
     try:
         host = (adresse.hostname or "").lower()
     except ValueError:
@@ -368,9 +399,13 @@ def einrueckung(zeile):
     return len(zeile) - len(zeile.lstrip(" \t"))
 
 
+FELD = re.compile(r"^\s*[A-Za-z_][\w-]*:(?:\s|$)")
+
+
 def lies_eintrag(roh, args):
-    """Wie zerlege(), aber jedes Geltungsfeld muss leer oder genau ein Datum sein, ohne
-    Folgezeilen (Blockwert, Liste, mehrzeiliger Wert). Sonst ist der Eintrag unlesbar.
+    """Wie zerlege(), aber jedes Geltungsfeld muss leer oder genau ein Datum sein. Die naechste
+    nicht leere Zeile ist ein neues Feld, nicht tiefer eingerueckt, oder das Ende des Kopfes;
+    alles andere (Folgezeile, Liste, Kommentarzeile) macht den Eintrag unlesbar.
     Das Feld traegt danach das Datum als JJJJ-MM-TT oder "" (leer)."""
     teile = zerlege(roh)
     if teile is None:
@@ -387,7 +422,7 @@ def lies_eintrag(roh, args):
         if datum is None:
             return None
         folge = next((z for z in zeilen[i + 1:] if z.strip()), None)
-        if folge is not None and einrueckung(folge) > einrueckung(zeile):
+        if folge is not None and not (FELD.match(folge) and einrueckung(folge) <= einrueckung(zeile)):
             return None
         gelesen.setdefault(m.group(1), datum.isoformat() if datum else "")
     felder.update(gelesen)
@@ -507,21 +542,33 @@ def zaehle_verlauf(args, dateien):
     pfad = args.pfad.strip("/")
     # --cc: Bei einem Merge erscheinen nur Aenderungen, die erst im Merge entstehen (Status je
     # Elternteil, etwa DD). Was aus einem Seitenzweig kommt, steht schon bei dessen Commit.
-    log = git(args.git, "log", "-M", "--cc", "--format=C %H", "--name-status", args.stand, "--", pfad + "/")
+    # -z: Git quotiert keine Namen. Jeder Wert endet mit NUL: Kopf "C <hash>", dann je Aenderung
+    # Status und ein Pfad, bei R/C ausserhalb eines Merges zwei Pfade.
+    log = git(args.git, "log", "-M", "--cc", "-z", "--format=C %H", "--name-status", args.stand, "--",
+              pfad + "/", text=False)
     if log.returncode != 0:
         raise Abbruch(3, "git log am Stand fehlgeschlagen")
     angelegt, geloescht, commits = set(), {}, set()
     umbenannt = 0
     commit = None
-    for zeile in log.stdout.splitlines():
-        if zeile.startswith("C "):
-            commit = zeile[2:]
+    werte_ = log.stdout.decode("utf-8", "replace").split("\0")
+    i = 0
+    while i < len(werte_):
+        art = werte_[i].lstrip("\n")
+        i += 1
+        if not art:
             continue
-        teile = zeile.split("\t")
-        if len(teile) < 2:
+        if art.startswith("C "):
+            commit = art[2:]
             continue
-        art = teile[0]
-        if len(art) > 1 and not art[1:].isdigit():
+        merge = len(art) > 1 and not art[1:].isdigit()
+        anzahl = 2 if art[0] in "RC" and not merge else 1
+        teile = [art, *werte_[i:i + anzahl]]
+        i += anzahl
+        for p in teile[1:]:
+            if p.startswith(pfad + "/") and p.endswith(".md"):
+                pruefe_name(p[len(pfad) + 1:])
+        if merge:
             # Merge: zaehlt nur, wenn die Aenderung gegen jeden Elternteil gleich ist.
             art = art[0] if len(set(art)) == 1 and art[0] in "ADR" else ""
         # Nur die oberste Ebene ist Gedaechtnis. Eine Umbenennung ueber die Ebene hinweg
@@ -602,7 +649,7 @@ def zuordnung_zaehlen(datei, geloescht):
 
 # ---------- Frage 5 ----------
 
-def frage5(args, dateien):
+def frage5(args, dateien, schutz):
     try:
         kennungen = []
         for zeile in pathlib.Path(args.kennungen).read_text(encoding="utf-8").splitlines():
@@ -638,8 +685,9 @@ def frage5(args, dateien):
             z["f5.mehrere_kunden"] += 1
         if not eigene and genannt:
             z["f5.kennung_im_neutralen_bereich"] += 1
-    inhalt = "".join(f"{k}={z[k]}\n" for k in sorted(z))
-    schreibe_neu(ziel, inhalt)
+    zeilen = [f"{k}={z[k]}" for k in sorted(z)]
+    leckschutz(zeilen, schutz)
+    schreibe_neu(ziel, "".join(z_ + "\n" for z_ in zeilen))
 
 
 def in_git_baum(ordner):
@@ -711,7 +759,7 @@ def schutzliste(dateien):
         for f in ("name", "description", "title"):
             if felder.get(f):
                 namen.add(felder[f])
-        namen.update(m.group(1) for m in re.finditer(r"^#\s+(.+?)\s*$", koerper, re.M))
+        namen.update(m.group(1) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", koerper, re.M))
         ziele = verweisziele(koerper)
         namen.update(ziele)
         namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein
@@ -827,7 +875,7 @@ def main(argv=None):
         dateien = lies_quelle(args)
         schutz = schutzliste(dateien)
         if args.frage5:
-            frage5(args, dateien)
+            frage5(args, dateien, schutz)
             print("frage5=geschrieben")
             return 0
         z = zaehle(args, dateien)
