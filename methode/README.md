@@ -1,6 +1,6 @@
 # Methode
 
-Zwölf Dokumente. Jedes beantwortet eine Frage, jedes nennt zuerst das Problem und dann die Regel — wer
+Dreizehn Dokumente. Jedes beantwortet eine Frage, jedes nennt zuerst das Problem und dann die Regel — wer
 nur die Regel liest, kann sie nicht sinnvoll anpassen.
 
 | Dokument | Frage | Wichtigster Satz |
@@ -17,6 +17,7 @@ nur die Regel liest, kann sie nicht sinnvoll anpassen.
 | [10 — Fremdtext ist Daten](10_Fremdtext-ist-Daten.md) | Was tun, wenn der Assistent Text liest, den Fremde geschrieben haben? | Die Sicherung sitzt am Ausgang, nicht im Prompt. |
 | [11 — Nahtstellen-Register](11_Nahtstellen-Register.md) | Wie verhindert man, dass derselbe Fehler zwischen zwei Werkzeugen zweimal passiert? | Ein Review sieht den eigenen Diff, die teuren Fehler liegen dazwischen. |
 | [12 — Lernschleife](12_Lernschleife.md) | Wie werden belegte Fehler zu wirksamen Prüfregeln? | Ein dokumentierter Fehler ist noch kein verhinderter Fehler. |
+| [13 — Agentengedächtnis](13_Agentengedaechtnis.md) | Wie bleiben Einträge im Gedächtnis eines Assistenten prüfbar und widerrufbar? | Ein Agentengedächtnis steuert spätere Entscheidungen, ohne dass sich das Modell ändert. |
 
 ## Reihenfolge
 
