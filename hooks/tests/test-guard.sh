@@ -277,6 +277,16 @@ pruefe "-C-Pfad mit Zeilenumbruch am Ende"     2 "git -C 'sub"$'\n'"' add ."
 rm -rf sub "sub"$'\n'
 
 echo
+echo "Nicht-ASCII und Steuerzeichen in einfachen Quotes:"
+# Die Dateien existieren und sind harmlos: Ohne die Zeichenpruefung wuerde gemessen und
+# durchgelassen. Erlaubt ist in einfachen Quotes nur druckbares ASCII.
+printf 'x\n' > "grüße.md"; printf 'x\n' > "a"$'\t'"b.md"
+pruefe "Nicht-ASCII in einfachen Quotes"       2 "git add 'grüße.md'"
+pruefe "Tabulator in einfachen Quotes"         2 "git add 'a"$'\t'"b.md'"
+pruefe "druckbares ASCII in einfachen Quotes"  0 "git add 'harmlos.md'"
+rm -f "grüße.md" "a"$'\t'"b.md"
+
+echo
 echo "Eingabe, Laenge und Laufzeit:"
 # pruefe_roh NAME CODE MELDUNG EINGABE — rohe Eingabe; MELDUNG (leer = egal) muss auf stderr stehen.
 pruefe_roh() {
@@ -295,6 +305,11 @@ pruefe_roh "abgeschnittenes JSON, harmlos"     2 "kein lesbares JSON" '{"tool_in
 pruefe_roh "kein JSON"                         2 "kein lesbares JSON" 'git add harmlos.md'
 pruefe_roh "gueltiges JSON ohne Befehl"        0 "" '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
 pruefe_roh "gueltiges JSON, Befehl leer"       0 "" '{"tool_input":{"command":""}}'
+# Abschnittsgrenze: Jeder add/commit-Abschnitt startet git-Prozesse; mehr als 20 sperren.
+abschnitte() { local i s="git add harmlos.md"; for ((i = 1; i < $1; i++)); do s="$s && git add harmlos.md"; done; printf '%s' "$s"; }
+pruefe "20 add-Abschnitte in einer Zeile"      0 "$(abschnitte 20)"
+pruefe_roh "21 add-Abschnitte in einer Zeile"  2 "Abschnitten" \
+  "$(jq -n --arg cwd "$PWD" --arg command "$(abschnitte 21)" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}')"
 
 # Lange Faelle (Grenze, Laufzeit): einige Sekunden je Lauf. Der Rot-Beweis schaltet sie mit
 # GUARD_LANGE_FAELLE=0 ab, ausser fuer die Mutanten, die sie belegen; sonst liefe jede seiner
@@ -332,6 +347,21 @@ pruefe_lang "viele Woerter unter der Grenze, harmlos" 0 "" "git add harmlos.md &
 pruefe_lang "ueber der Grenze, harmlos"               2 "laenger als 50000" "git add harmlos.md && git commit -m \"${wort}wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\""
 pruefe_lang "weit ueber der Grenze, Bulk-Add"         2 "laenger als 50000" "git add -A && git commit -m \"$wort$wort$wort\""
 pruefe_lang "ueber der Grenze ohne git: unveraendert" 0 "" "echo $wort$wort"
+# Zeilenfortsetzungen (Fixrunde 1 zu #45): Die Relevanzpruefung entfernt sie vor der
+# Laengengrenze. Die alte Ersetzung brauchte dafuer quadratisch Zeit.
+fort=$(perl -e 'print "\\\n" x 24950; print "x"')
+fort100=$(perl -e 'print(("a" x 480) . "\\\n") for 1..100; print "x"')
+fortlang=$(perl -e 'print "\\\n" x 150000; print "x"')
+pruefe_lang "viele Zeilenfortsetzungen, harmlos"      0 "" "git add harmlos.md && git commit -m '$fort'"
+pruefe_lang "viele Zeilenfortsetzungen, mit .env"     2 "" "git add .env && git commit -m '$fort'"
+pruefe_lang "100 Zeilenfortsetzungen, harmlos"        0 "" "git add harmlos.md && git commit -m '$fort100'"
+pruefe_lang "Fortsetzungen weit ueber der Grenze"     2 "laenger als 50000" "git add harmlos.md && git commit -m '$fortlang'"
+# Schrittgrenze: Jedes $ in doppelten Anfuehrungszeichen ist ein eigener Zerlegungsschritt.
+dollar=$(perl -e 'print "\$" x 49000')
+pruefe_lang "viele \$ in doppelten Anfuehrungszeichen" 2 "Zerlegungsschritte" "git add harmlos.md && git commit -m \"$dollar\""
+# Knapp unter der Schrittgrenze (2 Schritte je Wort): gemessen, nicht gesperrt.
+quotiert=$(perl -e 'print " " . chr(39) . "harmlos.md" . chr(39) for 1..2900')
+pruefe_lang "viele einfach quotierte Pfade, harmlos"  0 "" "git add --$quotiert"
 # Fensterprobe: Die Zerlegung liest ein Fenster und laedt nach. Mit einem Fenster von 3
 # Zeichen liegt jede Grenze mitten in Woertern, Anfuehrungszeichen und Here-Documents; die
 # Entscheidung muss dieselbe bleiben. Die Kopie entsteht aus dem gepruefen Guard (auch aus

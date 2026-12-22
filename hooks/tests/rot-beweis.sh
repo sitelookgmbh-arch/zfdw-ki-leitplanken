@@ -95,6 +95,16 @@ export ERSATZ_DIR="$werkstatt"
 ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
 ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
 
+# Fixrunde 1 zu #45: die alte Ersetzung der Zeilenfortsetzungen, hinter der awk-Fassung.
+ersatz fortsetzung_alt <<'EOF'
+zeile="${zeile%x}"; zeile="${zeile%x}"
+zeile="${befehl//\\$'\n'/}"
+EOF
+# Nr. 30: Zeilenumbruch in der Zeichenmenge fuer einfach quotierte Pfade.
+ersatz druckbar_umbruch <<'EOF'
+DRUCKBAR=']'' !"#$%&()*+,./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\^_`abcdefghijklmnopqrstuvwxyz{|}~-'
+DRUCKBAR="]"$'\n'"${DRUCKBAR#]}"
+EOF
 ersatz ansi1 <<'EOF'
 ohne_einfache=$(printf '%s' "$zeile" | sed "s/[$]*'[^']*'//g")
 EOF
@@ -106,11 +116,11 @@ ersatz heredoc_letzter <<'EOF'
 EOF
 # Fixrunde 8, R-H1: die fruehere Ausnahme -m "$(cat <<'EOF' … )" (vereinfacht: Begrenzer EOF).
 ersatz cat_nachricht <<'EOF'
-            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; wort="$wort<hd>" ;;
+            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; bw="$bw<hd>" ;;
             '$('* | '${'*) return 1 ;;
 EOF
 ersatz cat_nachricht_h <<'EOF'
-            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; wort="$wort<hd>"; merk_dazu h ;;
+            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; bw="$bw<hd>"; merk_dazu h ;;
             '$('* | '${'*) return 1 ;;
 EOF
 ersatz h_ausnahme <<'EOF'
@@ -242,7 +252,7 @@ mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" |
 # 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
 mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\)$/, ")")} {print}'
 # 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
-mutante "Zeilenfortsetzung nicht entfernt" '/^zeile=/{print "zeile=\"$befehl\""; next} {print}'
+mutante "Zeilenfortsetzung nicht entfernt" '/^zeile="[$][{]zeile%x[}]"/{print "zeile=\"$befehl\""; next} {print}'
 # 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
 mutante "Dollar in einfachen Quotes als Expansion" '/^ohne_einfache=/{print "ohne_einfache=\"$zeile\""; next} {print}'
 # 26. Expansionserkennung entfernt: $ ohne git add wird nicht mehr breit gemessen.
@@ -255,7 +265,7 @@ mutante "-f breit nicht gemessen" '{sub(/add -A --dry-run \$\{mess_optionen\[@\]
 #     (ein woertliches ' verdeckt dann eine Expansion).
 mutante "' immer gestrichen" '/Quote-Zweifel$/ {next} {print}' 'in doppelten Quotes verdeckt nichts'
 # 30. Ein Zeilenumbruch am Ende eines Pfads in einfachen Quotes geht durch.
-mutante "Zeilenumbruch im Pfad zugelassen" '/Zeilenumbruch im Pfad$/ {next} {print}' 'Zeilenumbruch am Ende'
+mutante "Zeilenumbruch im Pfad zugelassen" "$(ersetze '^DRUCKBAR=' druckbar_umbruch)" 'Zeilenumbruch am Ende'
 
 # Blockcodes allein reichen nicht: Ohne Begruendung ist die Sperre stumm.
 mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorhandenes Verzeichnis\.|Wechsel nach cwd gescheitert; Befehl nicht messbar\.|Repo aus cwd nicht bestimmbar; Befehl nicht messbar\.)" >&2; /, "")} {print}'
@@ -284,7 +294,21 @@ mutante "Nachladen vergisst mark" '{sub(/ mark="\$mark\$stueck";/, "")} {print}'
 # Vorausschau laedt nicht nach: Schliessende Anfuehrungszeichen hinter dem Fenster fehlen.
 mutante "Vorausschau laedt nicht nach" '/^    nachladen \|\| return 0$/{print "    return 0"; next} {print}' \
   'langes Wort unter der Grenze, harmlos'
+# Fixrunde 1 zu #45: Zeilenfortsetzungen wieder per Musterersatz (quadratisch in bash 3.2).
+mutante "Zeilenfortsetzung per Musterersatz" "$(ersetze '^zeile="[$][{]zeile%x[}]"; zeile=' fortsetzung_alt)" \
+  'viele Zeilenfortsetzungen, harmlos'
+# Ohne Schrittgrenze wird jedes $ einzeln zerlegt; die Zeile wird spaet und anders gesperrt.
+mutante "Schrittgrenze fehlt" '/^SCHRITTE_MAX=[0-9]+$/{print "SCHRITTE_MAX=100000000"; next} {print}' \
+  'viele $ in doppelten Anfuehrungszeichen'
 lange=0
+# Ohne Abschnittsgrenze werden 21 add-Abschnitte einzeln gemessen und durchgelassen.
+mutante "Abschnittsgrenze fehlt" '/^ABSCHNITTE_MAX=[0-9]+$/{print "ABSCHNITTE_MAX=100000"; next} {print}' \
+  '21 add-Abschnitte in einer Zeile'
+# Puffer am Wortende nicht geleert: Kurze Woerter kommen leer an.
+mutante "Wortpuffer nicht geleert" '{sub(/^    puffer_leeren$/, "    :")} {print}' 'git add einer harmlosen Datei'
+# Die Zeichenpruefung in einfachen Quotes fehlt (frueher tr in einer Subshell je Wort).
+mutante "Druckbar-Pruefung fehlt" '{sub(/case "\$innen" in \*\[!\$DRUCKBAR\]\*\) return 1 ;; esac ;;/, ";;")} {print}' \
+  'Nicht-ASCII in einfachen Quotes'
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"

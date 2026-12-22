@@ -386,10 +386,22 @@ schützt er gar nichts mehr.
   (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.
 - **Befehlslänge.** Befehle mit `git` und `add`/`commit` oder mit einer Expansion, die länger als
   50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den langen Text in
-  eine Datei auszulagern (etwa `git commit -F <datei>`). Kürzere Befehle prüft er in wenigen
-  Sekunden; an der Grenze gemessen unter macOS mit bash 3.2: langes Wort, viele Wörter und
-  Here-Document unter 0,5 s, viele Pfade gut 2 s. Befehle ohne diese Merkmale lässt er wie
-  bisher ohne Zerlegung durch, gleich welcher Länge.
+  eine Datei auszulagern (etwa `git commit -F <datei>`). Befehle ohne diese Merkmale lässt er wie
+  bisher ohne Zerlegung durch, gleich welcher Länge. Alles vor der Grenze (Relevanzprüfung,
+  Entfernen von Zeilenfortsetzungen) läuft in linearer Zeit: 300.000 Bytes mit 150.000
+  Zeilenfortsetzungen sperrt er in 0,2 s.
+- **Schritt- und Abschnittsgrenze.** Unter der Längengrenze kostet nicht die Länge, sondern die
+  Zahl der Zerlegungsschritte (jedes `$` oder `\"` in doppelten Anführungszeichen, jedes
+  Globzeichen und jedes kurze Wort ist einer) und die Zahl der gemessenen Abschnitte (jeder
+  startet git-Prozesse). Ein Befehl mit `git` und `add`/`commit`, der mehr als 6.000 Schritte
+  braucht (etwa `git add` mit rund 3.000 Pfaden) oder mehr als 20 add/commit-Abschnitte hat,
+  wird nicht geprüft, sondern gesperrt, mit dem Hinweis, ihn aufzuteilen.
+- **Gemessene Laufzeit.** Unter macOS mit bash 3.2 braucht der Guard knapp unter der Längen-
+  und der Schrittgrenze höchstens 1,7 s: langes Wort 0,7 s, viele Pfade 0,9 bis 1,5 s,
+  Here-Document 0,4 s, 100 und 25.000 Zeilenfortsetzungen 0,6 s, viele `$` oder `\"` in
+  doppelten Anführungszeichen 0,7 bis 0,9 s, viele Globzeichen 0,9 bis 1,4 s, viele einfach
+  quotierte Pfade 1,0 bis 1,7 s. Die Werte stammen von einem Rechner; ein anderer kann
+  langsamer sein, das Zeitlimit der Vorlagen ist 10 s.
 - **Zeitlimit und Abbruch.** Die Vorlagen setzen `"timeout": 10` (Sekunden) und
   `"onFailure": "block"`. Ohne `onFailure` gilt bei beiden Assistenten: Scheitert der Hook
   (Zeitlimit, Start fehlgeschlagen, anderer Exitcode als 0 oder 2), läuft der Befehl weiter.
