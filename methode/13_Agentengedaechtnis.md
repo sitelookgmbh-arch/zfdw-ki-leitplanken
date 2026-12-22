@@ -31,12 +31,12 @@ Wir haben die fünf Fragen an unser eigenes Agentengedächtnis gestellt ([Unters
 | Frage | Ergebnis |
 |---|---|
 | Begründung vorhanden | 117 von 207 |
-| Herkunft belegt: Datum und auffindbare Fundstelle | **84 von 207** |
-| Ablauf- oder Prüfdatum festgelegt | **0 von 207** |
-| Nennt eine lokale Datei, die am Tag der Zählung nicht mehr existiert | **15 von 71** Einträgen mit solchen Angaben |
+| Herkunftshinweis erkannt: Datum und möglicher Verweis auf eine Quelle außerhalb des Gedächtnisses | **84 von 207** |
+| Ablauf- oder Prüfdatum im Kopf des Eintrags festgelegt | **0 von 207** |
+| Nennt einen Dateipfad, der am Tag der Zählung auf unserem Rechner nicht existierte | **15 von 71** Einträgen mit solchen Angaben |
 | Einträge je angelegt / davon gelöscht | 298 / 90 |
 
-**Der wunde Punkt ist die Geltung:** Kein einziger Eintrag sagt, wie lange er gilt.
+**Der wunde Punkt ist die Geltung:** Kein einziger Eintrag hat im Kopf ein Ablauf- oder Prüfdatum. Fristen im Fließtext haben wir nicht gezählt.
 
 **Gelöscht heißt selten widerrufen.** Die 90 Löschungen verteilen sich so:
 

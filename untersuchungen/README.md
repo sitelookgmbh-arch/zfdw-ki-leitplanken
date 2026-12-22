@@ -1,7 +1,7 @@
 # Untersuchungen
 
-Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier messen, ob es wirkt:
-mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuchung:
+Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier messen, ob es wirkt, oder
+nehmen einen Bestand auf (U10): mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuchung:
 [VORLAGE.md](VORLAGE.md).
 
 | | Frage | Stand |

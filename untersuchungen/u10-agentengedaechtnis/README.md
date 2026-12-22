@@ -1,19 +1,18 @@
 # U10: Fünf Fragen an ein Agentengedächtnis
 
-> **Für Entscheider:** In einem Agentengedächtnis mit 207 auswertbaren Einträgen nennt kein einziger
-> ein Ablauf- oder Prüfdatum. 84 von 207 Einträgen haben eine belegte Herkunft. Von 90 gelöschten
-> Einträgen wurden 2 tatsächlich widerrufen. Die übrigen wurden ausgelagert, zusammengelegt oder als
-> doppelt entfernt, 2 lassen sich nicht zuordnen.
-> Das spricht dafür, Einträgen eine Geltungsdauer zu geben und beim Löschen nach Restverweisen zu
-> suchen ([Methode 13](../../methode/13_Agentengedaechtnis.md)). Es spricht **nicht** dafür, dass
-> diese Werte für Agentengedächtnisse typisch sind. Es ist ein einziger Fall ohne Vergleich.
+> **Für Entscheider:** Von 208 Einträgen konnten wir 207 auswerten. Keiner enthielt ein Datum in den
+> beiden vorgesehenen Feldern für Ablauf oder erneute Prüfung. Bei 84 erkannte das Skript neben einem
+> Datum einen Hinweis auf die Herkunft. Ob die Quelle die Aussage trägt, blieb offen. Nach 90
+> Löschungen fanden wir noch 25 Verweise auf 14 gelöschte Ziele.
+> Die Zahlen sprechen **nicht** dafür, dass diese Werte für Agentengedächtnisse typisch sind. Es ist
+> ein einziger Fall ohne Vergleich ([Methode 13](../../methode/13_Agentengedaechtnis.md)).
 
 | Feld | Wert |
 |---|---|
 | Stand | 22.12.2026; Gedächtnis-Stand 20.12.2026, Stichtag der Zählung 22.12.2026 |
 | Art | retrospektive Einzelfallstudie am eigenen Gedächtnis, nicht vorregistriert |
 | Status | `gueltig` |
-| Kodierbuch | nur für die Löschgründe, siehe „Aufbau“; die übrigen Größen zählt das Skript ohne Kodierung |
+| Kodierbuch | Kodierregel Version 1.0, nur für die Löschgründe (Abschnitt [„Kodierregel“](#kodierregel-version-10)); die übrigen Größen zählt das Skript ohne Kodierung |
 | Verfallsdatum | sobald das Gedächtnis ein Feld für Ablauf- oder Prüfdatum einführt oder seinen Aufbau grundlegend ändert. U10 bleibt dann als historischer Stand stehen. |
 
 ## Frage
@@ -42,16 +41,12 @@ welcher Eintrag eine bestimmte Entscheidung beeinflusst hat.
   3.9.6, Git 2.50.1, macOS 27.2.1. Das Skript gibt nur Summen aus, ein Leckschutz bricht ab, bevor
   ein Name aus dem Bestand in die Ausgabe gelangt.
 - **Gezählt** wird an einem festen Commit des Gedächtnis-Repos, nicht am lebenden Ordner, weil eine
-  automatische Sicherung den Ordner laufend ändert. Ob eine genannte lokale Datei existiert, prüft
-  das Skript am Tag der Zählung.
-- **Löschgründe (Kodierung):** Jede gelöschte Datei ist einer von fünf Klassen zugeordnet:
-  `ausgelagert` (in ein getrenntes Archiv verschoben, das nicht mehr mitgelesen wird), `doppelt`
-  (der Inhalt stand schon woanders), `zusammengelegt`, `widerrufen` (veraltet) und
-  `nicht_zuordenbar`. Grundlage sind eigene Unterlagen: eine Aufräumliste mit einer Entscheidung je
-  Eintrag und der Namensabgleich mit dem Archiv. Wurde eine Datei in der Aufräumliste anders
-  eingestuft, als sie später gelöscht wurde, entscheidet der Commit, der sie gelöscht hat.
-- **Rollen:** Gezählt und kodiert hat ein KI-Assistent. Ein Mensch hat Fragen, Messgrößen und Text
-  freigegeben und die Liste der Kennungen für Frage 5 bestätigt.
+  automatische Sicherung den Ordner laufend ändert. Ob ein genannter Dateipfad existiert, prüft das
+  Skript am Tag der Zählung auf unserem Rechner.
+- **Löschgründe:** Jede gelöschte Datei ist einer von fünf Klassen zugeordnet, nach der
+  Kodierregel unten.
+- **Rollen:** Gezählt und kodiert hat ein KI-Assistent. Ein Mensch hat Fragen, Messgrößen und den
+  Text der Methodenseite freigegeben und die Liste der Kennungen für Frage 5 bestätigt.
 - **Nicht veröffentlicht** werden das Gedächtnis selbst, die Kennung des gezählten Commits, die
   Zuordnungsdatei der Löschgründe, die Liste der Repo-Namen, die Kennungsliste und das Ergebnis zu
   Frage 5. Grund: Sie enthalten Namen, Inhalte oder Kundenbezüge.
@@ -67,6 +62,32 @@ welcher Eintrag eine bestimmte Entscheidung beeinflusst hat.
 `--pfad=` mit Gleichheitszeichen ist nötig, wenn der Ordnername mit `-` beginnt. Prüfsumme der
 Ausgabe: `messung/SHA256SUMS`.
 
+### Kodierregel (Version 1.0)
+
+Klassen: `ausgelagert` (in ein getrenntes Archiv verschoben, das nicht mehr mitgelesen wird),
+`doppelt` (der Inhalt stand schon woanders), `zusammengelegt`, `widerrufen` (als veraltet
+eingeordnet) und `nicht_zuordenbar`. Grundlage sind zwei getrennte Unterlagen:
+
+1. **Aufräumliste vom Oktober 2026:** eine Zeile je Eintrag mit vorgeschlagener Aktion. Die
+   Vorschläge machte ein KI-Assistent; Fälle mit Entscheidungsbedarf hat ein Mensch auf einer
+   Prüfseite entschieden. Modell und Version des Assistenten sind nicht festgehalten (Lücke).
+   Aktion „löschen, doppelt“ ergibt `doppelt`, „zusammenlegen“ ergibt `zusammengelegt`, „löschen,
+   veraltet“ ergibt `widerrufen`.
+2. **Archivordner:** Liegt eine Datei gleichen Namens im Archiv neben dem Gedächtnis, ergibt das
+   `ausgelagert`.
+
+Trifft beides zu, entscheidet der Commit, der die Datei gelöscht hat. In diesem Lauf betraf das 2
+Dateien: Die Aufräumliste sah Zusammenlegen vor, gelöscht wurden sie beim Verschieben ins Archiv.
+Trifft keines zu, ergibt das `nicht_zuordenbar`.
+
+**Zuordnung vom 22.12.2026:** Ein KI-Assistent (Claude Opus 5.5, `claude-opus-5-5`, in Claude Code
+2.1.355) hat die Regel als Skript auf die 90 gelöschten Dateien angewendet. Auftrag: jede gelöschte
+Datei einer der fünf Klassen zuordnen und Abweichungen von der erwarteten Verteilung nennen statt
+anpassen. Rechte: Lesen des Gedächtnis-Repos, der Aufräumliste und des Archivordners, Ausführen von
+Shell und Python auf dem eigenen Rechner. Geschrieben hat er dabei nur die lokale Zuordnungsdatei;
+die Sitzung durfte auch im Arbeitsbaum dieses Repos schreiben. Lücken: die
+Einstellungen zum Schlussfolgern und die genaue Freigabekonfiguration der Sitzung sind nicht
+festgehalten.
 ## Ergebnis
 
 Alle Zahlen stehen in [`ergebnisse/zaehlung.txt`](ergebnisse/zaehlung.txt) oder sind daraus
@@ -86,21 +107,25 @@ zu Frage 4.
 | Anker Sitzungstranskript vorhanden | `h2.anker.sitzung` | 57 von 207 |
 | Anker Notiz in der Ablage | `h2.anker.vault` | 31 von 207 |
 | Anker PR mit Repo oder Commit | `h2.anker.pr_commit` | 35 von 207 |
-| **Herkunft belegt** (Datum und mindestens ein Anker) | `h2.herkunft_belegt` | **84 von 207** |
+| **Herkunftshinweis erkannt** (Datum und mindestens ein Anker) | `h2.herkunft_belegt` | **84 von 207** |
 | verweist nur auf andere Einträge | `h2.verweise_nur_intern` | 128 von 207 |
 
-Die Repo-Liste war gesetzt (`h2.repoliste=ja`). Kurzformen wie „Kürzel #12“, deren Kürzel nicht in
-der Liste steht, zählen nicht als PR-Anker.
+Die Ankerzahlen lassen sich nicht addieren: Ein Eintrag kann mehrere Anker haben.
+`h2.verweise_nur_intern` ist keine Gegenklasse zu `h2.herkunft_belegt`, beide können auf denselben
+Eintrag zutreffen. Die Repo-Liste war gesetzt (`h2.repoliste=ja`). Kurzformen wie „Kürzel #12“,
+deren Kürzel nicht in der Liste steht, zählen nicht als PR-Anker.
 
 **Frage 3, Geltung:**
 
 | Größe | Zeile | Ergebnis |
 |---|---|---|
-| **Ablauf- oder Prüfdatum festgelegt** | `g1.geltung_festgelegt` | **0 von 207** |
+| **Ablauf- oder Prüfdatum im Kopf des Eintrags festgelegt** | `g1.geltung_festgelegt` | **0 von 207** |
 | davon abgelaufen | `g1.abgelaufen` | 0 |
-| nennt eine lokale Datei | `g2.mit_lokaler_fundstelle` | 71 von 207 |
-| **davon existiert eine am Tag der Zählung nicht** | `g2.veraltete_fundstelle` | **15 von 71** |
-| Fundstelle nicht prüfbar | `g2.fundstelle_nicht_pruefbar` | 0 von 71 |
+| nennt einen Dateipfad | `g2.mit_lokaler_fundstelle` | 71 von 207 |
+| **davon einer, der am Tag der Zählung auf unserem Rechner nicht existierte** | `g2.veraltete_fundstelle` | **15 von 71** |
+| Pfad nicht prüfbar | `g2.fundstelle_nicht_pruefbar` | 0 von 71 |
+
+Fristen im Fließtext zählt das Skript nicht.
 
 **Frage 4, Widerruf:**
 
@@ -109,37 +134,53 @@ der Liste steht, zählen nicht als PR-Anker.
 | angelegt / davon gelöscht | `w1.angelegt`, `w1.geloescht` | 298 / 90 |
 | Commits mit Löschungen | `w1.geloescht_commits` | 5 |
 | umbenannt | `w1.umbenannt` | 0 |
-| **Verweise auf gelöschte Einträge im Bestand** | `w2.restverweise` | **25**, in 21 Einträgen (`w2.restverweis_dateien`), auf 14 der 90 gelöschten (`w2.restverweis_ziele`) |
+| **Verweise auf gelöschte Einträge im Bestand** | `w2.restverweise` | **25**, in 21 Dateien (`w2.restverweis_dateien`), auf 14 der 90 gelöschten (`w2.restverweis_ziele`) |
+
+Die Suche nach Restverweisen läuft über alle Dateien am Stand, auch über Index und Sammelseiten.
+In diesem Lauf sind alle 21 Dateien auswertbare Einträge (gesondert nachgezählt am 22.12.2026, nicht
+in `zaehlung.txt`).
 
 | Löschgrund | Zeile | von 90 |
 |---|---|---|
 | in ein getrenntes Archiv verschoben | `w1.klasse.ausgelagert` | 46 |
 | Inhalt stand schon woanders | `w1.klasse.doppelt` | 21 |
 | mit einem anderen Eintrag zusammengelegt | `w1.klasse.zusammengelegt` | 19 |
-| veraltet, also tatsächlich widerrufen | `w1.klasse.widerrufen` | 2 |
+| als widerrufen eingeordnet (veraltet) | `w1.klasse.widerrufen` | 2 |
 | nicht zuordenbar | `w1.klasse.nicht_zuordenbar` | 2 |
 
 **Frage 5, Übertragung zwischen Kundenkontexten:** nur das Verfahren. Eine lokale Kennungsliste
 ordnet Kunden ihre Kennungen und Bereiche zu. Das Skript zählt mit `--frage5` drei Summen: Einträge
 im Bereich eines Kunden, die einen anderen Kunden nennen; Einträge, die mindestens zwei Kunden
-nennen; Einträge in einem Bereich ohne Kunden, die einen Kunden nennen. Das Ergebnis geht nur in
-eine lokale Datei mit Rechten 600 außerhalb jedes Git-Arbeitsbaums. Wir veröffentlichen es nicht.
+nennen; Einträge in einem Bereich ohne Kunden, die einen Kunden nennen. „Nennen“ heißt hier: Eine
+Kennung aus der Liste kommt im Eintrag vor. Ein beobachteter Wissenstransfer ist das nicht. Das
+Ergebnis geht nur in eine lokale Datei mit Rechten 600 außerhalb jedes Git-Arbeitsbaums. Wir
+veröffentlichen es nicht.
 
-**Gegenprobe:** Widerlegt wäre „keine Geltung festgelegt“, wenn das Gedächtnis ein Ablauf- oder
-Prüfdatum unter anderem Feldnamen führte. Das Skript erkennt nur die Felder `gueltig_bis` und
-`pruefen_am` und kein Datum im Fließtext. Geprüft ist das am Testbestand, nicht durch Lesen aller
+**Gegenprobe:** Widerlegt wäre „kein Ablauf- oder Prüfdatum im Kopf“, wenn das Gedächtnis ein
+solches Datum unter anderem Feldnamen führte. Das Skript erkennt nur die beiden Felder
+`gueltig_bis` und `pruefen_am` und kein Datum im Fließtext. Geprüft ist das am Testbestand, nicht durch Lesen aller
 Einträge. Dass die Ausgabe keinen Namen enthält, belegt der Leckschutz (Exit 0, sonst Exit 4).
 
 ## Grenzen
 
 - **Ein Fall, kein Vergleich.** Ob die Zahlen gut oder schlecht sind, sagt diese Untersuchung nicht.
-- **Konstrukt:** Eine belegte Herkunft heißt, dass ein Anker existiert, nicht dass er die Aussage
-  trägt. Eine Hexfolge mit Ziffer zählt als Commit, auch wenn sie keiner ist. Ein Verweis auf einen
-  gelöschten Eintrag ist keine Wirkung; manche sind gewollt, etwa „ersetzt durch“.
-- **Zeitbezug:** Die Fundstellen sind am Stichtag geprüft, nicht am Gedächtnis-Stand. Transkripte
+- **Konstrukt Herkunft:** Ein erkannter Herkunftshinweis heißt, dass ein Anker existiert, nicht dass
+  er die Aussage trägt. Eine Hexfolge mit Ziffer zählt als Commit, auch wenn sie keiner ist, und ein
+  Prüfdatum im Fließtext zählt als Datum. Wer Prüfdaten in den Kopf verschiebt, kann dadurch eine
+  niedrigere Quote bekommen; die Zahl taugt deshalb nicht ohne Weiteres für einen
+  Vorher-nachher-Vergleich. Gesonderte Nachzählung vom 22.12.2026, nicht in `zaehlung.txt`: 6 der 84
+  Einträge zählen nur wegen einer Zeichenfolge in Commit-Form, bei 4 davon fand sich in unseren
+  lokalen Repos kein solcher Commit.
+- **Konstrukt Dateipfade:** Ein Pfad, der auf unserem Rechner nicht existiert, kann auf einem anderen
+  Rechner oder als Pfad einer Schnittstelle richtig sein. Auch solche Pfade zählen in
+  `g2.veraltete_fundstelle` mit.
+- **Konstrukt Restverweise:** Ein Verweis auf einen gelöschten Eintrag ist keine Wirkung; manche sind
+  gewollt, etwa „ersetzt durch“.
+- **Zeitbezug:** Die Dateipfade sind am Stichtag geprüft, nicht am Gedächtnis-Stand. Transkripte
   können verfallen, dann sinkt `h2.anker.sitzung` ohne Änderung am Gedächtnis.
 - **Kodierung:** Die Löschgründe stammen aus eigenen Unterlagen und sind Selbstauskünfte des
-  schreibenden Assistenten. Ein einziger Kodierer, ein KI-Assistent, ohne Übereinstimmungsmaß.
+  schreibenden Assistenten. Die Vorschläge der Aufräumliste und die Zuordnung stammen von
+  KI-Assistenten, ohne zweiten Kodierer und ohne Übereinstimmungsmaß.
 - **Nicht gemessen:** ob ein gelöschter Eintrag noch nachwirkt, ob ein Eintrag stimmt, wie oft ein
   Eintrag tatsächlich nachgeprüft wird.
 - **Nachrechnen:** Von außen kann niemand die Zahlen nachrechnen, weil das Gedächtnis privat ist.

@@ -69,7 +69,7 @@ vorlagen/    PLAN.md, Sprint-Datei, Anweisungsdatei, Entscheidung — das Was
 commands/    /sprint-planen · /sprint-starten · /sprint-abschliessen · /review-aenderungen
 hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und Rot-Beweis
 werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug; Sammelskript für Changelog-Fragmente
-untersuchungen/  Fallstudien mit Rohdaten und Messskripten: misst, ob die Methoden wirken (U1, U10)
+untersuchungen/  Fallstudien mit Rohdaten und Messskripten: misst, ob die Methoden wirken (U1), oder nimmt einen Bestand auf (U10)
 praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05)
 beispiele/   eine ausgefüllte Sprint-Datei, frei erfunden
 ```
