@@ -385,11 +385,24 @@ schützt er gar nichts mehr.
   lässt (etwa abgeschnitten), gibt es kein Urteil, also Exit 2. Gültiges JSON ohne Befehl
   (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.
 - **Befehlslänge.** Befehle mit `git` und `add`/`commit` oder mit einer Expansion, die länger als
-  50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den langen Text in
-  eine Datei auszulagern (etwa `git commit -F <datei>`). Befehle ohne diese Merkmale lässt er wie
+  50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den Befehl zu kürzen
+  oder aufzuteilen. Eine Commit-Nachricht gehört in ein Here-Document (`git commit -F - <<'EOF'`),
+  längerer Text in eine Datei im Repo, die getrennt mit `git add` dazukommt. `git commit -F <datei>`
+  sperrt der Guard selbst (Nachricht nur über stdin). Ein Here-Document mit rund 42.000 Bytes
+  voller `$`, `"` und Backslash läuft durch (Testfall). Befehle ohne diese Merkmale lässt er wie
   bisher ohne Zerlegung durch, gleich welcher Länge. Alles vor der Grenze (Relevanzprüfung,
   Entfernen von Zeilenfortsetzungen) läuft in linearer Zeit: 300.000 Bytes mit 150.000
   Zeilenfortsetzungen sperrt er in 0,2 s.
+- **Scheitert ein Werkzeug, sperrt er.** Bis zur Relevanzentscheidung arbeiten `tr`, `awk`, `sed`,
+  `grep` und `wc`, dazu `jq` für das Arbeitsverzeichnis. Fehlt eines oder scheitert ein Aufruf
+  (bei `grep` Exit 2 und höher, Exit 1 heißt kein Treffer), sperrt er mit Exit 2 und nennt das
+  Werkzeug. Vorher war das Ergebnis dann leer, und leer hieß „nichts gefunden“: `git add .env`
+  lief ohne `awk` mit Exit 0 durch.
+- **Zeichenprüfung unabhängig von der Spracheinstellung.** Ob ein Pfad nur erlaubte Zeichen
+  enthält, prüft er mit `LC_ALL=C`, nur in dieser Prüfung: Dann ist jedes Byte ein Zeichen, und
+  Bytes ab 0x80 sind nie erlaubt. Unter `ja_JP.SJIS` kam ein Nicht-ASCII-Pfad in einfachen
+  Anführungszeichen vorher durch. Die Tests prüfen `C`, eine UTF-8-Spracheinstellung und
+  `ja_JP.SJIS`; fehlt eine davon auf dem Rechner, steht der Fall als übersprungen da.
 - **Schritt- und Abschnittsgrenze.** Unter der Längengrenze kostet nicht die Länge, sondern die
   Zahl der Zerlegungsschritte (jedes `$` oder `\"` in doppelten Anführungszeichen, jedes
   Globzeichen und jedes kurze Wort ist einer) und die Zahl der gemessenen Abschnitte (jeder

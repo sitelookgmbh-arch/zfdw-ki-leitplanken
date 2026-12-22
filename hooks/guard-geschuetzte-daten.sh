@@ -201,6 +201,28 @@ fi
 # ---------------------------------------------------------------------------
 eingabe=$(cat)
 
+# Bis zur Relevanzentscheidung arbeiten awk, tr, sed, grep und wc. Scheitert eines (fehlt,
+# Abbruch, Exit >= 2 bei grep), waere sein Ergebnis leer, und ein leeres Ergebnis heisst dort
+# "nichts gefunden": Der Guard liesse durch. Deshalb sperrt jeder Fehlschlag (fail-closed).
+# Pipes pruefen den Status ueber pipefail (oben gesetzt) bzw. PIPESTATUS.
+werkzeug_fehler() {
+  {
+    echo "BLOCKIERT — Werkzeug $1 fehlt oder ist gescheitert; ohne sein Ergebnis kein Urteil moeglich."
+    echo "Pruefen: command -v $1 — dann erneut versuchen."
+  } >&2
+  exit 2
+}
+# passt MUSTER TEXT — grep -E auf TEXT: 0 = Treffer, 1 = kein Treffer, Fehler sperrt. Gewertet
+# wird nur der Status von grep, nicht der von printf (grep -q darf frueh enden).
+passt() {
+  printf '%s' "$2" | grep -qE -- "$1"
+  case "${PIPESTATUS[1]}" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) werkzeug_fehler grep ;;
+  esac
+}
+
 # jq ist Pflicht — und zwar funktionierendes jq, nicht nur vorhandenes.
 # Ohne jq laesst sich die Kommandozeile nicht sauber aus dem Werkzeug-Aufruf
 # lesen; der Guard wuerde auf Rohtext raten und im Zweifel nichts finden. Ein
@@ -219,10 +241,13 @@ fi
 # Aufruf ohne Daten laesst kein Urteil zu, also sperrt der Guard (fail-closed). Gueltiges
 # JSON ohne Befehl (anderes Werkzeug, Feld leer) laeuft durch. Die Leerpruefung laeuft
 # ueber tr statt ueber ${eingabe//…}: Musterersatz ist in bash 3.2 bei langen Texten langsam.
-if [ -z "$(printf '%s' "$eingabe" | tr -d '[:space:]' | head -c 1)" ]; then
+# Ohne head: Ein frueh endendes head liesse tr an SIGPIPE scheitern.
+inhalt_ohne_leerraum=$(printf '%s' "$eingabe" | tr -d '[:space:]') || werkzeug_fehler tr
+if [ -z "$inhalt_ohne_leerraum" ]; then
   echo "BLOCKIERT — leere Eingabe, kein Urteil moeglich." >&2
   exit 2
 fi
+inhalt_ohne_leerraum=""
 if ! befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null); then
   echo "BLOCKIERT — Eingabe ist kein lesbares JSON, kein Urteil moeglich." >&2
   exit 2
@@ -230,7 +255,7 @@ fi
 [ -n "$befehl" ] || exit 0
 # Wo der Befehl laeuft: Claude Code und Codex liefern das Feld cwd. Relative
 # Pfade im Befehl gelten dort, nicht zwingend im Arbeitsverzeichnis des Hooks.
-befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
+befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null) || werkzeug_fehler jq
 
 # --- Relevanz: ohne Parser, absichtlich grob (fail-closed) -----------------
 # Zeilenfortsetzungen (Backslash + Zeilenende) verbinden Shell-Woerter. Die lose
@@ -242,14 +267,15 @@ befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
 # Zeilenumbruch. Wie bei der Ersetzung wird jedes Paar nur einmal betrachtet (aus \\ +
 # Umbruch wird \). Das angehaengte x schuetzt einen Umbruch am Textende vor der
 # Befehlsersetzung; LC_ALL=C, weil \ in UTF-8 nie Teil eines Mehrbytezeichens ist.
+# Das zweite x kommt nur, wenn awk gelungen ist (&&): Sonst sperrt der Guard.
 zeile=$(printf '%sx' "$befehl" | LC_ALL=C awk '{
   if (NR > 1) printf "%s", (fort ? "" : "\n")
   fort = (substr($0, length($0)) == "\\")
-  printf "%s", (fort ? substr($0, 1, length($0) - 1) : $0) }'; printf x)
+  printf "%s", (fort ? substr($0, 1, length($0) - 1) : $0) }' && printf x) || werkzeug_fehler awk
 zeile="${zeile%x}"; zeile="${zeile%x}"
-lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z')
+lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z') || werkzeug_fehler tr
 # Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
-ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g")
+ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g") || werkzeug_fehler sed
 # Das gilt nur, wenn die Zeile weder " noch \' enthaelt: Dort kann ein ' selbst woertlich
 # sein ("'" oder \'), und das Streichen bis zum naechsten ' verdeckte eine Expansion
 # dazwischen. Im Zweifel bleibt die Zeile ganz (fail-closed), kein Quoting-Parser.
@@ -258,8 +284,8 @@ expansion=0
 case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
 stagewort=0; git_stage=0
-printf '%s' "$lose" | grep -qE "${WG}(add|commit)([^a-z0-9_]|$)" && stagewort=1
-printf '%s' "$lose" | grep -qE "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" && git_stage=1
+passt "${WG}(add|commit)([^a-z0-9_]|$)" "$lose" && stagewort=1
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" "$lose" && git_stage=1
 # Weder git mit add/commit noch eine Expansion: nichts zu pruefen.
 [ "$git_stage" -eq 1 ] || [ "$expansion" -eq 1 ] || exit 0
 
@@ -269,12 +295,15 @@ printf '%s' "$lose" | grep -qE "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^
 # kurzen Weg. Gezaehlt wird in Bytes (wc -c), nicht in Zeichen: Das haengt nicht von
 # der Spracheinstellung ab.
 LAENGE_MAX=50000
-laenge=$(printf '%s' "$befehl" | wc -c | tr -d ' ')
+laenge=$(printf '%s' "$befehl" | wc -c) || werkzeug_fehler wc
+laenge="${laenge//[!0-9]/}"
+[ -n "$laenge" ] || werkzeug_fehler wc
 if [ "$laenge" -gt "$LAENGE_MAX" ]; then
   {
     echo "BLOCKIERT — Befehl mit $laenge Bytes ist laenger als $LAENGE_MAX Bytes und wird nicht geprueft."
-    echo "Langen Text in eine Datei auslagern (etwa die Commit-Nachricht: git commit -F <datei>)"
-    echo "und den kurzen Befehl erneut ausfuehren."
+    echo "Den Befehl kuerzen oder aufteilen. Eine Commit-Nachricht gehoert in ein Here-Document"
+    echo "(git commit -F - <<'EOF' … EOF); laengeren Text in eine Datei im Repo legen und"
+    echo "die Datei getrennt mit git add aufnehmen."
   } >&2
   exit 2
 fi
@@ -548,6 +577,7 @@ gezielt_messbar() {
 PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?-'
 DRUCKBAR=']'' !"#$%&()*+,./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\^_`abcdefghijklmnopqrstuvwxyz{|}~-'
 pfad_zeichen_ok() {
+  local LC_ALL=C
   local r="${rw[$1]}" innen
   case "$r" in
     "'"*"'")
@@ -557,6 +587,9 @@ pfad_zeichen_ok() {
       # ausgeschrieben, ohne Bereich: Ein Bereich haengt von der Spracheinstellung ab. Frueher
       # lief tr in einer Subshell je Wort (3.843 quotierte Woerter: 28 s, jetzt 4,2 s), und
       # $(…) verlor einen Zeilenumbruch am Ende; dafuer gab es eine eigene Pruefung.
+      # LC_ALL=C (lokal, nur fuer diese Funktion): Dann ist jedes Byte ein Zeichen, und jedes
+      # Byte ab 0x80 faellt aus der Menge. In anderen Spracheinstellungen ordnete bash
+      # Mehrbytefolgen der Menge zu (ja_JP.SJIS: 'probe-\u0780.md' kam durch, Codex 22.12.).
       case "$innen" in *[!$DRUCKBAR]*) return 1 ;; esac ;;
     '' | *[!$PFAD_ZEICHEN]*) return 1 ;;
     *) return 0 ;;
@@ -818,7 +851,8 @@ if [ "$zu_viele_schritte" -eq 1 ] && { [ "$git_stage" -eq 1 ] || [ "$stagewort" 
   {
     echo "BLOCKIERT — Befehl mit git add/commit braucht mehr als $SCHRITTE_MAX Zerlegungsschritte"
     echo "(viele kurze Woerter, \$, \\\" oder Globzeichen) und wird nicht geprueft, sondern blockiert."
-    echo "Den Befehl aufteilen oder lange Texte in eine Datei legen (git commit -F <datei>)."
+    echo "Den Befehl aufteilen. Eine lange Commit-Nachricht gehoert in ein Here-Document:"
+    echo "git commit -F - <<'EOF' … EOF — dessen Text wird nicht Wort fuer Wort zerlegt."
   } >&2
   exit 2
 fi
@@ -862,7 +896,7 @@ fi
 # erst baut oder den Kontext verlegt: sperren.
 ROH_SPERRE='GIT_|\$'"'"'|--split-string|(^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])env[[:space:]]+(-[^[:space:]]*[[:space:]]+)*-[A-Za-z]*S|[(){}`]|\$\('
 if [ "$git_stage" -eq 1 ] \
-   || { [ "$stagewort" -eq 1 ] && { [ "$expansion" -eq 1 ] || printf '%s' "$zeile" | grep -qE -- "$ROH_SPERRE"; }; }; then
+   || { [ "$stagewort" -eq 1 ] && { [ "$expansion" -eq 1 ] || passt "$ROH_SPERRE" "$zeile"; }; }; then
   positivliste_sperre
 fi
 

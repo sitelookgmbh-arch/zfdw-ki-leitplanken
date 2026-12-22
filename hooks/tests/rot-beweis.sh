@@ -21,6 +21,9 @@ trap 'rm -rf "$werkstatt"' EXIT
 erkannt=0; blind=0
 # Lange Faelle der Suite (Grenze, Laufzeit) nur fuer die Mutanten, die sie belegen.
 lange=0
+# Kontext-Suite (test-git-kontext.sh) fuer alle Mutanten ausser denen, deren Fall in
+# test-guard.sh selbst steht und die ein Muster nennen (Laufzeit des CI-Jobs).
+kontext=1
 
 # Voraussetzung (N-1): Der Verhaltensvergleich und seine Werkzeug-Mutante lesen den
 # Ausgangsstand e983bd6 per git show. Im flachen Klon fehlt er — dann sofort und
@@ -53,7 +56,7 @@ mutante() { # name  awk-programm  [muster]
     printf '  ????  %-44s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"
     blind=$((blind+1)); return
   fi
-  if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" "$suite" 2>&1); then
+  if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" GUARD_KONTEXT="$kontext" "$suite" 2>&1); then
     printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
     printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
@@ -251,7 +254,7 @@ mutante "\$'…' wie einfache Quotes" "$(ersetze '^ohne_einfache=' ansi1 | sed '
 # 22. Relevanz ohne Entquotung: g"i"t wird nicht als git erkannt.
 mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" | tr \"\\n\\t\" \"  \" | tr \"A-Z\" \"a-z\")"; next} {print}'
 # 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
-mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\)$/, ")")} {print}'
+mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\) \|\| werkzeug_fehler tr$/, ") || werkzeug_fehler tr")} {print}'
 # 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
 mutante "Zeilenfortsetzung nicht entfernt" '/^zeile="[$][{]zeile%x[}]"/{print "zeile=\"$befehl\""; next} {print}'
 # 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
@@ -282,7 +285,7 @@ lange=1
 mutante "Laengengrenze fehlt" '/^if \[ "\$laenge" -gt "\$LAENGE_MAX" \]; then$/{sub(/then$/, "then :; fi; if false; then")} {print}' \
   'ueber der Grenze, harmlos'
 # Leere Eingabe laeuft wieder durch.
-mutante "leere Eingabe laeuft durch" '/tr -d .\[:space:\]. \| head -c 1/{print "if false; then"; next} {print}' 'leere Eingabe'
+mutante "leere Eingabe laeuft durch" '/^if \[ -z "\$inhalt_ohne_leerraum" \]; then$/{print "if false; then"; next} {print}' 'leere Eingabe'
 # Unlesbares JSON gilt wieder als Befehlstext (Stand vor dem Zeitlimit).
 mutante "unlesbares JSON als Befehlstext" \
   '/^if ! befehl=\$\(/{sub(/; then$/, "; false; then")} /^\[ -n "\$befehl" \] \|\| exit 0$/{print "[ -z \"$befehl\" ] \\&\\& befehl=\"$eingabe\""; next} {print}' \
@@ -315,6 +318,25 @@ mutante "Wortpuffer nicht geleert" '{sub(/^    puffer_leeren$/, "    :")} {print
 # Die Zeichenpruefung in einfachen Quotes fehlt (frueher tr in einer Subshell je Wort).
 mutante "Druckbar-Pruefung fehlt" '{sub(/case "\$innen" in \*\[!\$DRUCKBAR\]\*\) return 1 ;; esac ;;/, ";;")} {print}' \
   'Nicht-ASCII in einfachen Quotes'
+# Fixrunde 2 zu #45: Ein scheiterndes Werkzeug vor der Relevanzentscheidung laesst wieder durch.
+kontext=0
+mutante "awk-Fehler ignoriert" '{sub(/ && printf x\) \|\| werkzeug_fehler awk$/, "; printf x)")} {print}' \
+  'awk scheitert, git add .env'
+mutante "tr-Fehler ignoriert" '/^lose=/{sub(/ \|\| werkzeug_fehler tr$/, "")} {print}' 'tr scheitert, git add .env'
+mutante "sed-Fehler ignoriert" '/^ohne_einfache=\$\(/{sub(/ \|\| werkzeug_fehler sed$/, "")} {print}' \
+  'sed scheitert, Expansion bei .env'
+mutante "grep-Fehler gilt als kein Treffer" '{sub(/\*\) werkzeug_fehler grep ;;/, "*) return 1 ;;")} {print}' \
+  'grep scheitert, git add .env'
+mutante "wc-Fehler ignoriert" '/^laenge=\$\(/{sub(/ \|\| werkzeug_fehler wc$/, "")} /^\[ -n "\$laenge" \] \|\| werkzeug_fehler wc$/{next} {print}' \
+  'wc scheitert, git add .env'
+# Ohne LC_ALL=C haengt die Zeichenpruefung an der Spracheinstellung. Belegen kann das nur ein
+# Rechner mit ja_JP.SJIS; fehlt sie, steht die Mutante sichtbar als uebersprungen da.
+if locale -a 2>/dev/null | tr 'A-Z' 'a-z' | grep -qx 'ja_jp.sjis'; then
+  mutante "Zeichenpruefung ohne LC_ALL=C" '/^  local LC_ALL=C$/{next} {print}' 'unter ja_JP.SJIS'
+else
+  printf '  skip  %-44s ja_JP.SJIS fehlt auf diesem Rechner\n' "Zeichenpruefung ohne LC_ALL=C"
+fi
+kontext=1
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"

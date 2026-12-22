@@ -438,6 +438,103 @@ fi
 rm -f .env
 
 echo
-if ! GUARD="$GUARD" "$VORLAGEN/tests/test-git-kontext.sh"; then fehl=$((fehl+1)); fi
+echo "Fail-closed bei Werkzeugausfall vor der Relevanzentscheidung (Fixrunde 2 zu #45):"
+# Zwei Arten: Das Werkzeug fehlt ganz (PATH ohne es), oder genau ein Aufruf scheitert mit
+# Exit 23 (Attrappe vor dem echten Werkzeug; sie scheitert nur, wenn ihre Argumente MUSTER
+# enthalten, sonst ruft sie das echte Werkzeug). Verlangt sind Exit 2 und die Meldung, die
+# das Werkzeug nennt: Ohne die Pruefung liefe der Guard bei .env mit Exit 0 durch.
+werkzeuge="$arbeitsplatz/werkzeuge"; attrappen="$arbeitsplatz/attrappen"
+mkdir -p "$werkzeuge" "$attrappen"
+# Ein ln je Verzeichnis statt je Datei (der Rot-Beweis laeuft die Suite oft). Vorhandene Namen
+# bleiben: Das erste Verzeichnis im PATH gewinnt, wie beim Aufruf.
+alt_ifs="$IFS"; IFS=:
+for verz in $PATH; do
+  [ -d "$verz" ] && ln -s "$verz"/* "$werkzeuge"/ 2>/dev/null
+done
+IFS="$alt_ifs"
+cat > "$attrappen/attrappe" <<'EOF'
+#!/bin/sh
+n=${0##*/}
+if [ "$n" = "$AUSFALL_WERKZEUG" ]; then
+  case "$*" in *"$AUSFALL_MUSTER"*) exit 23 ;; esac
+fi
+exec "$AUSFALL_ECHT/$n" "$@"
+EOF
+chmod +x "$attrappen/attrappe"
+for n in awk tr sed grep wc; do ln -s attrappe "$attrappen/$n"; done
+# werkzeug_fall NAME WERKZEUG ART MUSTER BEFEHL — ART fehlt|scheitert.
+werkzeug_fall() {
+  local name="$1" wz="$2" art="$3" muster="$4" json code pfad entfernt=""
+  json=$(jq -n --arg cwd "$PWD" --arg command "$5" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}')
+  if [ "$art" = fehlt ]; then
+    entfernt="$werkzeuge/$wz.weg"; mv "$werkzeuge/$wz" "$entfernt"; pfad="$werkzeuge"
+  else
+    pfad="$attrappen:$werkzeuge"
+  fi
+  printf '%s' "$json" | AUSFALL_WERKZEUG="$wz" AUSFALL_MUSTER="$muster" AUSFALL_ECHT="$werkzeuge" \
+    PATH="$pfad" "$GUARD" >/dev/null 2>"$arbeitsplatz/werkzeug.err"; code=$?
+  [ -z "$entfernt" ] || mv "$entfernt" "$werkzeuge/$wz"
+  if [ "$code" -eq 2 ] && grep -q "Werkzeug $wz fehlt oder ist gescheitert" "$arbeitsplatz/werkzeug.err"; then
+    printf '  ok    %-46s (Code 2)\n' "$name"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2 mit Meldung zu %s)\n' "$name" "$code" "$wz"; fehl=$((fehl+1))
+  fi
+}
+echo "GEHEIM=1" > .env
+# Ohne Ausfall sperrt beides wegen .env: Der Fall verlangt deshalb die Werkzeugmeldung.
+for wz in awk tr sed grep; do
+  werkzeug_fall "$wz fehlt, git add .env"          "$wz" fehlt "" "git add .env"
+  werkzeug_fall "$wz fehlt, Expansion bei .env"    "$wz" fehlt "" 'x=$(true)'
+done
+# Muster waehlen genau einen Aufruf: das awk-Programm, das ERSTE tr der Kette (nicht das
+# letzte, dessen Status auch ohne pipefail zaehlte), das sed-Programm, das zweite grep.
+werkzeug_fall "awk scheitert, git add .env"         awk scheitert 'fort ='    "git add .env"
+werkzeug_fall "awk scheitert, Expansion bei .env"   awk scheitert 'fort ='    'x=$(true)'
+werkzeug_fall "tr scheitert, git add .env"          tr  scheitert "-d \"'"    "git add .env"
+werkzeug_fall "tr scheitert, Expansion bei .env"    tr  scheitert "-d \"'"    'x=$(true)'
+werkzeug_fall "sed scheitert, git add .env"         sed scheitert "s/'"       "git add .env"
+werkzeug_fall "sed scheitert, Expansion bei .env"   sed scheitert "s/'"       'x=$(true)'
+werkzeug_fall "grep scheitert, git add .env"        grep scheitert 'git[^a-z' "git add .env"
+werkzeug_fall "grep scheitert, Expansion bei .env"  grep scheitert 'git[^a-z' 'x=$(true)'
+werkzeug_fall "wc scheitert, git add .env"          wc  scheitert '-c'        "git add .env"
+rm -f .env
+
+echo
+echo "Zeichenpruefung in jeder Spracheinstellung (Fixrunde 2 zu #45):"
+# Unter ja_JP.SJIS kam 'probe-<U+0780>.md' frueher durch (Codex 22.12.). Fehlt eine
+# Spracheinstellung auf dem Rechner, steht der Fall sichtbar als uebersprungen da.
+probe_datei="probe-"$'\xde\x80'".md"; printf 'x\n' > "$probe_datei"
+locale_da() { locale -a 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/utf-8/utf8/' | grep -qx "$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/utf-8/utf8/')"; }
+utf8=""; for l in en_US.UTF-8 C.UTF-8 de_DE.UTF-8; do locale_da "$l" && { utf8="$l"; break; }; done
+for l in C "${utf8:-en_US.UTF-8}" ja_JP.SJIS; do
+  if [ "$l" != C ] && ! locale_da "$l"; then
+    printf '  skip  %-46s (Spracheinstellung fehlt)\n' "Nicht-ASCII in Quotes unter $l"; continue
+  fi
+  code=$(jq -n --arg cwd "$PWD" --arg command "git add '$probe_datei'" \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' | LC_ALL="$l" "$GUARD" >/dev/null 2>&1; echo $?)
+  if [ "$code" -eq 2 ]; then
+    printf '  ok    %-46s (Code 2)\n' "Nicht-ASCII in Quotes unter $l"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2)\n' "Nicht-ASCII in Quotes unter $l" "$code"; fehl=$((fehl+1))
+  fi
+done
+rm -f "$probe_datei"
+
+if [ "${GUARD_LANGE_FAELLE:-1}" = 1 ]; then
+echo
+echo "Empfohlener Weg fuer lange Commit-Texte:"
+# Die Meldungen raten zu git commit -F - mit Here-Document. Der Weg muss auch mit langem Text
+# voller $, " und Backslash durchlaufen (rund 42.000 Bytes, unter der Laengengrenze).
+lang_text=""; for ((i = 1; i <= 1500; i++)); do lang_text="$lang_text"'a $x "b" c d e f g h \n '"$i"$'\n'; done
+pruefe "langer Text per -F - und Here-Document"  0 "git add harmlos.md && git commit -F - <<'NACHRICHT'"$'\n'"Titel"$'\n'"$lang_text""NACHRICHT"
+unset lang_text
+fi
+
+echo
+# GUARD_KONTEXT=0 laesst die Kontext-Suite aus: nur fuer Mutanten des Rot-Beweises, deren Fall
+# oben steht (sie braucht rund drei Viertel der Laufzeit einer Suite).
+if [ "${GUARD_KONTEXT:-1}" = 1 ]; then
+  if ! GUARD="$GUARD" "$VORLAGEN/tests/test-git-kontext.sh"; then fehl=$((fehl+1)); fi
+fi
 echo "$ok bestanden, $fehl fehlgeschlagen"
 [ "$fehl" -eq 0 ]
