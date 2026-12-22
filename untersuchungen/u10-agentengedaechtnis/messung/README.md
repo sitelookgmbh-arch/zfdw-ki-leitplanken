@@ -1,6 +1,6 @@
 # U10 Messung: Zählskript für ein Agentengedächtnis
 
-**Stand: Werkzeug ohne Ergebnis.** Hier liegen das Zählskript, ein frei erfundener Testbestand und die Tests. Eigene Zahlen, Bericht und Methodenseite folgen getrennt.
+Hier liegen das Zählskript, ein frei erfundener Testbestand und die Tests. Die eigene Zählung steht in [`../ergebnisse/zaehlung.txt`](../ergebnisse/zaehlung.txt), Prüfsumme in [`SHA256SUMS`](SHA256SUMS), ausgewertet im [Bericht U10](../README.md) und in [Methode 13](../../../methode/13_Agentengedaechtnis.md).
 
 `zaehlen.py` zählt Eigenschaften eines dauerhaften Agentengedächtnisses. Gemeint ist ein Ordner mit einer Markdown-Datei je Eintrag, jede mit YAML-Frontmatter. Ausgegeben werden **nur Summen**, nie ein Dateiname, ein Titel oder ein Verweisziel. Es gibt nur die Python-3-Standardbibliothek und keine Netzverbindung.
 
@@ -60,7 +60,7 @@ Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträg
 | `g2.fundstelle_nicht_pruefbar` | Mindestens eine Fundstelle ließ sich nicht prüfen, etwa ein Ordner ohne Leserecht | Wer mit anderen Rechten zählt, bekommt andere Zahlen |
 | `w1.angelegt`, `w1.umbenannt`, `w1.geloescht`, `w1.geloescht_commits` | Verlauf bis `--stand`, mit Git-Umbenennungserkennung. `w1.angelegt` zählt verschiedene Dateinamen, eine Wiederanlage zählt nicht erneut. Gelöscht zählt nur, was am Stand nicht wieder da ist. Löschungen und Umbenennungen, die erst im Merge-Commit entstehen, zählen mit; was ein Seitenzweig schon gelöscht oder umbenannt hat, zählt nicht doppelt. | Git paart eine Löschung mit einer ähnlichen Neuanlage im selben Commit als Umbenennung. Umbenennen mit Umschreiben gilt dagegen als Löschung. Ein Merge zählt nur, was gegen jeden Elternteil gleich geändert ist (angelegt, gelöscht oder umbenannt). |
 | `w2.restverweise`, `…_ziele`, `…_dateien` | Verweise im Bestand am Stand auf gelöschte Einträge, jeweils auf den zuletzt gelöschten Namen | Ein Verweis ist keine Wirkung. Manche Verweise sind gewollt, etwa „ersetzt durch“. Wurde ein Eintrag umbenannt und dann gelöscht, zählen Verweise auf den früheren Namen nicht. |
-| `w1.klasse.*` | Summen je Klasse aus `--widerruf-zuordnung` | Die Zuordnung ist Handarbeit auf Grundlage von Selbstauskünften |
+| `w1.klasse.*` | Summen je Klasse aus `--widerruf-zuordnung` | Die Zuordnung macht ein KI-Assistent nach einer festen Regel, auf Grundlage von Selbstauskünften |
 
 Ob ein widerrufener Eintrag noch **wirkt**, zählt das Skript nicht. Inhalte können in Transkripten, Notizen und Zusammenfassungen weiterleben. Ebenso wenig lässt sich nachweisen, welcher Eintrag eine bestimmte Entscheidung beeinflusst hat.
 

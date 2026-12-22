@@ -1,7 +1,7 @@
 # Untersuchungen
 
-Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier messen, ob es wirkt:
-mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuchung:
+Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier messen, ob es wirkt, oder
+nehmen einen Bestand auf (U10): mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuchung:
 [VORLAGE.md](VORLAGE.md).
 
 | | Frage | Stand |
@@ -12,6 +12,9 @@ mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuch
 | U4 | Wie zuverlässig behandeln Agenten Fremdtext als Daten (Methode 10)? | geplant |
 | U5 | Was findet ein zweites Modell im Review, das das erste übersieht? | geplant |
 | U6 | Welche Anforderungen aus Normen und Regelwerken unterstützen die Methoden technisch, mit welchem Testfall belegt? | geplant |
+| [U10](u10-agentengedaechtnis/README.md) | Hält ein Agentengedächtnis, das im Betrieb gewachsen ist, die fünf Prüffragen aus Methode 13 ein? | gültig, Stand 22.12.2026 |
+
+Die Nummern sind Kennungen, keine Reihenfolge.
 
 Jede Untersuchung trägt ein Statusfeld (`gueltig`, `update-ausstehend`, `verfallen`) und ein
 Verfallsdatum. Eine verfallene Untersuchung bleibt als historischer Stand stehen.
@@ -22,4 +25,5 @@ Verfallsdatum. Eine verfallene Untersuchung bleibt als historischer Stand stehen
 python3 untersuchungen/u1-guard-haertung/messung/auswerten.py --pruefen   # Zahlen passen zu den Rohdaten
 python3 untersuchungen/u1-guard-haertung/messung/test_u1.py              # Rot-Beweis der Werkzeuge
 python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py           # keine Spuren des internen Betriebs
+python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py    # Rot-Beweis des Zählskripts
 ```
