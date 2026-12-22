@@ -45,7 +45,7 @@ Wir haben die fünf Fragen an unser eigenes Agentengedächtnis gestellt ([Unters
 | In ein getrenntes Archiv verschoben, das nicht mehr mitgelesen wird | 46 |
 | Inhalt stand schon woanders | 21 |
 | Mit einem anderen Eintrag zusammengelegt | 19 |
-| Veraltet, also tatsächlich widerrufen | 2 |
+| Als veraltet und damit widerrufen eingeordnet | 2 |
 | Nicht zuordenbar | 2 |
 
 Verweise auf gelöschte Einträge, die heute noch im Gedächtnis stehen: **25**
@@ -55,7 +55,7 @@ Zur fünften Frage, der Trennung zwischen Kunden, veröffentlichen wir das Verfa
 ## Grenzen
 
 - Es ist ein einziges Gedächtnis aus einem Betrieb. Ein Vergleich fehlt, deshalb sagen die Zahlen nicht, ob sie gut oder schlecht sind.
-- Eine belegte Herkunft macht einen Eintrag nicht richtig. Gezählt ist, ob eine Fundstelle da ist, nicht ob sie die Aussage trägt.
+- Ein erkannter Herkunftshinweis macht einen Eintrag nicht richtig. Gezählt ist, ob eine Fundstelle da ist, nicht ob sie die Aussage trägt.
 - Die Gründe der Löschungen stammen aus unseren eigenen Unterlagen: 42 aus einer Aufräumliste, 46 aus dem Abgleich mit dem Archiv. Eingeordnet hat sie ein KI-Assistent.
 - Ob ein gelöschter Eintrag noch nachwirkt, haben wir nicht gemessen.
 - Die Zahlen kann von außen niemand nachrechnen, weil das Gedächtnis privat ist. Prüfbar ist das [Zählskript](../untersuchungen/u10-agentengedaechtnis/messung/README.md) an einem erfundenen Testbestand.

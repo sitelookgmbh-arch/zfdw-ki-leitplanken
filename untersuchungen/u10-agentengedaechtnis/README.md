@@ -88,6 +88,7 @@ Shell und Python auf dem eigenen Rechner. Geschrieben hat er dabei nur die lokal
 die Sitzung durfte auch im Arbeitsbaum dieses Repos schreiben. Lücken: die
 Einstellungen zum Schlussfolgern und die genaue Freigabekonfiguration der Sitzung sind nicht
 festgehalten.
+
 ## Ergebnis
 
 Alle Zahlen stehen in [`ergebnisse/zaehlung.txt`](ergebnisse/zaehlung.txt) oder sind daraus
