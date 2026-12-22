@@ -16,7 +16,7 @@ python3 zaehlen.py --git <repo> --pfad <gedaechtnisordner> --stand <commit> \
 
 **Mit `--dir <ordner>`** zählt das Skript einen Ordner direkt. Das ist für Proben gedacht. Ein Ordner, in den ein Agent schreibt, ändert sich zwischen zwei Läufen.
 
-**Flache Ablage:** Das Gedächtnis ist ein Ordner ohne Unterordner. Liegt eine `.md`-Datei in einem Unterordner der Quelle (`--dir` oder `--pfad` am Stand), bricht das Skript mit Exit 8 und festem Text ab, ohne den Namen. Ebenso bei einem Ordner, der sich nicht lesen lässt, und bei einem Ordner-Symlink in der Quelle: Was das Skript nicht prüfen kann, zählt es nicht. Im Verlauf zählen nur Dateien der obersten Ebene. Eine Umbenennung in einen Unterordner zählt als Löschung, eine aus einem Unterordner heraus als Anlage. Unterordner in `--vault` sind erlaubt.
+**Flache Ablage:** Das Gedächtnis ist ein Ordner ohne Unterordner. Liegt eine `.md`-Datei in einem Unterordner der Quelle (`--dir` oder `--pfad` am Stand), bricht das Skript mit Exit 8 und festem Text ab, ohne den Namen. Ebenso bei einem Ordner, der sich nicht lesen lässt, und bei einem Ordner-Symlink unter `--dir`. Unter `--git` bricht jeder Eintrag unter `--pfad` ab, der keine normale Datei ist (Git-Modus außer `100644` und `100755`, also Symlink oder Submodul), auch ohne `.md`. Was das Skript nicht prüfen kann, zählt es nicht. Grenze: Unter `--dir` wird ein Datei-Symlink auf eine `.md`-Datei gelesen wie die Datei selbst. Im Verlauf zählen nur Dateien der obersten Ebene. Eine Umbenennung in einen Unterordner zählt als Löschung, eine aus einem Unterordner heraus als Anlage. Unterordner in `--vault` sind erlaubt.
 
 **Dateinamen der Quelle:** Jeder Teil des Pfads einer `.md`-Datei in der Quelle (`--dir`, `--pfad` am Stand und jeder Pfad im Verlauf bis dahin) besteht nur aus `A-Z a-z 0-9 . _ -`. Jeder andere Name bricht mit Exit 9 und festem Text ab, ohne den Namen. Grund: Zwei Schreibweisen eines Umlauts sind zwei Dateien in Git, aber ein Name nach der Angleichung, und Git quotiert Namen mit Anführungszeichen, Tabulator oder Leerzeichen. Beides ließe sich nicht sicher zuordnen. Den Verlauf liest das Skript mit `-z`.
 
@@ -42,7 +42,7 @@ Einheit ist der **Eintrag**. Nenner ist `eintraege`, also alle lesbaren Einträg
 
 **Frontmatter:** Unterstützt sind einzeilige Felder `schluessel: wert`, auch eingerückt. Die Einrückung wird nicht als Hierarchie gelesen. Zeilenenden CRLF gelten wie LF. **Geltungsfelder** sind streng: Nach Entfernen eines Kommentars (`# …`) und eines Paars Anführungszeichen ist der Wert leer oder genau ein Datum, `JJJJ-MM-TT`, `TT.MM.JJJJ` oder `TT.MM.JJ`. Tag und Monat dürfen einstellig sein (`1.2.26`). Die nächste nicht leere Zeile ist ein neues Feld, nicht tiefer eingerückt, oder das Ende des Kopfes. Jede andere Zeile, auch eine Kommentarzeile, macht den Eintrag unlesbar. Alles andere macht den Eintrag unlesbar: ein Blockwert (`>`, `|-`, `>2-` …), eine Liste, ein Text, zwei Daten, eine Uhrzeit, `TT.MM.` ohne Jahr oder ein unmögliches Datum. So zählt ein Ablaufdatum nie als Herkunftsdatum.
 
-**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Für Verweise auf andere Einträge und für Restverweise ist der Ort des Gedächtnisses der Pfad im Repo (`--pfad`) oder der Name des Ordners (`--dir`). Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema sind externe Verweise: im Markdown-Verweis jedes Schema (`https:`, `mailto:` und andere), im Fließtext Adressen mit `://` und `mailto:`. Eine E-Mail-Adresse ohne `mailto:` ist kein Verweis. Steht im Host ein `[` (etwa eine IPv6-Adresse), reicht die Adresse bis zum nächsten Leerraum, gilt als fremd und ist nie eine PR-Adresse. Ihr Rest wird nicht noch einmal nach `github.com` durchsucht.
+**Verweise:** Gezählt werden geschlossene Wikilinks (`[[ziel]]`, `[[ziel|Alias]]`, `[[ziel#Anker]]`) und Markdown-Verweise (`[text](ziel)`). Ein Ziel ohne Ordner gilt als Dateiname, wie in Obsidian. Ein Ziel mit Ordner löst nur auf, wenn der Pfad in der Ablage auf genau diese Ordner und diesen Namen endet. Führende `./` und `../` fallen weg. Für Verweise auf andere Einträge und für Restverweise ist der Ort des Gedächtnisses der Pfad im Repo (`--pfad`) oder der Name des Ordners (`--dir`). Ob ein Abschnittsanker existiert, prüft das Skript nicht. Adressen mit Schema sind externe Verweise: im Markdown-Verweis jedes Schema (`https:`, `mailto:` und andere), im Fließtext Adressen mit `://` und `mailto:`. Eine E-Mail-Adresse ohne `mailto:` ist kein Verweis. Steht zwischen `://` und dem nächsten `/`, `?`, `#` oder Leerraum ein `[` (etwa eine IPv6-Adresse, auch mitten im Host wie `foo[::1]`), reicht die Adresse bis zum nächsten Leerraum, gilt als fremd und ist nie eine PR-Adresse. Ihr Rest wird nicht noch einmal nach `github.com` durchsucht.
 
 | Zeile | Bedeutung | Bekannte Fehlzählung |
 |---|---|---|
@@ -81,7 +81,7 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 
 ## Schutz und Fehler
 
-- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften jeder Ebene) und Verweisziele des Bestands, bei Zielen mit Ordner auch gegen den Dateinamen allein. Ein Treffer ergibt Exit 4, ohne Fundstelle. Das gilt auch für die Zeilen, die Frage 5 in die Datei schreibt: Bei einem Treffer entsteht keine Datei. Reine Datums- und Zahlenziele sind ausgenommen, ebenso der feste Text `frage5=geschrieben`. Weil die Ausgabeschlüssel fest sind, bricht auch ein harmloser Name ab, der einen Schlüssel enthält (etwa eine Überschrift `## Datum` und die Zeile `h2.datum`).
+- **Leckschutz:** Vor der Ausgabe prüft das Skript jede Zeile gegen Dateinamen, Titel (`name`, `description`, `title`, Überschriften jeder Ebene in ATX-Form, also `#` bis `######`, mit bis zu drei Leerzeichen Einrückung und mit oder ohne schließende `#`) und Verweisziele des Bestands, bei Zielen mit Ordner auch gegen den Dateinamen allein. Ein Treffer ergibt Exit 4, ohne Fundstelle. Das gilt auch für die Zeilen, die Frage 5 in die Datei schreibt: Bei einem Treffer entsteht keine Datei. Reine Datums- und Zahlenziele sind ausgenommen, ebenso der feste Text `frage5=geschrieben`. Grenze: Setext-Überschriften (Text mit `===` oder `---` in der Zeile darunter) erkennt das Skript nicht. Weil die Ausgabeschlüssel fest sind, bricht auch ein harmloser Name ab, der einen Schlüssel enthält (etwa eine Überschrift `## Datum` und die Zeile `h2.datum`).
 - **Aufruffehler** (unbekannte Option, fehlende oder unverträgliche Angaben): Exit 1 mit einem festen Text, ohne das falsche Argument. `--help` zeigt die Hilfe.
 - **Git-Aufrufe** laufen ohne `GIT_*`-Umgebung und mit `LC_ALL=C`.
 - **Unlesbar** ist ein Eintrag ohne gültiges UTF-8 oder ohne geschlossenes Frontmatter. Das ergibt Exit 2 mit der Anzahl, außer mit `--tolerant`.
@@ -89,8 +89,9 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 - **Unerwarteter Fehler,** etwa ein Eintrag ohne Leserecht: Exit 7. Gemeldet wird nur die Art des Fehlers, ohne Meldungstext und ohne Traceback. Diese könnten einen Pfad oder Namen aus dem Bestand enthalten. Das gilt auch für `--frage5`.
 - **Abbruch mit SIGINT (Strg-C) oder SIGTERM:** Exit 130 bzw. 143 mit festem Text, ohne Traceback. Eine angefangene Zwischendatei von Frage 5 wird entfernt, auch wenn das Signal zwischen Anlegen und Registrieren der Datei kommt: Dort sind beide Signale kurz blockiert und werden danach zugestellt. Das bisherige Ziel bleibt unverändert, bis das fertige Ergebnis es ersetzt. Kommt das Signal danach, bleibt das neue, vollständige Ergebnis stehen.
 - **Grenze SIGKILL:** Nach `kill -9` kann eine Zwischendatei `.zaehlen-*.tmp` mit Rechten `600` im Zielordner liegen bleiben. Sie enthält dann die Summen von Frage 5.
-- **Unterordner in der Quelle:** Exit 8 mit festem Text, auch bei einem nicht lesbaren Ordner oder einem Ordner-Symlink, siehe „Flache Ablage“.
+- **Unterordner in der Quelle:** Exit 8 mit festem Text, auch bei einem nicht lesbaren Ordner, einem Ordner-Symlink (`--dir`) oder einem Symlink oder Submodul (`--git`), siehe „Flache Ablage“.
 - **Fremder Dateiname in der Quelle oder im Verlauf:** Exit 9 mit festem Text, siehe „Dateinamen der Quelle“.
+- **Reihenfolge bei mehreren Gründen:** Unter `--dir` prüft das Skript erst alle Ordner (Exit 8), dann die Namen (Exit 9). Unter `--git` prüft es erst die Git-Modi (Exit 8), dann jede `.md`-Datei in der Reihenfolge von Git; es gilt der erste Fund, fremder Name (Exit 9) oder Unterordner (Exit 8). Der Verlauf (Exit 9) kommt erst nach der Quelle.
 - **Geschlossene Ausgabe-Pipe** (etwa `| head -1`): Das Skript endet still durch SIGPIPE (Shell: Exit 141), auch mit `python3 -u`.
 
 | Exit | Bedeutung |
@@ -103,7 +104,7 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 | 5 | Widerrufs-Zuordnung unvollständig, doppelt oder mit unbekannter Klasse |
 | 6 | Ziel von Frage 5 in Git, unklar oder nicht schreibbar |
 | 7 | unerwarteter Fehler |
-| 8 | `.md`-Dateien in Unterordnern der Quelle, ein nicht lesbarer Ordner oder ein Ordner-Symlink |
+| 8 | `.md`-Dateien in Unterordnern der Quelle, ein nicht lesbarer Ordner, ein Ordner-Symlink (`--dir`) oder ein Symlink oder Submodul (`--git`) |
 | 9 | `.md`-Name mit Zeichen außerhalb `A-Z a-z 0-9 . _ -` in der Quelle oder im Verlauf |
 | 130 | abgebrochen (SIGINT) |
 | 143 | abgebrochen (SIGTERM) |
@@ -117,7 +118,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 
 - Der Testbestand unter `testbestand/` ist frei erfunden. Jede bekannte Falle steht darin einmal.
 - Zwei Teile entstehen erst im Test: ein Eintrag mit kaputtem UTF-8 und der Git-Verlauf für die Löschungen.
-- Der Rot-Beweis setzt 50 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
+- Der Rot-Beweis setzt 53 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
   - unscharfer Ausschluss,
   - Anker immer gültig,
   - interner Verweis als Herkunft,
@@ -131,6 +132,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 - 20 decken die erste Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`, Restverweis und interner Verweis nur ohne Ordner, Leckschutz ohne Dateinamen allein.
 - 11 decken die zweite Fixrunde ab: Folgezeilen und Resttext im Geltungsfeld erlaubt, Kommentar im Geltungsfeld nicht entfernt, `mailto:` im Fließtext nicht extern, GitHub im Pfad einer fremden Adresse, keine NFC-Angleichung, Unterordner erlaubt, Verlauf mit Unterordnern, SIGTERM unbehandelt, Signale beim Anlegen nicht blockiert, Aufräumen beim Abbruch aus.
 - 9 decken die Abschlussrunde ab: fremde Namen erlaubt, NFC-Kollision erlaubt, Lesefehler im Unterordner übergangen, Ordner-Symlink erlaubt, Kommentarzeile nach einem Geltungsfeld erlaubt, Adresse mit `[` im Host nach `github.com` durchsucht, Leckschutz nur für Überschriften erster Ebene, Frage 5 ohne Leckschutz, Klasse `doppelt` fehlt.
+- 3 decken die Schlusskorrektur ab: `[` nur am Hostanfang erkannt, Überschrift ohne Einrückung und Schlusszeichen, Git-Modus ungeprüft.
 
 ## Grenzen
 

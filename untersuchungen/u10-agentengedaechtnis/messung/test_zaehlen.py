@@ -1154,6 +1154,55 @@ class Abschluss(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (5, ""))
             self.assertIn("1 unbekannt", r.stderr)
 
+    # Schlusskorrektur (Delta-Pruefung an 2b9cbb2, M1 bis M3, Proben P4 bis P6).
+
+    def test_m1_klammer_mitten_im_host(self):
+        for adresse in ("https://foo[::1]/github.com/x/y/pull/12", "https://foo[::1]/?q=github.com/x/y/pull/12",
+                        "https://a.b@foo[x]:1/github.com/x/y/pull/12"):
+            with self.subTest(adresse=adresse), tempfile.TemporaryDirectory() as tmp:
+                d = pathlib.Path(tmp) / "g"
+                schreibe(d, "probe", "ohne Verweis")
+                schreibe(d, "e30", f"Stand 21.12.2026 [[probe]] {adresse}")
+                r = lauf("--dir", d)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                w = werte(r)
+                self.assertEqual((w["h2.anker.pr_commit"], w["h2.herkunft_belegt"], w["h2.verweise_nur_intern"]),
+                                 ("0", "0", "0"))
+
+    def test_m2_ueberschrift_eingerueckt_und_geschlossen(self):
+        for zeile in ("  ## eintraege", "## eintraege ##", "   # eintraege #  "):
+            with self.subTest(zeile=zeile), tempfile.TemporaryDirectory() as tmp:
+                tmp = pathlib.Path(tmp)
+                r, _ = ein_eintrag(tmp, f"{zeile}\n\nStand 21.12.2026")
+                self.assertEqual((r.returncode, r.stdout), (4, ""))
+                ziel = tmp / "aus" / "i.txt"
+                ziel.parent.mkdir()
+                r = lauf("--dir", tmp / "g", "--frage5", "--kennungen", BESTAND / "kennungen.tsv", "--intern-aus", ziel)
+                self.assertEqual((r.returncode, r.stdout), (4, ""))
+                self.assertEqual(list(ziel.parent.iterdir()), [])
+                self.assertNotIn("eintraege", r.stderr.lower())
+
+    def test_m3_symlink_und_submodul_in_der_git_quelle(self):
+        for art in ("symlink", "submodul"):
+            with self.subTest(art=art), tempfile.TemporaryDirectory() as tmp:
+                repo = pathlib.Path(tmp) / "repo"
+                for o in ("mem", "other"):
+                    (repo / o).mkdir(parents=True)
+                git(repo, "init", "-q")
+                (repo / "mem" / "e30.md").write_text(eintrag("e30", "Stand 21.12.2026"), encoding="utf-8")
+                (repo / "other" / "e31.md").write_text(eintrag("e31", "versteckt"), encoding="utf-8")
+                git(repo, "add", ".")
+                git(repo, "commit", "-q", "-m", "anlegen")
+                if art == "symlink":
+                    (repo / "mem" / "verweis").symlink_to("../other", target_is_directory=True)
+                    git(repo, "add", "mem/verweis")
+                else:
+                    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{git(repo, 'rev-parse', 'HEAD')},mem/verweis")
+                git(repo, "commit", "-q", "-m", art)
+                r = verlauf_lauf(repo)
+                self.assertEqual((r.returncode, r.stdout), (8, ""))
+                self.ohne_namen(r)
+
     def test_ak2_ueberschrift_jeder_ebene(self):
         for ebene in ("#", "##", "######"):
             with self.subTest(ebene=ebene), tempfile.TemporaryDirectory() as tmp:
@@ -1273,10 +1322,19 @@ MUTANTEN = {
     "geltung_kommentar_folgt": ("not (FELD.match(folge) and einrueckung(folge) <= einrueckung(zeile))",
                                 "einrueckung(folge) > einrueckung(zeile)", "Abschluss.test_b1_kommentar_nach_geltungsfeld"),
     "ipv6_durchsucht": ('(?:{ADRESSE_KLAMMER}|', "(?:", "Abschluss.test_b2_ipv6_ist_fremd"),
-    "ueberschrift_nur_ebene1": ('r"^#{1,6}\\s+(.+?)\\s*$"', 'r"^#\\s+(.+?)\\s*$"',
+    "ueberschrift_nur_ebene1": ("#{1,6}[ \\t]+(.+?)(?:", "#[ \\t]+(.+?)(?:",
                                 "Abschluss.test_ak2_ueberschrift_jeder_ebene"),
     "frage5_ohne_leckschutz": ("    leckschutz(zeilen, schutz)\n    schreibe_neu(", "    schreibe_neu(",
                                "Abschluss.test_ak2_frage5_mit_leckschutz"),
+    # Schlusskorrektur: je Punkt M1 bis M3 ein Mutant.
+    "klammer_nur_am_hostanfang": ('ADRESSE_KLAMMER = r"[A-Za-z][A-Za-z0-9+.-]*://[^\\s/?#\\[]*\\[\\S*"',
+                                  'ADRESSE_KLAMMER = r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\\s<>()\\[\\]\\"\'`/?#@]*@)?\\[\\S*"',
+                                  "Abschluss.test_m1_klammer_mitten_im_host"),
+    "ueberschrift_ohne_einrueckung_und_schluss": ('r"^ {0,3}#{1,6}[ \\t]+(.+?)(?:[ \\t]+#+)?[ \\t]*$"',
+                                                  'r"^#{1,6}[ \\t]+(.+?)[ \\t]*$"',
+                                                  "Abschluss.test_m2_ueberschrift_eingerueckt_und_geschlossen"),
+    "git_modus_ungeprueft": ('    if any(len(e) != 2 or e[0].split(" ", 1)[0] not in DATEIMODI for e in eintraege):',
+                             "    if False:", "Abschluss.test_m3_symlink_und_submodul_in_der_git_quelle"),
     "klasse_doppelt_fehlt": ('"ausgelagert", "doppelt", "nicht_zuordenbar")', '"ausgelagert", "nicht_zuordenbar")',
                              "Abschluss.test_ak6_fuenf_klassen"),
 }

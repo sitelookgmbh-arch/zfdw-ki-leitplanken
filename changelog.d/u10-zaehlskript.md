@@ -12,11 +12,13 @@ Added
   zählen mit. Die Eingaberegeln sind eng: Ein Geltungsfeld ist leer oder genau ein Datum,
   sonst ist der Eintrag unlesbar, auch wenn danach eine Kommentarzeile folgt; Adressen zerlegt
   `urlsplit`, eine PR zählt nur mit dem Host `github.com` oder `www.github.com`, eine Adresse
-  mit `[` im Host ist fremd; Namen der Quelle und des Verlaufs bestehen nur aus
+  mit `[` vor dem ersten `/`, `?` oder `#` ist fremd; Namen der Quelle und des Verlaufs bestehen nur aus
   `A-Z a-z 0-9 . _ -`, sonst Abbruch; Vault-Namen und Verweisziele gelten in Unicode NFC; das
   Gedächtnis ist eine flache Ablage, Unterordner, nicht lesbare Ordner und Ordner-Symlinks
-  brechen ab. Der Leckschutz gilt für Überschriften jeder Ebene und für die Datei von Frage 5.
+  brechen ab, in der Git-Quelle jeder Symlink und jedes Submodul. Der Leckschutz gilt für
+  ATX-Überschriften jeder Ebene (auch eingerückt und geschlossen, Setext nicht) und für die
+  Datei von Frage 5.
   Löschungen lassen sich fünf Klassen zuordnen, darunter `doppelt`. SIGINT und SIGTERM räumen die Zwischendatei auf. Dazu
   kommen ein frei erfundener Testbestand mit jeder bekannten Falle, Tests mit Rot-Beweis
-  (50 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene Ergebnisse
+  (53 Mutanten, jeder mit fachlichem Fehlschlag) und ein eigener CI-Job. Eigene Ergebnisse
   liegen noch nicht vor.

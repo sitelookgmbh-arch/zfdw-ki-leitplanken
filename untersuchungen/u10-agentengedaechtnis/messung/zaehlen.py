@@ -55,8 +55,9 @@ MDLINK = re.compile(r"\]\(([^)\s]+)\)")
 SCHEMA = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 # Adressen im Text: mit Schema und //, dazu mailto: ohne //. GitHub-Adressen ohne Schema
 # (github.com/...) zaehlen fuer PR-Angaben, aber nur ausserhalb einer anderen Adresse.
-# Eine Adresse mit [ im Host (etwa IPv6) reicht bis zum naechsten Leerraum und ist fremd.
-ADRESSE_KLAMMER = r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^\s<>()\[\]\"'`/?#@]*@)?\[\S*"
+# Steht zwischen :// und dem naechsten /, ?, # oder Leerraum ein [ (etwa IPv6, auch mitten
+# im Host), reicht die Adresse bis zum naechsten Leerraum und ist fremd.
+ADRESSE_KLAMMER = r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#\[]*\[\S*"
 ADRESSE = re.compile(rf"(?<![\w.+-])(?:{ADRESSE_KLAMMER}|(?:[A-Za-z][A-Za-z0-9+.-]*://|mailto:)"
                      r"[^\s<>()\[\]\"'`]+)", re.I)
 GITHUB_OHNE_SCHEMA = re.compile(r"(?<![\w.-])(?:www\.)?github\.com/[^\s<>()\[\]\"'`]+", re.I)
@@ -105,8 +106,8 @@ def nfc(text):
 
 UNTERORDNER = ("die Quelle hat .md-Dateien in Unterordnern; das Gedaechtnis ist eine flache "
                "Ablage (siehe README)")
-UNPRUEFBAR = ("die Quelle hat einen Ordner, der sich nicht pruefen laesst (Lesefehler oder "
-              "Ordner-Symlink); Abbruch ohne Namen")
+UNPRUEFBAR = ("die Quelle hat einen Eintrag, der sich nicht pruefen laesst (Lesefehler, "
+              "Symlink oder Submodul); Abbruch ohne Namen")
 NAME_FREMD = ("die Quelle hat einen .md-Namen mit Zeichen ausserhalb A-Z a-z 0-9 . _ - "
               "(auch im Verlauf); Abbruch ohne Namen")
 # Erlaubte Namen in der Quelle: Mehr laesst sich nicht sicher zuordnen (NFC-Kollisionen,
@@ -118,6 +119,10 @@ def pruefe_name(rel):
     """rel: Pfad einer .md-Datei relativ zur Quelle. Jeder Teil muss erlaubt sein."""
     if not all(NAME_ERLAUBT.fullmatch(teil) for teil in rel.split("/")):
         raise Abbruch(9, NAME_FREMD)
+
+
+# Git-Modi normaler Dateien; alles andere (Symlink, Submodul) ist in der Quelle nicht pruefbar.
+DATEIMODI = ("100644", "100755")
 
 
 def walk_fehler(fehler):
@@ -148,10 +153,15 @@ def lies_quelle(args):
     flach = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip()
     if flach != "false":
         raise Abbruch(3, "flacher Klon: der Verlauf ist unvollstaendig")
-    liste = git(repo, "ls-tree", "-r", "--name-only", "-z", stand, "--", pfad + "/", text=False)
+    liste = git(repo, "ls-tree", "-r", "-z", stand, "--", pfad + "/", text=False)
+    # Eintrag: "<modus> <typ> <objekt>\t<pfad>". Nur normale Dateien sind pruefbar; ein Symlink
+    # (120000) oder Submodul (160000) unter --pfad bricht ab, auch ohne .md.
+    eintraege = [e.split("\t", 1) for e in liste.stdout.decode("utf-8", "replace").split("\0") if e]
+    if any(len(e) != 2 or e[0].split(" ", 1)[0] not in DATEIMODI for e in eintraege):
+        raise Abbruch(8, UNPRUEFBAR)
     namen = []
     # Bytes, die kein UTF-8 sind, werden zu U+FFFD und damit zu einem fremden Namen.
-    for n in liste.stdout.decode("utf-8", "replace").split("\0"):
+    for _, n in eintraege:
         if not n.endswith(".md"):
             continue
         pruefe_name(n[len(pfad) + 1:])
@@ -759,7 +769,7 @@ def schutzliste(dateien):
         for f in ("name", "description", "title"):
             if felder.get(f):
                 namen.add(felder[f])
-        namen.update(m.group(1) for m in re.finditer(r"^#{1,6}\s+(.+?)\s*$", koerper, re.M))
+        namen.update(m.group(1) for m in re.finditer(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", koerper, re.M))
         ziele = verweisziele(koerper)
         namen.update(ziele)
         namen.update(z.rsplit("/", 1)[-1] for z in ziele)  # auch der Dateiname allein
