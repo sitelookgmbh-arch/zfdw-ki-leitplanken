@@ -83,7 +83,10 @@ pruefe_kandidaten() {
       || { echo "BLOCKIERT — Schutzmuster nicht lesbar: $musterdatei" >&2; exit 2; }
     while IFS= read -r zeile || [ -n "$zeile" ]; do
       zeile="${zeile%%#*}"
-      zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
+      # Ohne tr: Scheiterte es, waeren alle Zeilen leer, und der Guard fiele still auf die
+      # Vorgaben zurueck (eigene Muster wie kunden-*.csv galten nicht mehr). Die Zeilen sind
+      # kurz, der Musterersatz ist hier schnell.
+      zeile="${zeile//[[:space:]]/}"
       [ -n "$zeile" ] && muster+=("$zeile")
     done <<< "$inhalt"
   fi

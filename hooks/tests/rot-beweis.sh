@@ -99,6 +99,10 @@ export ERSATZ_DIR="$werkstatt"
 ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
 ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
 
+# Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
+ersatz musterzeile_tr <<'EOF'
+      zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
+EOF
 # Fixrunde 1 zu #45: die alte Ersetzung der Zeilenfortsetzungen, hinter der awk-Fassung.
 ersatz fortsetzung_alt <<'EOF'
 zeile="${zeile%x}"; zeile="${zeile%x}"
@@ -280,6 +284,9 @@ mutante "cwd-Wechsel scheitert offen" '/^cd "\$befehl_ort" \|\|/{sub(/exit 2/, "
 
 # Eingabe, Laenge und Laufzeit (Zeitlimit 21.12.2026). Die Eingabefaelle laufen immer,
 # die langen Faelle nur hier (lange=1).
+# Ab hier nennt jede Mutante ein Muster, dessen Fall in test-guard.sh selbst steht: Die
+# Kontext-Suite laeuft fuer sie nicht mit (Laufzeit des CI-Jobs, Grenze 20 min).
+kontext=0
 lange=1
 # Laengengrenze fehlt: Ein Befehl ueber 50.000 Bytes wird zerlegt statt gesperrt.
 mutante "Laengengrenze fehlt" '/^if \[ "\$laenge" -gt "\$LAENGE_MAX" \]; then$/{sub(/then$/, "then :; fi; if false; then")} {print}' \
@@ -319,7 +326,6 @@ mutante "Wortpuffer nicht geleert" '{sub(/^    puffer_leeren$/, "    :")} {print
 mutante "Druckbar-Pruefung fehlt" '{sub(/case "\$innen" in \*\[!\$DRUCKBAR\]\*\) return 1 ;; esac ;;/, ";;")} {print}' \
   'Nicht-ASCII in einfachen Quotes'
 # Fixrunde 2 zu #45: Ein scheiterndes Werkzeug vor der Relevanzentscheidung laesst wieder durch.
-kontext=0
 mutante "awk-Fehler ignoriert" '{sub(/ && printf x\) \|\| werkzeug_fehler awk$/, "; printf x)")} {print}' \
   'awk scheitert, git add .env'
 mutante "tr-Fehler ignoriert" '/^lose=/{sub(/ \|\| werkzeug_fehler tr$/, "")} {print}' 'tr scheitert, git add .env'
@@ -336,6 +342,9 @@ if locale -a 2>/dev/null | tr 'A-Z' 'a-z' | grep -qx 'ja_jp.sjis'; then
 else
   printf '  skip  %-44s ja_JP.SJIS fehlt auf diesem Rechner\n' "Zeichenpruefung ohne LC_ALL=C"
 fi
+# Nachtrag zu #45: Scheitert tr beim Lesen der Musterdatei, gelten still die Vorgaben.
+mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile[^"]*space[^"]*[}]"$' musterzeile_tr)" \
+  'tr scheitert, eigenes Muster, --staged'
 kontext=1
 
 echo

@@ -79,6 +79,9 @@ pruefe "eigenes Muster greift"              2 "git add -A"
 rm -f kunden-liste.csv
 echo "GEHEIM=1" > .env
 pruefe "Vorgaben inaktiv bei eigener Datei" 0 "git add -A"
+# Nur Kommentare und Leerzeilen: keine eigenen Muster, also gelten die Vorgaben.
+printf '# nur Kommentare\n\n   \n# noch einer\n' > .claude/geschuetzte-pfade
+pruefe "Musterdatei nur Kommentare: Vorgaben"   2 "git add -A"
 rm -f .env .claude/geschuetzte-pfade
 
 echo
@@ -498,6 +501,39 @@ werkzeug_fall "grep scheitert, git add .env"        grep scheitert 'git[^a-z' "g
 werkzeug_fall "grep scheitert, Expansion bei .env"  grep scheitert 'git[^a-z' 'x=$(true)'
 werkzeug_fall "wc scheitert, git add .env"          wc  scheitert '-c'        "git add .env"
 rm -f .env
+# Eigene Musterdatei: Die Zeilen liest der Guard ohne tr. Frueher entfernte tr den Leerraum;
+# scheiterte es, waren alle Muster leer, die Vorgaben galten, und kunden-*.csv kam durch.
+# muster_fall NAME MODUS ART — MODUS hook|staged, ART fehlt|scheitert (tr mit [:space:]).
+muster_fall() {
+  local name="$1" modus="$2" art="$3" code pfad entfernt="" json
+  if [ "$art" = fehlt ]; then
+    entfernt="$werkzeuge/tr.weg"; mv "$werkzeuge/tr" "$entfernt"; pfad="$werkzeuge"
+  else
+    pfad="$attrappen:$werkzeuge"
+  fi
+  if [ "$modus" = staged ]; then
+    AUSFALL_WERKZEUG=tr AUSFALL_MUSTER='[:space:]' AUSFALL_ECHT="$werkzeuge" \
+      PATH="$pfad" "$GUARD" --staged </dev/null >/dev/null 2>&1; code=$?
+  else
+    json=$(jq -n --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git add -A"}}')
+    printf '%s' "$json" | AUSFALL_WERKZEUG=tr AUSFALL_MUSTER='[:space:]' AUSFALL_ECHT="$werkzeuge" \
+      PATH="$pfad" "$GUARD" >/dev/null 2>&1; code=$?
+  fi
+  [ -z "$entfernt" ] || mv "$entfernt" "$werkzeuge/tr"
+  if [ "$code" -eq 2 ]; then
+    printf '  ok    %-46s (Code 2)\n' "$name"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2)\n' "$name" "$code"; fehl=$((fehl+1))
+  fi
+}
+mkdir -p .claude && printf '# eigene Muster\nkunden-*.csv\n' > .claude/geschuetzte-pfade
+echo "a,b" > kunden-liste.csv
+muster_fall "tr fehlt, eigenes Muster, Hook"          hook   fehlt
+muster_fall "tr scheitert, eigenes Muster, Hook"      hook   scheitert
+git add -f kunden-liste.csv
+muster_fall "tr fehlt, eigenes Muster, --staged"      staged fehlt
+muster_fall "tr scheitert, eigenes Muster, --staged"  staged scheitert
+git rm -q --cached kunden-liste.csv; rm -f kunden-liste.csv .claude/geschuetzte-pfade
 
 echo
 echo "Zeichenpruefung in jeder Spracheinstellung (Fixrunde 2 zu #45):"

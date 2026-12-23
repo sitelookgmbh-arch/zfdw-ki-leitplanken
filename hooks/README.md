@@ -397,7 +397,9 @@ schützt er gar nichts mehr.
   `grep` und `wc`, dazu `jq` für das Arbeitsverzeichnis. Fehlt eines oder scheitert ein Aufruf
   (bei `grep` Exit 2 und höher, Exit 1 heißt kein Treffer), sperrt er mit Exit 2 und nennt das
   Werkzeug. Vorher war das Ergebnis dann leer, und leer hieß „nichts gefunden“: `git add .env`
-  lief ohne `awk` mit Exit 0 durch.
+  lief ohne `awk` mit Exit 0 durch. Die eigene Musterdatei liest er ohne `tr`, auch mit
+  `--staged`: Scheiterte es dort, galten still die Vorgaben, und `kunden-*.csv` kam durch. Eine
+  Musterdatei nur aus Kommentaren und Leerzeilen führt weiter zu den Vorgaben.
 - **Zeichenprüfung unabhängig von der Spracheinstellung.** Ob ein Pfad nur erlaubte Zeichen
   enthält, prüft er mit `LC_ALL=C`, nur in dieser Prüfung: Dann ist jedes Byte ein Zeichen, und
   Bytes ab 0x80 sind nie erlaubt. Unter `ja_JP.SJIS` kam ein Nicht-ASCII-Pfad in einfachen
