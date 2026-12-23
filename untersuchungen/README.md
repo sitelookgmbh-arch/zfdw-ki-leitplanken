@@ -1,8 +1,9 @@
 # Untersuchungen
 
-Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier messen, ob es wirkt, oder
-nehmen einen Bestand auf (U10): mit Rohdaten, einem Skript je Zahl und benannten Grenzen. Aufbau jeder Untersuchung:
-[VORLAGE.md](VORLAGE.md).
+Die Methoden in `methode/` sagen, was wirken soll. Die Untersuchungen hier dokumentieren
+Messverfahren, Ergebnisse und Grenzen. Bei U1 sind die zur Veröffentlichung freigegebenen Rohdaten
+dabei. Bei U10 sind die Summen, das Zählskript und der synthetische Testbestand öffentlich, der
+Originalbestand bleibt privat. Aufbau jeder Untersuchung: [VORLAGE.md](VORLAGE.md).
 
 | | Frage | Stand |
 |---|---|---|
