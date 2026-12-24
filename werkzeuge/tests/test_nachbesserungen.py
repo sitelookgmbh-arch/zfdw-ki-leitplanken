@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -94,12 +95,12 @@ class Repo:
         """Leerer Commit als Stand, damit die Stand-Zeit fest ist."""
         self.git("commit", "-q", "--allow-empty", "-m", "stand", t=t, wer=ENTWICKLUNG)
 
-    def lauf(self, *extra, prs=None):
+    def lauf(self, *extra, prs=None, **kw):
         datei = self.pfad.parent / "prs.json"
         datei.write_text(json.dumps(self.prs if prs is None else prs), encoding="utf-8")
         return subprocess.run([sys.executable, str(SKRIPT), "--repo", str(self.pfad),
                                "--prs", str(datei), *extra],
-                              capture_output=True, text=True, env=self.env(T0, ENTWICKLUNG))
+                              capture_output=True, text=True, env=self.env(T0, ENTWICKLUNG), **kw)
 
 
 def werte(out):
@@ -345,6 +346,150 @@ class Abbrueche(Basis):
         self.abbruch("abgeschnitten", "--limit", "2")
 
 
+class Diffformat(Basis):
+    """Einstellungen und Inhalte, die das Diff-Format aendern: der Treffer muss trotzdem zaehlen."""
+
+    def korrektur(self, name="a.txt"):
+        self.r.squash_pr(1, "Neue Funktion", {name: ZEILEN}, T0)
+        self.r.squash_pr(2, "fix: Zeile 3", {name: GEAENDERT}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+
+    def test_diff_noprefix(self):
+        self.r.git("config", "diff.noprefix", "true")
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_diff_mnemonic_prefix(self):
+        self.r.git("config", "diff.mnemonicPrefix", "true")
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_externes_diff_programm(self):
+        self.r.git("config", "diff.external", "true")
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_textkonvertierung(self):
+        self.r.commit({".gitattributes": "*.txt diff=leer\n"}, T0 - 5 * TAG, ENTWICKLUNG)
+        self.r.git("config", "diff.leer.textconv", "true")
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_blame_ohne_uebergangene_commits(self):
+        self.r.commit({"a.txt": ZEILEN}, T0 - 5 * TAG, ENTWICKLUNG)
+        sha = self.r.squash_pr(1, "Neue Funktion", {"a.txt": GEAENDERT}, T0)
+        liste = self.r.pfad.parent / "uebergehen.txt"
+        liste.write_text(sha + "\n", encoding="utf-8")
+        self.r.git("config", "blame.ignoreRevsFile", str(liste))
+        fix = GEAENDERT.replace("zeile 3 korrigiert\n", "zeile 3 fix\n")
+        self.r.squash_pr(2, "fix: Zeile 3", {"a.txt": fix}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_bloecke_nicht_zusammengelegt(self):
+        # Zeile 3 gehoert PR 1, die Korrektur aendert nur 2 und 4. Mit diff.interHunkContext
+        # stuende Zeile 3 als Kontext im Block und zaehlte falsch als geaendert.
+        self.r.commit({"a.txt": ZEILEN}, T0 - 5 * TAG, ENTWICKLUNG)
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": GEAENDERT}, T0)
+        self.r.git("config", "diff.interHunkContext", "3")
+        fix = GEAENDERT.replace("zeile 2\n", "zeile 2 fix\n").replace("zeile 4\n", "zeile 4 fix\n")
+        self.r.squash_pr(2, "fix: Zeilen 2 und 4", {"a.txt": fix}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((0, 2), (0, 2)))
+
+    def test_geloeschte_kommentarzeile_ist_kein_dateikopf(self):
+        # Die geloeschte Zeile `-- alt` steht im Diff als `--- alt`, danach ein Block von PR 1.
+        alt = "a\n-- alt\nb\nc\nd\n"
+        self.r.commit({"s.sql": alt}, T0 - 5 * TAG, ENTWICKLUNG)
+        self.r.squash_pr(1, "Neue Funktion", {"s.sql": alt.replace("d\n", "d neu\n")}, T0)
+        self.r.squash_pr(2, "fix: Abfrage", {"s.sql": "a\nb\nc\nd fix\n"}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_pfad_in_anfuehrungszeichen(self):
+        self.korrektur('mit "Zeichen"\tund ä.txt')
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def trennzeichen(self, zeichen):
+        alt = f"kopf{zeichen}--- x\n" + ZEILEN
+        self.r.commit({"a.txt": alt}, T0 - 5 * TAG, ENTWICKLUNG)
+        neu = alt.replace("zeile 4\n", "zeile 4 neu\n")
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": neu}, T0)
+        fix = neu.replace("kopf", "kopf fix").replace("zeile 4 neu\n", "zeile 4 fix\n")
+        self.r.squash_pr(2, "fix: Kopf und Zeile 4", {"a.txt": fix}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_u2028_im_inhalt(self):
+        self.trennzeichen("\u2028")
+
+    def test_wagenruecklauf_im_inhalt(self):
+        self.trennzeichen("\r")
+
+
+class Ausloeser(Basis):
+    def test_mehrere_ausloeser(self):
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
+        self.r.squash_pr(2, "fix: Zeile 3", {"a.txt": GEAENDERT}, T0 + 2 * TAG)
+        self.r.squash_pr(3, "fix: Zeile 4",
+                         {"a.txt": GEAENDERT.replace("zeile 4\n", "zeile 4 fix\n")}, T0 + 4 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        datei = self.r.pfad.parent / "einzeln.csv"
+        out = self.r.lauf("--einzeln", str(datei))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(lies_csv(datei)[0]["ausloesende_korrekturen"], "2 3")
+
+
+def begrenze_dateigroesse():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (16, 16))
+
+
+class Schreiben(Basis):
+    ALT = "vorher,unveraendert\n1,2\n"
+
+    def setUp(self):
+        super().setUp()
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
+        self.r.squash_pr(2, "fix: Zeile 3", {"a.txt": GEAENDERT}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.ordner = self.r.pfad.parent / "ausgabe"
+        self.ordner.mkdir()
+        self.datei = self.ordner / "einzeln.csv"
+
+    def abbruch_ohne_traceback(self, out):
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertEqual(out.stdout, "")
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(out.stderr.count("\n"), 1, out.stderr)
+        self.assertRegex(out.stderr, r"^Abbruch: CSV nicht geschrieben")
+        self.assertEqual([p.name for p in self.ordner.iterdir() if p.name != "einzeln.csv"], [])
+
+    def test_fehlender_zielordner(self):
+        out = self.r.lauf("--einzeln", str(self.ordner / "fehlt" / "einzeln.csv"))
+        self.abbruch_ohne_traceback(out)
+        self.assertFalse((self.ordner / "fehlt").exists())
+
+    def test_ziel_ist_ordner(self):
+        self.datei.mkdir()
+        self.abbruch_ohne_traceback(self.r.lauf("--einzeln", str(self.datei)))
+        self.assertTrue(self.datei.is_dir())
+
+    def test_abbruch_beim_schreiben_laesst_alte_csv(self):
+        self.datei.write_text(self.ALT, encoding="utf-8")
+        out = self.r.lauf("--einzeln", str(self.datei), preexec_fn=begrenze_dateigroesse)
+        self.abbruch_ohne_traceback(out)
+        self.assertEqual(self.datei.read_bytes(), self.ALT.encode("utf-8"))
+
+    def test_vorhandene_csv_wird_ersetzt(self):
+        self.datei.write_text(self.ALT, encoding="utf-8")
+        out = self.r.lauf("--einzeln", str(self.datei))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual([z["pr"] for z in lies_csv(self.datei)], ["1", "2"])
+        maske = os.umask(0)
+        os.umask(maske)
+        self.assertEqual(self.datei.stat().st_mode & 0o777, 0o666 & ~maske)
+
+
 MUTANTEN = {
     # Merge-Commit: nur der Merge-Commit selbst gehoert dem PR, die Branch-Commits nicht.
     "zuordnung": ("von.setdefault(c, p[\"number\"])", "pass",
@@ -371,6 +516,30 @@ MUTANTEN = {
     # CSV: Treffer nach Titel aus der falschen Menge.
     "csv_titel": ("ja[n in treffer[\"titel\"]]", "ja[n in treffer[\"branch\"]]",
                   "Einzeln.test_summen_gleich_textausgabe"),
+    # Dateikopf wieder am Praefix erkannt, auch mitten im Block.
+    "kopf_alt": ("        if rest_alt or rest_neu:\n            if z.startswith",
+                 "        if (rest_alt or rest_neu) and not z.startswith(\"--- \"):\n"
+                 "            if z.startswith",
+                 "Diffformat.test_geloeschte_kommentarzeile_ist_kein_dateikopf"),
+    # Zeilen wieder mit splitlines() getrennt.
+    "splitlines": ("teile = text.split(\"\\n\")", "teile = text.splitlines()",
+                   "Diffformat.test_u2028_im_inhalt"),
+    # Praefixe wieder aus der Einstellung.
+    "praefix": ("\"--src-prefix=a/\", \"--dst-prefix=b/\",", "",
+                "Diffformat.test_diff_noprefix"),
+    # Nur der letzte Ausloeser bleibt.
+    "ausloeser_letzter": ("ausloeser[n].add(b[\"number\"])", "ausloeser[n] = {b[\"number\"]}",
+                          "Ausloeser.test_mehrere_ausloeser"),
+    # CSV direkt ins Ziel geschrieben statt ueber eine temporaere Datei.
+    "csv_direkt": ("        fd, tmp = tempfile.mkstemp(prefix=\".einzeln-\", suffix=\".tmp\", "
+                   "dir=ziel.parent)\n",
+                   "        fd = os.open(ziel, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)\n"
+                   "        tmp = os.fspath(ziel) + \".kopie\"\n",
+                   "Schreiben.test_abbruch_beim_schreiben_laesst_alte_csv"),
+    # Schreibfehler nicht abgefangen: Traceback statt Exit 3.
+    "csv_traceback": ("    except OSError as e:\n        raise Abbruch(f\"CSV",
+                      "    except ValueError as e:\n        raise Abbruch(f\"CSV",
+                      "Schreiben.test_fehlender_zielordner"),
 }
 
 

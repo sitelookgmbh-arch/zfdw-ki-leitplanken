@@ -5,5 +5,14 @@ Added
   und geänderte Zeilen. Titel, Branch- und Personennamen stehen nicht darin. `--von` und
   `--bis` begrenzen den Nenner auf ein Zeitfenster der Übernahme, Korrekturen zählen weiter über
   die volle Liste. `--streng` bricht bei jedem Fehler von `git blame` ab. Ohne die neuen
-  Optionen bleibt die Ausgabe gleich.
+  Optionen bleibt die Messausgabe gleich; Hilfe und Aufruffehler von `argparse` ändern sich.
+  Die CSV wird über eine temporäre Datei geschrieben: Scheitert das, bleibt eine vorhandene
+  Datei unverändert, Exit 3 ohne Traceback.
+- **Nachbesserungen, Diff-Auswertung:** Das Skript liest den Diff in festem Format, gleich ob
+  `diff.noprefix`, ein externes Diff-Programm, Textkonvertierung oder
+  `diff.interHunkContext` gesetzt sind. `git blame` läuft ohne Textkonvertierung und
+  ohne `blame.ignoreRevsFile`. Eine gelöschte Zeile `-- alt` gilt nicht mehr als Dateikopf, Pfade
+  in Anführungszeichen werden aufgelöst, Zeilen nur an `\n` getrennt. Vorher fielen Korrekturen
+  in diesen Fällen still aus der Zählung, jetzt zählen sie. Was das Skript nicht versteht, bricht
+  mit Exit 3 ab.
 - Nebenbei nennt `hooks/README.md` für die Guard-Suite den aktuellen Stand von 156 Fällen (Linux).

@@ -42,11 +42,29 @@ eine Heuristik (Commit ohne PR direkt davor, gleicher Committer, gleiche Zeit).
   `geaenderte_zeilen` (hinzugefügt plus gelöscht gegenüber dem ersten Elternteil, Binärdateien
   zählen 0). Titel, Branch- und Personennamen stehen nicht darin. Die Zeilen mit
   `frist_abgelaufen = ja` ergeben den Nenner, darunter die mit `ja` in den beiden
-  Treffer-Spalten die zwei Zählzeilen. Geschrieben wird nur nach einer vollständigen Messung.
+  Treffer-Spalten die zwei Zählzeilen. Geschrieben wird nur nach einer vollständigen Messung,
+  erst in eine temporäre Datei im Zielordner, dann ersetzt. Scheitert das Schreiben, bleibt eine
+  vorhandene CSV unverändert, und das Skript endet mit Exit 3 und einer Zeile Meldung.
 - **`--streng`:** bricht bei jedem Fehler von `git blame` ab (Exit 3), statt die Datei
   auszulassen und einen Hinweis auszugeben. Ohne die Option bleibt es beim Hinweis.
 
-Ohne die neuen Optionen ist die Ausgabe dieselbe wie vorher.
+Ohne die neuen Optionen ist die **Messausgabe** dieselbe wie vorher: Zählzeilen, Hinweise und
+Abbruchmeldungen der Messung. Nicht gleich bleiben die Hilfe und die Meldungen zu Aufruffehlern,
+die `argparse` erzeugt. Abkürzungen wie `--st` sind jetzt mehrdeutig (`--stand`, `--streng`).
+
+## Diff-Auswertung
+
+Das Skript liest den Diff in einem festen Format, gleich welche Nutzer- oder Repo-Einstellung
+gilt: Präfixe `a/` und `b/` (gegen `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`),
+kein externes Diff-Programm, keine Textkonvertierung, keine zusammengelegten Blöcke
+(`diff.interHunkContext`), Pfade ab der Wurzel, Submodule im Standardformat. `git blame` läuft
+ohne Textkonvertierung und ohne `blame.ignoreRevsFile`.
+
+Kopf und Inhalt trennt es über die Blocklängen der `@@`-Zeile. Eine gelöschte Zeile `-- alt`
+steht im Diff als `--- alt` und ist Inhalt, kein Dateikopf. Pfade in Anführungszeichen (Tabulator,
+Anführungszeichen, Steuerzeichen) löst es auf. Zeilen trennt es nur an `\n`, nicht an U+2028,
+Seitenvorschub oder Wagenrücklauf. Was nicht in dieses Schema passt, bricht mit Exit 3 ab
+(„Diff nicht lesbar“), statt eine Datei still auszulassen.
 
 ## Grenzen
 
@@ -56,10 +74,14 @@ Ohne die neuen Optionen ist die Ausgabe dieselbe wie vorher.
 - **Korrekturen vor dem Merge fehlen.** Was im Review oder auf dem Branch korrigiert wurde,
   sieht die Zählung nicht.
 - **Reine Ergänzungen fehlen.** Fügt B nur Zeilen hinzu, gibt es nichts zu blamen.
+- **Git-Meldungen gehen unverändert durch.** Bricht ein Git-Aufruf ab, nennt die Meldung den
+  Fehlertext von Git, und der kann Pfade oder Namen enthalten. Das Werkzeug läuft lokal. Wer
+  eine Abbruchmeldung weitergibt, liest sie vorher.
 - **Kein Vergleich.** Die Zahl hängt an Titelgewohnheiten, Merge-Art, PR-Größe und Zeitraum
   des Repos. Zahlen zweier Repos oder Teams sind damit nicht vergleichbar, auch nicht mit
   Studien, die je Zeile statt je PR zählen.
 
 Tests ohne Netz: `python3 werkzeuge/tests/test_nachbesserungen.py`, mit Rot-Beweis für
-Zuordnung, Frist, Nenner, Rebase-Erkennung, Zeitfenster, `--streng` und die Treffer-Spalte der
-CSV.
+Zuordnung, Frist, Nenner, Rebase-Erkennung, Zeitfenster, `--streng`, die Treffer-Spalte der
+CSV, mehrere Auslöser, das Schreiben der CSV und die Diff-Auswertung (Dateikopf, Zeilentrennung,
+Präfixe).

@@ -43,6 +43,11 @@ vollstaendigen Messung.
 
 --streng: bricht bei jedem Fehler von git blame ab (Exit 3), statt die Datei auszulassen.
 
+Diff in festem Format, gleich welche Einstellung gilt (Praefixe a/ b/, kein externes Diff, keine
+Textkonvertierung, keine zusammengelegten Bloecke); Kopf und Inhalt getrennt ueber die
+Blocklaengen. Was nicht in dieses Schema passt, bricht ab (Exit 3). Die CSV wird ueber eine
+temporaere Datei geschrieben; scheitert das, bleibt eine vorhandene Datei unveraendert (Exit 3).
+
 Ausgabe: zwei Zeilen mit Anzahl und Anteil, dazu Stand, Zeitraum und Nenner.
 Exit 0 = gezaehlt, 2 = Aufruffehler, 3 = Messung abgebrochen.
 """
@@ -53,8 +58,10 @@ import io
 import json
 import pathlib
 import re
+import os
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 
 GH_FELDER = "number,title,headRefName,mergeCommit,mergedAt"
@@ -65,11 +72,22 @@ class Abbruch(Exception):
 
 
 def git(repo, *args, pruefen=True):
+    """Bytes lesen und selbst dekodieren: kein Zeilenende-Umbau, kein Abbruch an fremder Kodierung."""
     out = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args],
-                         capture_output=True, text=True)
+                         capture_output=True)
+    out.stdout = out.stdout.decode("utf-8", "surrogateescape")
+    out.stderr = out.stderr.decode("utf-8", "replace")
     if pruefen and out.returncode != 0:
         raise Abbruch(f"git {' '.join(args[:2])} schlug fehl: {out.stderr.strip()}")
     return out
+
+
+def zeilen(text):
+    """Nur an \\n trennen; splitlines() trennte auch an U+2028, Seitenvorschub und anderen."""
+    teile = text.split("\n")
+    if teile and teile[-1] == "":
+        teile.pop()
+    return teile
 
 
 def zeit(s):
@@ -131,12 +149,13 @@ def korrektur_regeln(a):
 
 def hauptlinie(repo, stand):
     """[(sha, eltern, commit-zeit, committer)] auf der first-parent-Linie, neueste zuerst."""
-    out = git(repo, "log", "--first-parent", "--format=%H%x00%P%x00%ct%x00%cn <%ce>", stand)
-    zeilen = []
-    for z in out.stdout.splitlines():
+    out = git(repo, "log", "--no-show-signature", "--first-parent",
+              "--format=%H%x00%P%x00%ct%x00%cn <%ce>", stand)
+    linie = []
+    for z in zeilen(out.stdout):
         sha, eltern, ct, wer = z.split("\x00")
-        zeilen.append((sha, eltern.split(), int(ct), wer))
-    return zeilen
+        linie.append((sha, eltern.split(), int(ct), wer))
+    return linie
 
 
 def pruefe_rebase(linie, pr_von):
@@ -163,39 +182,116 @@ def eigentuemer(repo, prs, linie):
     return von
 
 
+# Festes Diff-Format, gleich welche Nutzer- oder Repo-Einstellung gilt: Praefixe a/ und b/ (gegen
+# diff.noprefix, diff.mnemonicPrefix, diff.srcPrefix), kein externes Diff-Programm, keine
+# Textkonvertierung, keine zusammengelegten Bloecke (diff.interHunkContext), Pfade ab der Wurzel
+# (diff.relative), Submodule im Standardformat (diff.submodule).
+DIFF_FORMAT = ("--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+               "--no-relative", "--submodule=short", "--inter-hunk-context=0", "--no-color")
+C_FOLGE = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+BLOCK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def diff_pfad(s):
+    """Pfad aus einer Kopfzeile ---/+++. Git setzt besondere Pfade in Anfuehrungszeichen."""
+    if s.endswith("\t"):  # Git haengt bei Leerzeichen im Pfad einen Tabulator an
+        s = s[:-1]
+    if not s.startswith('"'):
+        return s
+    if len(s) < 2 or not s.endswith('"'):
+        raise Abbruch("Diff nicht lesbar: Pfad in Anfuehrungszeichen ohne Ende.")
+    innen, roh, i = s[1:-1], bytearray(), 0
+    while i < len(innen):
+        c = innen[i]
+        if c == '"':
+            raise Abbruch("Diff nicht lesbar: Anfuehrungszeichen im Pfad.")
+        if c != "\\":
+            roh += c.encode("utf-8", "surrogateescape")
+            i += 1
+        elif innen[i + 1:i + 2] in C_FOLGE and innen[i + 1:i + 2]:
+            roh.append(C_FOLGE[innen[i + 1]])
+            i += 2
+        elif re.fullmatch(r"[0-3][0-7][0-7]", innen[i + 1:i + 4]):
+            roh.append(int(innen[i + 1:i + 4], 8))
+            i += 4
+        else:
+            raise Abbruch("Diff nicht lesbar: unbekannte Folge im Pfad.")
+    return roh.decode("utf-8", "surrogateescape")
+
+
+def alte_datei(z):
+    pfad = diff_pfad(z[4:])
+    if pfad == "/dev/null":
+        return None
+    if not pfad.startswith("a/"):
+        raise Abbruch("Diff nicht lesbar: Kopfzeile ohne Praefix a/.")
+    return pfad[2:]
+
+
 def geaenderte_alte_zeilen(repo, sha, elter):
-    """{datei_am_elternstand: [(von, bis)]} fuer geaenderte oder geloeschte Zeilen."""
-    diff = git(repo, "diff", "-U0", "-M", "--no-color", elter, sha).stdout
-    ergebnis, datei = defaultdict(list), None
-    for z in diff.splitlines():
-        if z.startswith("--- "):
-            pfad = z[4:].rstrip("\t")
-            datei = pfad[2:] if pfad.startswith("a/") else None
-        m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+", z)
-        if m and datei:
-            beginn, anzahl = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
-            if anzahl > 0:
-                ergebnis[datei].append((beginn, beginn + anzahl - 1))
-    return ergebnis
+    """{datei_am_elternstand: [(von, bis)]} fuer geaenderte oder geloeschte Zeilen.
+
+    Inhalt und Kopf werden ueber die Blocklaengen aus der @@-Zeile getrennt: Eine geloeschte Zeile
+    `-- alt` erscheint als `--- alt` und ist Inhalt. Was nicht in dieses Schema passt, bricht ab.
+    """
+    diff = git(repo, "diff", *DIFF_FORMAT, "-U0", "-M", elter, sha).stdout
+    ergebnis, datei, kopf = defaultdict(list), None, False
+    rest_alt = rest_neu = nr = 0
+    for z in zeilen(diff):
+        if rest_alt or rest_neu:
+            if z.startswith("-") and rest_alt:
+                alt = ergebnis[datei]
+                if alt and alt[-1][1] == nr - 1:
+                    alt[-1] = (alt[-1][0], nr)
+                else:
+                    alt.append((nr, nr))
+                nr, rest_alt = nr + 1, rest_alt - 1
+            elif z.startswith("+") and rest_neu:
+                rest_neu -= 1
+            elif z.startswith(" ") and rest_alt and rest_neu:
+                nr, rest_alt, rest_neu = nr + 1, rest_alt - 1, rest_neu - 1
+            elif not z.startswith("\\"):
+                raise Abbruch("Diff nicht lesbar: Block kuerzer als angegeben.")
+            continue
+        m = BLOCK.match(z)
+        if z.startswith("diff --git "):
+            datei, kopf = None, True
+        elif kopf and z.startswith("--- "):
+            datei = alte_datei(z)
+        elif m:
+            rest_alt = int(m.group(2) if m.group(2) is not None else 1)
+            rest_neu = int(m.group(4) if m.group(4) is not None else 1)
+            nr, kopf = int(m.group(1)), False
+            if rest_alt and datei is None:
+                raise Abbruch("Diff nicht lesbar: geloeschte Zeilen ohne alte Datei.")
+        elif not (kopf or z.startswith("\\")):
+            raise Abbruch("Diff nicht lesbar: unerwartete Zeile ausserhalb eines Blocks.")
+    if rest_alt or rest_neu:
+        raise Abbruch("Diff nicht lesbar: letzter Block unvollstaendig.")
+    return {d: b for d, b in ergebnis.items() if b}
 
 
 def blame_commits(repo, elter, datei, bereiche):
-    args = ["blame", "--porcelain"]
+    # Ohne Textkonvertierung und ohne Liste uebergangener Commits (blame.ignoreRevsFile): Die
+    # Zuordnung haengt sonst von Nutzer- oder Repo-Einstellungen ab.
+    args = ["blame", "--porcelain", "--no-textconv", "--ignore-revs-file="]
     for beginn, ende in bereiche:
         args += ["-L", f"{beginn},{ende}"]
     out = git(repo, *args, elter, "--", datei, pruefen=False)
     if out.returncode != 0:
         return None
-    return {z.split()[0] for z in out.stdout.splitlines() if re.match(r"^[0-9a-f]{40} \d+ \d+", z)}
+    return {z.split()[0] for z in zeilen(out.stdout) if re.match(r"^[0-9a-f]{40} \d+ \d+", z)}
 
 
 def geaenderte_zeilen(repo, sha, elter):
     """Hinzugefuegte plus geloeschte Zeilen gegenueber dem ersten Elternteil (binaer: 0)."""
     summe = 0
-    for z in git(repo, "diff", "--numstat", "-M", elter, sha).stdout.splitlines():
-        plus, minus = z.split("\t")[:2]
-        if plus.isdigit() and minus.isdigit():
-            summe += int(plus) + int(minus)
+    for z in zeilen(git(repo, "diff", *DIFF_FORMAT, "--numstat", "-M", elter, sha).stdout):
+        m = re.match(r"^(\d+|-)\t(\d+|-)\t", z)
+        if not m:
+            raise Abbruch("Diff nicht lesbar: unerwartete Zeile in --numstat.")
+        if m.group(1) != "-" and m.group(2) != "-":
+            summe += int(m.group(1)) + int(m.group(2))
     return summe
 
 
@@ -205,7 +301,7 @@ def zaehle(a):
         raise Abbruch("Flacher Klon: git blame saehe nicht die ganze Geschichte. "
                       "Vollstaendig klonen oder `git fetch --unshallow`.")
     stand = git(repo, "rev-parse", "--verify", a.stand + "^{commit}").stdout.strip()
-    stand_zeit = int(git(repo, "show", "-s", "--format=%ct", stand).stdout)
+    stand_zeit = int(git(repo, "show", "--no-show-signature", "-s", "--format=%ct", stand).stdout)
     linie = hauptlinie(repo, stand)
     auf_linie = {sha for sha, _, _, _ in linie}
 
@@ -284,12 +380,33 @@ SPALTEN = ["pr", "uebernahme_utc", "frist_abgelaufen", "treffer_titel",
            "korrektur_nach_branch", "geaenderte_zeilen"]
 
 
-def schreibe_einzeln(datei, zeilen):
+def schreibe_einzeln(datei, reihen):
+    """Erst in eine temporaere Datei im Zielordner, dann ersetzen: Scheitert das Schreiben, bleibt
+    eine vorhandene CSV unveraendert. Die Meldung nennt den Grund, nicht den Pfad."""
     puffer = io.StringIO()
     w = csv.writer(puffer, lineterminator="\n")
     w.writerow(SPALTEN)
-    w.writerows(zeilen)
-    pathlib.Path(datei).write_text(puffer.getvalue(), encoding="utf-8")
+    w.writerows(reihen)
+    ziel = pathlib.Path(datei)
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".einzeln-", suffix=".tmp", dir=ziel.parent)
+        maske = os.umask(0)
+        os.umask(maske)
+        os.fchmod(fd, 0o666 & ~maske)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as d:
+            d.write(puffer.getvalue())
+        os.replace(tmp, ziel)
+        tmp = None
+    except OSError as e:
+        raise Abbruch(f"CSV nicht geschrieben ({e.strerror or type(e).__name__}); "
+                      "eine vorhandene Datei ist unveraendert.")
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def anteil(z, n):
