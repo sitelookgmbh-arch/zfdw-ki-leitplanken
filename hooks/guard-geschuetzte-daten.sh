@@ -202,8 +202,6 @@ fi
 # ---------------------------------------------------------------------------
 # Hook-Modus: der Werkzeugaufruf kommt als JSON ueber stdin.
 # ---------------------------------------------------------------------------
-eingabe=$(cat)
-
 # Bis zur Relevanzentscheidung arbeiten awk, tr, sed, grep und wc. Scheitert eines (fehlt,
 # Abbruch, Exit >= 2 bei grep), waere sein Ergebnis leer, und ein leeres Ergebnis heisst dort
 # "nichts gefunden": Der Guard liesse durch. Deshalb sperrt jeder Fehlschlag (fail-closed).
@@ -215,6 +213,7 @@ werkzeug_fehler() {
   } >&2
   exit 2
 }
+
 # passt MUSTER TEXT — grep -E auf TEXT: 0 = Treffer, 1 = kein Treffer, Fehler sperrt. Gewertet
 # wird nur der Status von grep, nicht der von printf (grep -q darf frueh enden).
 passt() {
@@ -239,6 +238,11 @@ if ! jq --version >/dev/null 2>&1; then
   } >&2
   exit 2
 fi
+
+# Auch der Eingabeleser: Liefert cat nur einen Teil und scheitert, koennte ein gueltiger Anfang
+# ohne Befehl als harmlos gelten (Codex-Pruefung zu #45, M2).
+# Erst nach der jq-Probe: Fehlen beide, nennt die Meldung jq, ohne das nichts geht.
+eingabe=$(cat) || werkzeug_fehler cat
 
 # Leere oder unlesbare Eingabe ist kein "kein Befehl": Ein abgeschnittenes JSON oder ein
 # Aufruf ohne Daten laesst kein Urteil zu, also sperrt der Guard (fail-closed). Gueltiges

@@ -345,6 +345,9 @@ fi
 # Nachtrag zu #45: Scheitert tr beim Lesen der Musterdatei, gelten still die Vorgaben.
 mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile[^"]*space[^"]*[}]"$' musterzeile_tr)" \
   'tr scheitert, eigenes Muster, --staged'
+# Fixrunde 3 zu #45: Scheitert cat nach einem gueltigen Anfang, galt die Eingabe als ohne Befehl.
+mutante "cat-Fehler ignoriert" '/^eingabe=\$\(cat\) \|\| werkzeug_fehler cat$/{print "eingabe=$(cat)"; next} {print}' \
+  'cat scheitert nach der ersten Zeile'
 kontext=1
 
 echo

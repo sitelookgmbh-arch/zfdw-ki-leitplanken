@@ -485,7 +485,7 @@ werkzeug_fall() {
 }
 echo "GEHEIM=1" > .env
 # Ohne Ausfall sperrt beides wegen .env: Der Fall verlangt deshalb die Werkzeugmeldung.
-for wz in awk tr sed grep; do
+for wz in awk tr sed grep wc; do
   werkzeug_fall "$wz fehlt, git add .env"          "$wz" fehlt "" "git add .env"
   werkzeug_fall "$wz fehlt, Expansion bei .env"    "$wz" fehlt "" 'x=$(true)'
 done
@@ -500,6 +500,21 @@ werkzeug_fall "sed scheitert, Expansion bei .env"   sed scheitert "s/'"       'x
 werkzeug_fall "grep scheitert, git add .env"        grep scheitert 'git[^a-z' "git add .env"
 werkzeug_fall "grep scheitert, Expansion bei .env"  grep scheitert 'git[^a-z' 'x=$(true)'
 werkzeug_fall "wc scheitert, git add .env"          wc  scheitert '-c'        "git add .env"
+werkzeug_fall "wc scheitert, Expansion bei .env"    wc  scheitert '-c'        'x=$(true)'
+# Eingabeleser (Probe C2 der Codex-Pruefung zu #45): Ein Strom aus {} und einem Objekt mit
+# git add .env. Die Attrappe gibt nur die erste Zeile weiter und scheitert. Ohne Pruefung des
+# Status galt {} als Eingabe ohne Befehl, Exit 0.
+mkdir -p "$arbeitsplatz/attrappe-cat"
+printf '#!/bin/sh\nIFS= read -r zeile\nprintf "%%s\\n" "$zeile"\nexit 23\n' > "$arbeitsplatz/attrappe-cat/cat"
+chmod +x "$arbeitsplatz/attrappe-cat/cat"
+strom="{}
+$(jq -cn --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git add .env"}}')"
+printf '%s\n' "$strom" | PATH="$arbeitsplatz/attrappe-cat:$werkzeuge" "$GUARD" >/dev/null 2>"$arbeitsplatz/werkzeug.err"; code=$?
+if [ "$code" -eq 2 ] && grep -q "Werkzeug cat fehlt oder ist gescheitert" "$arbeitsplatz/werkzeug.err"; then
+  printf '  ok    %-46s (Code 2)\n' "cat scheitert nach der ersten Zeile"; ok=$((ok+1))
+else
+  printf '  FEHL  %-46s (Code %s, erwartet 2 mit Meldung zu cat)\n' "cat scheitert nach der ersten Zeile" "$code"; fehl=$((fehl+1))
+fi
 rm -f .env
 # Eigene Musterdatei: Die Zeilen liest der Guard ohne tr. Frueher entfernte tr den Leerraum;
 # scheiterte es, waren alle Muster leer, die Vorgaben galten, und kunden-*.csv kam durch.
