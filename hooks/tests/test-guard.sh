@@ -79,6 +79,9 @@ pruefe "eigenes Muster greift"              2 "git add -A"
 rm -f kunden-liste.csv
 echo "GEHEIM=1" > .env
 pruefe "Vorgaben inaktiv bei eigener Datei" 0 "git add -A"
+# Nur Kommentare und Leerzeilen: keine eigenen Muster, also gelten die Vorgaben.
+printf '# nur Kommentare\n\n   \n# noch einer\n' > .claude/geschuetzte-pfade
+pruefe "Musterdatei nur Kommentare: Vorgaben"   2 "git add -A"
 rm -f .env .claude/geschuetzte-pfade
 
 echo
@@ -277,6 +280,150 @@ pruefe "-C-Pfad mit Zeilenumbruch am Ende"     2 "git -C 'sub"$'\n'"' add ."
 rm -rf sub "sub"$'\n'
 
 echo
+echo "Nicht-ASCII und Steuerzeichen in einfachen Quotes:"
+# Die Dateien existieren und sind harmlos: Ohne die Zeichenpruefung wuerde gemessen und
+# durchgelassen. Erlaubt ist in einfachen Quotes nur druckbares ASCII.
+printf 'x\n' > "grüße.md"; printf 'x\n' > "a"$'\t'"b.md"
+pruefe "Nicht-ASCII in einfachen Quotes"       2 "git add 'grüße.md'"
+pruefe "Tabulator in einfachen Quotes"         2 "git add 'a"$'\t'"b.md'"
+pruefe "druckbares ASCII in einfachen Quotes"  0 "git add 'harmlos.md'"
+rm -f "grüße.md" "a"$'\t'"b.md"
+
+echo
+echo "Eingabe, Laenge und Laufzeit:"
+# pruefe_roh NAME CODE MELDUNG EINGABE — rohe Eingabe; MELDUNG (leer = egal) muss auf stderr stehen.
+pruefe_roh() {
+  local name="$1" erwartet="$2" meldung="$3" code
+  printf '%s' "$4" | "$GUARD" >/dev/null 2>"$arbeitsplatz/roh.err"; code=$?
+  if [ "$code" -eq "$erwartet" ] && { [ -z "$meldung" ] || grep -q "$meldung" "$arbeitsplatz/roh.err"; }; then
+    printf '  ok    %-46s (Code %s)\n' "$name" "$code"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet %s %s)\n' "$name" "$code" "$erwartet" "$meldung"; fehl=$((fehl+1))
+  fi
+}
+pruefe_roh "leere Eingabe"                     2 "leere Eingabe" ""
+pruefe_roh "nur Leerraum"                      2 "leere Eingabe" $' \n\t '
+pruefe_roh "abgeschnittenes JSON, git add"     2 "kein lesbares JSON" '{"tool_input":{"command":"git add harmlos.md"'
+pruefe_roh "abgeschnittenes JSON, harmlos"     2 "kein lesbares JSON" '{"tool_input":{"command":"ls"'
+pruefe_roh "kein JSON"                         2 "kein lesbares JSON" 'git add harmlos.md'
+pruefe_roh "gueltiges JSON ohne Befehl"        0 "" '{"tool_name":"Read","tool_input":{"file_path":"x"}}'
+pruefe_roh "gueltiges JSON, Befehl leer"       0 "" '{"tool_input":{"command":""}}'
+# Abschnittsgrenze: Jeder add/commit-Abschnitt startet git-Prozesse; mehr als 20 sperren.
+abschnitte() { local i s="git add harmlos.md"; for ((i = 1; i < $1; i++)); do s="$s && git add harmlos.md"; done; printf '%s' "$s"; }
+pruefe "20 add-Abschnitte in einer Zeile"      0 "$(abschnitte 20)"
+pruefe_roh "21 add-Abschnitte in einer Zeile"  2 "Abschnitten" \
+  "$(jq -n --arg cwd "$PWD" --arg command "$(abschnitte 21)" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}')"
+
+# Lange Faelle (Grenze, Laufzeit): einige Sekunden je Lauf. Der Rot-Beweis schaltet sie mit
+# GUARD_LANGE_FAELLE=0 ab, ausser fuer die Mutanten, die sie belegen; sonst liefe jede seiner
+# Mutanten mit ihnen und der CI-Job ueberschritte sein Zeitlimit. Vorgabe: an.
+if [ "${GUARD_LANGE_FAELLE:-1}" = 1 ]; then
+# pruefe_lang NAME CODE MELDUNG BEFEHL — wie pruefe, aber mit Laufzeitschranke: Der Guard
+# muss in 10 s fertig sein, dem Zeitlimit der Vorlagen (perl alarm, macOS und Linux).
+pruefe_lang() {
+  local name="$1" erwartet="$2" meldung="$3" code
+  # Befehl ueber stdin, nicht per --arg: Linux begrenzt ein einzelnes Argument auf 128 KiB.
+  printf '%s' "$4" | jq -Rs --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: .}}' \
+    > "$arbeitsplatz/lang.json" || { printf '  FEHL  %-46s (JSON nicht gebaut)\n' "$1"; fehl=$((fehl+1)); return; }
+  perl -e 'alarm shift; exec @ARGV' 10 "$GUARD" <"$arbeitsplatz/lang.json" >/dev/null 2>"$arbeitsplatz/lang.err"; code=$?
+  if [ "$code" -eq "$erwartet" ] && { [ -z "$meldung" ] || grep -q "$meldung" "$arbeitsplatz/lang.err"; }; then
+    printf '  ok    %-46s (Code %s, %s Bytes)\n' "$name" "$code" "$(printf '%s' "$4" | wc -c | tr -d ' ')"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet %s %s; 142 = Zeitlimit)\n' "$name" "$code" "$erwartet" "$meldung"; fehl=$((fehl+1))
+  fi
+}
+# Viele Pfade knapp unter der Grenze: die teuerste Form fuer die Zerlegung.
+mkdir -p ablage
+pfade="git add"; i=0
+while [ ${#pfade} -lt 49900 ]; do
+  d=$(printf 'ablage/datei-%05d.txt' "$i"); : > "$d"; pfade="$pfade $d"; i=$((i+1))
+done
+pruefe_lang "viele Pfade unter der Grenze, harmlos"   0 "" "$pfade"
+echo "GEHEIM=1" > .env
+pruefe_lang "viele Pfade unter der Grenze, mit .env"  2 "" "$pfade .env"
+# Langes Wort und viele Woerter in der Commit-Nachricht.
+wort=$(printf '%*s' 49900 '' | tr ' ' 'w')
+pruefe_lang "langes Wort unter der Grenze, harmlos"   0 "" "git add harmlos.md && git commit -m \"$wort\""
+pruefe_lang "langes Wort unter der Grenze, Bulk-Add"  2 "" "git add -A && git commit -m \"$wort\""
+woerter=$(printf '%*s' 9980 '' | sed 's/ /Wort /g')
+pruefe_lang "viele Woerter unter der Grenze, harmlos" 0 "" "git add harmlos.md && git commit -m \"$woerter\""
+pruefe_lang "ueber der Grenze, harmlos"               2 "laenger als 50000" "git add harmlos.md && git commit -m \"${wort}wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\""
+pruefe_lang "weit ueber der Grenze, Bulk-Add"         2 "laenger als 50000" "git add -A && git commit -m \"$wort$wort$wort\""
+pruefe_lang "ueber der Grenze ohne git: unveraendert" 0 "" "echo $wort$wort"
+# Zeilenfortsetzungen (Fixrunde 1 zu #45): Die Relevanzpruefung entfernt sie vor der
+# Laengengrenze. Die alte Ersetzung brauchte dafuer quadratisch Zeit.
+fort=$(perl -e 'print "\\\n" x 24950; print "x"')
+fort100=$(perl -e 'print(("a" x 480) . "\\\n") for 1..100; print "x"')
+fortlang=$(perl -e 'print "\\\n" x 150000; print "x"')
+pruefe_lang "viele Zeilenfortsetzungen, harmlos"      0 "" "git add harmlos.md && git commit -m '$fort'"
+pruefe_lang "viele Zeilenfortsetzungen, mit .env"     2 "" "git add .env && git commit -m '$fort'"
+pruefe_lang "100 Zeilenfortsetzungen, harmlos"        0 "" "git add harmlos.md && git commit -m '$fort100'"
+pruefe_lang "Fortsetzungen weit ueber der Grenze"     2 "laenger als 50000" "git add harmlos.md && git commit -m '$fortlang'"
+# Schrittgrenze: Jedes $ in doppelten Anfuehrungszeichen ist ein eigener Zerlegungsschritt.
+dollar=$(perl -e 'print "\$" x 49000')
+pruefe_lang "viele \$ in doppelten Anfuehrungszeichen" 2 "Zerlegungsschritte" "git add harmlos.md && git commit -m \"$dollar\""
+# Knapp unter der Schrittgrenze (2 Schritte je Wort): gemessen, nicht gesperrt.
+quotiert=$(perl -e 'print " " . chr(39) . "harmlos.md" . chr(39) for 1..2900')
+pruefe_lang "viele einfach quotierte Pfade, harmlos"  0 "" "git add --$quotiert"
+# Fensterprobe: Die Zerlegung liest ein Fenster und laedt nach. Mit einem Fenster von 3
+# Zeichen liegt jede Grenze mitten in Woertern, Anfuehrungszeichen und Here-Documents; die
+# Entscheidung muss dieselbe bleiben. Die Kopie entsteht aus dem gepruefen Guard (auch aus
+# einer Mutante im Rot-Beweis).
+rm -rf .env ablage
+klein="$arbeitsplatz/guard-kleines-fenster.sh"
+sed -e 's/^FENSTER=[0-9]*$/FENSTER=3/' -e 's/^FENSTER_MIN=[0-9]*$/FENSTER_MIN=16/' "$GUARD" > "$klein"
+chmod +x "$klein"
+if [ "$(grep -cE '^FENSTER(=3|_MIN=16)$' "$klein")" -ne 2 ]; then
+  printf '  FEHL  %-46s\n' "Fensterprobe: Fenstergroesse nicht gefunden"; fehl=$((fehl+1))
+fi
+echo "inhalt" > ablage-mit-langem-namen-fuer-die-fensterprobe.md
+echo "GEHEIM=1" > zugang-mit-langem-namen-fuer-die-probe.env
+fenster() { # NAME CODE BEFEHL — gegen den Guard und gegen die Kopie mit kleinem Fenster
+  local g="$GUARD"
+  pruefe "$1" "$2" "$3"
+  GUARD="$klein"; pruefe "$1 (Fenster 3)" "$2" "$3"; GUARD="$g"
+}
+fenster "Pfad in einfachen Anfuehrungszeichen"  0 "git add 'ablage-mit-langem-namen-fuer-die-fensterprobe.md'"
+fenster "geschuetzter Pfad, einfach quotiert"  2 "git add 'zugang-mit-langem-namen-fuer-die-probe.env'"
+fenster "langer unquotierter Pfad"             0 "git add ablage-mit-langem-namen-fuer-die-fensterprobe.md"
+fenster "Here-Document ueber mehrere Zeilen"   0 "git add harmlos.md && git commit -F - <<'NACHRICHT'"$'\n'"Erste Zeile der Nachricht"$'\n'"zweite Zeile"$'\n'"NACHRICHT"
+fenster "Kommentar hinter dem Befehl"          0 "git add harmlos.md # ein Kommentar, laenger als das Fenster"
+fenster "Nachricht in doppelten Anfuehrungen"  0 "git add harmlos.md && git commit -m \"eine Nachricht, laenger als das Fenster\""
+fenster "Expansion in doppelten Anfuehrungen"  2 "git add harmlos.md && git commit -m \"eine Nachricht mit \$HOME am Ende\""
+fenster "Umleitung am Ende"                    0 "git add harmlos.md 2>&1"
+rm -f ablage-mit-langem-namen-fuer-die-fensterprobe.md zugang-mit-langem-namen-fuer-die-probe.env
+else
+  echo "  (lange Faelle abgeschaltet: GUARD_LANGE_FAELLE=0)"
+fi
+
+echo
+echo "Fenstergroesse (gemessen, nicht ueber die Laufzeit):"
+# Die langen Faelle belegen das Fenster nur ueber das Zeitlimit, und ob ein Rechner es
+# reisst, haengt von seiner Geschwindigkeit ab (#45: ohne Fenster auf dem Mac 4 Faelle im
+# Zeitlimit, auf dem Linux-Runner 2). Hier wird das Fenster selbst gemessen: Der Guard laeuft
+# mit bash -x, und jede Zuweisung mark="$rest" zeigt den Ausschnitt eines Zerlegungsschritts.
+# Bei 2.000 Zeichen Eingabe ist die laengste dieser Zeilen mit Fenster 667 Zeichen lang
+# (FENSTER=512, FENSTER_MIN=128), ohne Fenster so lang wie die Eingabe. Grenze: 1.000.
+mkdir -p fensterablage
+fpfade="git add"; i=0
+while [ ${#fpfade} -lt 2000 ]; do
+  d=$(printf 'fensterablage/datei-%05d.txt' "$i"); : > "$d"; fpfade="$fpfade $d"; i=$((i+1))
+done
+printf '%s' "$fpfade" | jq -Rs --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: .}}' \
+  > "$arbeitsplatz/fenster.json"
+read -r fschritte flaengste <<EOF
+$(bash -x "$GUARD" <"$arbeitsplatz/fenster.json" 2>&1 >/dev/null \
+  | awk '/^\++ mark=/ {n++; if (length($0) > m) m = length($0)} END {print n + 0, m + 0}')
+EOF
+# Ohne Schritte waere die Messung leer und bewiese nichts.
+if [ "$fschritte" -gt 0 ] && [ "$flaengste" -le 1000 ]; then
+  printf '  ok    %-46s (%s Schritte, laengste Zeile %s)\n' "Fenster begrenzt den Arbeitsausschnitt" "$fschritte" "$flaengste"; ok=$((ok+1))
+else
+  printf '  FEHL  %-46s (%s Schritte, laengste Zeile %s, erlaubt 1000)\n' "Fenster begrenzt den Arbeitsausschnitt" "$fschritte" "$flaengste"; fehl=$((fehl+1))
+fi
+rm -rf fensterablage
+
+echo
 echo "Fail-closed ohne jq:"
 # Ohne jq kann der Guard nichts pruefen. Frueher lief er still durch.
 mkdir -p leerer_pfad
@@ -294,6 +441,151 @@ fi
 rm -f .env
 
 echo
-if ! GUARD="$GUARD" "$VORLAGEN/tests/test-git-kontext.sh"; then fehl=$((fehl+1)); fi
+echo "Fail-closed bei Werkzeugausfall vor der Relevanzentscheidung (Fixrunde 2 zu #45):"
+# Zwei Arten: Das Werkzeug fehlt ganz (PATH ohne es), oder genau ein Aufruf scheitert mit
+# Exit 23 (Attrappe vor dem echten Werkzeug; sie scheitert nur, wenn ihre Argumente MUSTER
+# enthalten, sonst ruft sie das echte Werkzeug). Verlangt sind Exit 2 und die Meldung, die
+# das Werkzeug nennt: Ohne die Pruefung liefe der Guard bei .env mit Exit 0 durch.
+werkzeuge="$arbeitsplatz/werkzeuge"; attrappen="$arbeitsplatz/attrappen"
+mkdir -p "$werkzeuge" "$attrappen"
+# Ein ln je Verzeichnis statt je Datei (der Rot-Beweis laeuft die Suite oft). Vorhandene Namen
+# bleiben: Das erste Verzeichnis im PATH gewinnt, wie beim Aufruf.
+alt_ifs="$IFS"; IFS=:
+for verz in $PATH; do
+  [ -d "$verz" ] && ln -s "$verz"/* "$werkzeuge"/ 2>/dev/null
+done
+IFS="$alt_ifs"
+cat > "$attrappen/attrappe" <<'EOF'
+#!/bin/sh
+n=${0##*/}
+if [ "$n" = "$AUSFALL_WERKZEUG" ]; then
+  case "$*" in *"$AUSFALL_MUSTER"*) exit 23 ;; esac
+fi
+exec "$AUSFALL_ECHT/$n" "$@"
+EOF
+chmod +x "$attrappen/attrappe"
+for n in awk tr sed grep wc; do ln -s attrappe "$attrappen/$n"; done
+# werkzeug_fall NAME WERKZEUG ART MUSTER BEFEHL — ART fehlt|scheitert.
+werkzeug_fall() {
+  local name="$1" wz="$2" art="$3" muster="$4" json code pfad entfernt=""
+  json=$(jq -n --arg cwd "$PWD" --arg command "$5" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}')
+  if [ "$art" = fehlt ]; then
+    entfernt="$werkzeuge/$wz.weg"; mv "$werkzeuge/$wz" "$entfernt"; pfad="$werkzeuge"
+  else
+    pfad="$attrappen:$werkzeuge"
+  fi
+  printf '%s' "$json" | AUSFALL_WERKZEUG="$wz" AUSFALL_MUSTER="$muster" AUSFALL_ECHT="$werkzeuge" \
+    PATH="$pfad" "$GUARD" >/dev/null 2>"$arbeitsplatz/werkzeug.err"; code=$?
+  [ -z "$entfernt" ] || mv "$entfernt" "$werkzeuge/$wz"
+  if [ "$code" -eq 2 ] && grep -q "Werkzeug $wz fehlt oder ist gescheitert" "$arbeitsplatz/werkzeug.err"; then
+    printf '  ok    %-46s (Code 2)\n' "$name"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2 mit Meldung zu %s)\n' "$name" "$code" "$wz"; fehl=$((fehl+1))
+  fi
+}
+echo "GEHEIM=1" > .env
+# Ohne Ausfall sperrt beides wegen .env: Der Fall verlangt deshalb die Werkzeugmeldung.
+for wz in awk tr sed grep wc; do
+  werkzeug_fall "$wz fehlt, git add .env"          "$wz" fehlt "" "git add .env"
+  werkzeug_fall "$wz fehlt, Expansion bei .env"    "$wz" fehlt "" 'x=$(true)'
+done
+# Muster waehlen genau einen Aufruf: das awk-Programm, das ERSTE tr der Kette (nicht das
+# letzte, dessen Status auch ohne pipefail zaehlte), das sed-Programm, das zweite grep.
+werkzeug_fall "awk scheitert, git add .env"         awk scheitert 'fort ='    "git add .env"
+werkzeug_fall "awk scheitert, Expansion bei .env"   awk scheitert 'fort ='    'x=$(true)'
+werkzeug_fall "tr scheitert, git add .env"          tr  scheitert "-d \"'"    "git add .env"
+werkzeug_fall "tr scheitert, Expansion bei .env"    tr  scheitert "-d \"'"    'x=$(true)'
+werkzeug_fall "sed scheitert, git add .env"         sed scheitert "s/'"       "git add .env"
+werkzeug_fall "sed scheitert, Expansion bei .env"   sed scheitert "s/'"       'x=$(true)'
+werkzeug_fall "grep scheitert, git add .env"        grep scheitert 'git[^a-z' "git add .env"
+werkzeug_fall "grep scheitert, Expansion bei .env"  grep scheitert 'git[^a-z' 'x=$(true)'
+werkzeug_fall "wc scheitert, git add .env"          wc  scheitert '-c'        "git add .env"
+werkzeug_fall "wc scheitert, Expansion bei .env"    wc  scheitert '-c'        'x=$(true)'
+# Eingabeleser (Probe C2 der Codex-Pruefung zu #45): Ein Strom aus {} und einem Objekt mit
+# git add .env. Die Attrappe gibt nur die erste Zeile weiter und scheitert. Ohne Pruefung des
+# Status galt {} als Eingabe ohne Befehl, Exit 0.
+mkdir -p "$arbeitsplatz/attrappe-cat"
+printf '#!/bin/sh\nIFS= read -r zeile\nprintf "%%s\\n" "$zeile"\nexit 23\n' > "$arbeitsplatz/attrappe-cat/cat"
+chmod +x "$arbeitsplatz/attrappe-cat/cat"
+strom="{}
+$(jq -cn --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git add .env"}}')"
+printf '%s\n' "$strom" | PATH="$arbeitsplatz/attrappe-cat:$werkzeuge" "$GUARD" >/dev/null 2>"$arbeitsplatz/werkzeug.err"; code=$?
+if [ "$code" -eq 2 ] && grep -q "Werkzeug cat fehlt oder ist gescheitert" "$arbeitsplatz/werkzeug.err"; then
+  printf '  ok    %-46s (Code 2)\n' "cat scheitert nach der ersten Zeile"; ok=$((ok+1))
+else
+  printf '  FEHL  %-46s (Code %s, erwartet 2 mit Meldung zu cat)\n' "cat scheitert nach der ersten Zeile" "$code"; fehl=$((fehl+1))
+fi
+rm -f .env
+# Eigene Musterdatei: Die Zeilen liest der Guard ohne tr. Frueher entfernte tr den Leerraum;
+# scheiterte es, waren alle Muster leer, die Vorgaben galten, und kunden-*.csv kam durch.
+# muster_fall NAME MODUS ART — MODUS hook|staged, ART fehlt|scheitert (tr mit [:space:]).
+muster_fall() {
+  local name="$1" modus="$2" art="$3" code pfad entfernt="" json
+  if [ "$art" = fehlt ]; then
+    entfernt="$werkzeuge/tr.weg"; mv "$werkzeuge/tr" "$entfernt"; pfad="$werkzeuge"
+  else
+    pfad="$attrappen:$werkzeuge"
+  fi
+  if [ "$modus" = staged ]; then
+    AUSFALL_WERKZEUG=tr AUSFALL_MUSTER='[:space:]' AUSFALL_ECHT="$werkzeuge" \
+      PATH="$pfad" "$GUARD" --staged </dev/null >/dev/null 2>&1; code=$?
+  else
+    json=$(jq -n --arg cwd "$PWD" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git add -A"}}')
+    printf '%s' "$json" | AUSFALL_WERKZEUG=tr AUSFALL_MUSTER='[:space:]' AUSFALL_ECHT="$werkzeuge" \
+      PATH="$pfad" "$GUARD" >/dev/null 2>&1; code=$?
+  fi
+  [ -z "$entfernt" ] || mv "$entfernt" "$werkzeuge/tr"
+  if [ "$code" -eq 2 ]; then
+    printf '  ok    %-46s (Code 2)\n' "$name"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2)\n' "$name" "$code"; fehl=$((fehl+1))
+  fi
+}
+mkdir -p .claude && printf '# eigene Muster\nkunden-*.csv\n' > .claude/geschuetzte-pfade
+echo "a,b" > kunden-liste.csv
+muster_fall "tr fehlt, eigenes Muster, Hook"          hook   fehlt
+muster_fall "tr scheitert, eigenes Muster, Hook"      hook   scheitert
+git add -f kunden-liste.csv
+muster_fall "tr fehlt, eigenes Muster, --staged"      staged fehlt
+muster_fall "tr scheitert, eigenes Muster, --staged"  staged scheitert
+git rm -q --cached kunden-liste.csv; rm -f kunden-liste.csv .claude/geschuetzte-pfade
+
+echo
+echo "Zeichenpruefung in jeder Spracheinstellung (Fixrunde 2 zu #45):"
+# Unter ja_JP.SJIS kam 'probe-<U+0780>.md' frueher durch (Codex 22.12.). Fehlt eine
+# Spracheinstellung auf dem Rechner, steht der Fall sichtbar als uebersprungen da.
+probe_datei="probe-"$'\xde\x80'".md"; printf 'x\n' > "$probe_datei"
+locale_da() { locale -a 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/utf-8/utf8/' | grep -qx "$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/utf-8/utf8/')"; }
+utf8=""; for l in en_US.UTF-8 C.UTF-8 de_DE.UTF-8; do locale_da "$l" && { utf8="$l"; break; }; done
+for l in C "${utf8:-en_US.UTF-8}" ja_JP.SJIS; do
+  if [ "$l" != C ] && ! locale_da "$l"; then
+    printf '  skip  %-46s (Spracheinstellung fehlt)\n' "Nicht-ASCII in Quotes unter $l"; continue
+  fi
+  code=$(jq -n --arg cwd "$PWD" --arg command "git add '$probe_datei'" \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' | LC_ALL="$l" "$GUARD" >/dev/null 2>&1; echo $?)
+  if [ "$code" -eq 2 ]; then
+    printf '  ok    %-46s (Code 2)\n' "Nicht-ASCII in Quotes unter $l"; ok=$((ok+1))
+  else
+    printf '  FEHL  %-46s (Code %s, erwartet 2)\n' "Nicht-ASCII in Quotes unter $l" "$code"; fehl=$((fehl+1))
+  fi
+done
+rm -f "$probe_datei"
+
+if [ "${GUARD_LANGE_FAELLE:-1}" = 1 ]; then
+echo
+echo "Empfohlener Weg fuer lange Commit-Texte:"
+# Die Meldungen raten zu git commit -F - mit Here-Document. Der Weg muss auch mit langem Text
+# voller $, " und Backslash durchlaufen (rund 42.000 Bytes, unter der Laengengrenze).
+lang_text=""; for ((i = 1; i <= 1500; i++)); do lang_text="$lang_text"'a $x "b" c d e f g h \n '"$i"$'\n'; done
+pruefe "langer Text per -F - und Here-Document"  0 "git add harmlos.md && git commit -F - <<'NACHRICHT'"$'\n'"Titel"$'\n'"$lang_text""NACHRICHT"
+unset lang_text
+fi
+
+echo
+# GUARD_KONTEXT=0 laesst die Kontext-Suite aus: nur fuer Mutanten des Rot-Beweises, deren Fall
+# oben steht (sie braucht rund drei Viertel der Laufzeit einer Suite).
+if [ "${GUARD_KONTEXT:-1}" = 1 ]; then
+  if ! GUARD="$GUARD" "$VORLAGEN/tests/test-git-kontext.sh"; then fehl=$((fehl+1)); fi
+fi
 echo "$ok bestanden, $fehl fehlgeschlagen"
 [ "$fehl" -eq 0 ]

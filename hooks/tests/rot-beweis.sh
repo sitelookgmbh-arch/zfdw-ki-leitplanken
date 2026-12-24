@@ -19,6 +19,11 @@ suite="$hier/test-guard.sh"
 werkstatt=$(mktemp -d)
 trap 'rm -rf "$werkstatt"' EXIT
 erkannt=0; blind=0
+# Lange Faelle der Suite (Grenze, Laufzeit) nur fuer die Mutanten, die sie belegen.
+lange=0
+# Kontext-Suite (test-git-kontext.sh) fuer alle Mutanten ausser denen, deren Fall in
+# test-guard.sh selbst steht und die ein Muster nennen (Laufzeit des CI-Jobs).
+kontext=1
 
 # Voraussetzung (N-1): Der Verhaltensvergleich und seine Werkzeug-Mutante lesen den
 # Ausgangsstand e983bd6 per git show. Im flachen Klon fehlt er — dann sofort und
@@ -51,10 +56,11 @@ mutante() { # name  awk-programm  [muster]
     printf '  ????  %-44s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"
     blind=$((blind+1)); return
   fi
-  if ausgabe=$(GUARD="$datei" "$suite" 2>&1); then
+  if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" GUARD_KONTEXT="$kontext" "$suite" 2>&1); then
     printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
     printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
+    printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | head -n 5 | sed 's/^ */          stattdessen: /'
   else
     printf '  rot   %-44s erkannt\n' "$name"; erkannt=$((erkannt+1))
   fi
@@ -93,6 +99,20 @@ export ERSATZ_DIR="$werkstatt"
 ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
 ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
 
+# Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
+ersatz musterzeile_tr <<'EOF'
+      zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
+EOF
+# Fixrunde 1 zu #45: die alte Ersetzung der Zeilenfortsetzungen, hinter der awk-Fassung.
+ersatz fortsetzung_alt <<'EOF'
+zeile="${zeile%x}"; zeile="${zeile%x}"
+zeile="${befehl//\\$'\n'/}"
+EOF
+# Nr. 30: Zeilenumbruch in der Zeichenmenge fuer einfach quotierte Pfade.
+ersatz druckbar_umbruch <<'EOF'
+DRUCKBAR=']'' !"#$%&()*+,./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\^_`abcdefghijklmnopqrstuvwxyz{|}~-'
+DRUCKBAR="]"$'\n'"${DRUCKBAR#]}"
+EOF
 ersatz ansi1 <<'EOF'
 ohne_einfache=$(printf '%s' "$zeile" | sed "s/[$]*'[^']*'//g")
 EOF
@@ -104,11 +124,11 @@ ersatz heredoc_letzter <<'EOF'
 EOF
 # Fixrunde 8, R-H1: die fruehere Ausnahme -m "$(cat <<'EOF' … )" (vereinfacht: Begrenzer EOF).
 ersatz cat_nachricht <<'EOF'
-            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; wort="$wort<hd>" ;;
+            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; bw="$bw<hd>" ;;
             '$('* | '${'*) return 1 ;;
 EOF
 ersatz cat_nachricht_h <<'EOF'
-            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; wort="$wort<hd>"; merk_dazu h ;;
+            "\$(cat <<'EOF'"*) t="${rest#*$'\n'EOF$'\n'}"; rest="${t#)}"; bw="$bw<hd>"; merk_dazu h ;;
             '$('* | '${'*) return 1 ;;
 EOF
 ersatz h_ausnahme <<'EOF'
@@ -238,9 +258,9 @@ mutante "\$'…' wie einfache Quotes" "$(ersetze '^ohne_einfache=' ansi1 | sed '
 # 22. Relevanz ohne Entquotung: g"i"t wird nicht als git erkannt.
 mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" | tr \"\\n\\t\" \"  \" | tr \"A-Z\" \"a-z\")"; next} {print}'
 # 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
-mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\)$/, ")")} {print}'
+mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\) \|\| werkzeug_fehler tr$/, ") || werkzeug_fehler tr")} {print}'
 # 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
-mutante "Zeilenfortsetzung nicht entfernt" '/^zeile=/{print "zeile=\"$befehl\""; next} {print}'
+mutante "Zeilenfortsetzung nicht entfernt" '/^zeile="[$][{]zeile%x[}]"/{print "zeile=\"$befehl\""; next} {print}'
 # 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
 mutante "Dollar in einfachen Quotes als Expansion" '/^ohne_einfache=/{print "ohne_einfache=\"$zeile\""; next} {print}'
 # 26. Expansionserkennung entfernt: $ ohne git add wird nicht mehr breit gemessen.
@@ -253,7 +273,7 @@ mutante "-f breit nicht gemessen" '{sub(/add -A --dry-run \$\{mess_optionen\[@\]
 #     (ein woertliches ' verdeckt dann eine Expansion).
 mutante "' immer gestrichen" '/Quote-Zweifel$/ {next} {print}' 'in doppelten Quotes verdeckt nichts'
 # 30. Ein Zeilenumbruch am Ende eines Pfads in einfachen Quotes geht durch.
-mutante "Zeilenumbruch im Pfad zugelassen" '/Zeilenumbruch im Pfad$/ {next} {print}' 'Zeilenumbruch am Ende'
+mutante "Zeilenumbruch im Pfad zugelassen" "$(ersetze '^DRUCKBAR=' druckbar_umbruch)" 'Zeilenumbruch am Ende'
 
 # Blockcodes allein reichen nicht: Ohne Begruendung ist die Sperre stumm.
 mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorhandenes Verzeichnis\.|Wechsel nach cwd gescheitert; Befehl nicht messbar\.|Repo aus cwd nicht bestimmbar; Befehl nicht messbar\.)" >&2; /, "")} {print}'
@@ -261,6 +281,74 @@ mutante "cwd-Blockgruende fehlen" '{gsub(/echo "BLOCKIERT — (cwd ist kein vorh
 mutante "git -C logisch statt physisch" '{sub(/cd -P "\$ziel"/, "cd \"$ziel\"")} {print}'
 # Ein fehlgeschlagener Wechsel muss genau diesen Sicherheitszweig pruefen.
 mutante "cwd-Wechsel scheitert offen" '/^cd "\$befehl_ort" \|\|/{sub(/exit 2/, "exit 0")} {print}'
+
+# Eingabe, Laenge und Laufzeit (Zeitlimit 21.12.2026). Die Eingabefaelle laufen immer,
+# die langen Faelle nur hier (lange=1).
+# Ab hier nennt jede Mutante ein Muster, dessen Fall in test-guard.sh selbst steht: Die
+# Kontext-Suite laeuft fuer sie nicht mit (Laufzeit des CI-Jobs, Grenze 20 min).
+kontext=0
+lange=1
+# Laengengrenze fehlt: Ein Befehl ueber 50.000 Bytes wird zerlegt statt gesperrt.
+mutante "Laengengrenze fehlt" '/^if \[ "\$laenge" -gt "\$LAENGE_MAX" \]; then$/{sub(/then$/, "then :; fi; if false; then")} {print}' \
+  'ueber der Grenze, harmlos'
+# Leere Eingabe laeuft wieder durch.
+mutante "leere Eingabe laeuft durch" '/^if \[ -z "\$inhalt_ohne_leerraum" \]; then$/{print "if false; then"; next} {print}' 'leere Eingabe'
+# Unlesbares JSON gilt wieder als Befehlstext (Stand vor dem Zeitlimit).
+mutante "unlesbares JSON als Befehlstext" \
+  '/^if ! befehl=\$\(/{sub(/; then$/, "; false; then")} /^\[ -n "\$befehl" \] \|\| exit 0$/{print "[ -z \"$befehl\" ] \\&\\& befehl=\"$eingabe\""; next} {print}' \
+  'abgeschnittenes JSON, harmlos'
+# Zerlegung ohne Fenster: jeder Schritt kopiert die ganze Zeile (quadratisch). Gebunden an
+# die Messung des Fensters, nicht an einen Zeitlimit-Fall: Welche davon ohne Fenster ins
+# Zeitlimit laufen, haengt vom Rechner ab (#45: Mac 4, Linux-Runner 2, der fruehere Zielfall
+# nicht darunter).
+mutante "Zerlegung ohne Fenster" '/^FENSTER=[0-9]+$/{print "FENSTER=1000000"; next} {print}' \
+  'Fenster begrenzt den Arbeitsausschnitt'
+# Nachladen ohne mark: Die Rohform der Woerter verliert die nachgeladenen Teile.
+mutante "Nachladen vergisst mark" '{sub(/ mark="\$mark\$stueck";/, "")} {print}' '(Fenster 3)'
+# Vorausschau laedt nicht nach: Schliessende Anfuehrungszeichen hinter dem Fenster fehlen.
+mutante "Vorausschau laedt nicht nach" '/^    nachladen \|\| return 0$/{print "    return 0"; next} {print}' \
+  'langes Wort unter der Grenze, harmlos'
+# Fixrunde 1 zu #45: Zeilenfortsetzungen wieder per Musterersatz (quadratisch). Zielfall sind
+# 300.000 Bytes mit 150.000 Fortsetzungen: Unter bash 5.2 (CI, Linux) blieben 50.000 Bytes
+# unter dem Zeitlimit, unter bash 3.2 (macOS) auch 300.000 Bytes nicht.
+mutante "Zeilenfortsetzung per Musterersatz" "$(ersetze '^zeile="[$][{]zeile%x[}]"; zeile=' fortsetzung_alt)" \
+  'Fortsetzungen weit ueber der Grenze'
+# Ohne Schrittgrenze wird jedes $ einzeln zerlegt; die Zeile wird spaet und anders gesperrt.
+mutante "Schrittgrenze fehlt" '/^SCHRITTE_MAX=[0-9]+$/{print "SCHRITTE_MAX=100000000"; next} {print}' \
+  'viele $ in doppelten Anfuehrungszeichen'
+lange=0
+# Ohne Abschnittsgrenze werden 21 add-Abschnitte einzeln gemessen und durchgelassen.
+mutante "Abschnittsgrenze fehlt" '/^ABSCHNITTE_MAX=[0-9]+$/{print "ABSCHNITTE_MAX=100000"; next} {print}' \
+  '21 add-Abschnitte in einer Zeile'
+# Puffer am Wortende nicht geleert: Kurze Woerter kommen leer an.
+mutante "Wortpuffer nicht geleert" '{sub(/^    puffer_leeren$/, "    :")} {print}' 'git add einer harmlosen Datei'
+# Die Zeichenpruefung in einfachen Quotes fehlt (frueher tr in einer Subshell je Wort).
+mutante "Druckbar-Pruefung fehlt" '{sub(/case "\$innen" in \*\[!\$DRUCKBAR\]\*\) return 1 ;; esac ;;/, ";;")} {print}' \
+  'Nicht-ASCII in einfachen Quotes'
+# Fixrunde 2 zu #45: Ein scheiterndes Werkzeug vor der Relevanzentscheidung laesst wieder durch.
+mutante "awk-Fehler ignoriert" '{sub(/ && printf x\) \|\| werkzeug_fehler awk$/, "; printf x)")} {print}' \
+  'awk scheitert, git add .env'
+mutante "tr-Fehler ignoriert" '/^lose=/{sub(/ \|\| werkzeug_fehler tr$/, "")} {print}' 'tr scheitert, git add .env'
+mutante "sed-Fehler ignoriert" '/^ohne_einfache=\$\(/{sub(/ \|\| werkzeug_fehler sed$/, "")} {print}' \
+  'sed scheitert, Expansion bei .env'
+mutante "grep-Fehler gilt als kein Treffer" '{sub(/\*\) werkzeug_fehler grep ;;/, "*) return 1 ;;")} {print}' \
+  'grep scheitert, git add .env'
+mutante "wc-Fehler ignoriert" '/^laenge=\$\(/{sub(/ \|\| werkzeug_fehler wc$/, "")} /^\[ -n "\$laenge" \] \|\| werkzeug_fehler wc$/{next} {print}' \
+  'wc scheitert, git add .env'
+# Ohne LC_ALL=C haengt die Zeichenpruefung an der Spracheinstellung. Belegen kann das nur ein
+# Rechner mit ja_JP.SJIS; fehlt sie, steht die Mutante sichtbar als uebersprungen da.
+if locale -a 2>/dev/null | tr 'A-Z' 'a-z' | grep -qx 'ja_jp.sjis'; then
+  mutante "Zeichenpruefung ohne LC_ALL=C" '/^  local LC_ALL=C$/{next} {print}' 'unter ja_JP.SJIS'
+else
+  printf '  skip  %-44s ja_JP.SJIS fehlt auf diesem Rechner\n' "Zeichenpruefung ohne LC_ALL=C"
+fi
+# Nachtrag zu #45: Scheitert tr beim Lesen der Musterdatei, gelten still die Vorgaben.
+mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile[^"]*space[^"]*[}]"$' musterzeile_tr)" \
+  'tr scheitert, eigenes Muster, --staged'
+# Fixrunde 3 zu #45: Scheitert cat nach einem gueltigen Anfang, galt die Eingabe als ohne Befehl.
+mutante "cat-Fehler ignoriert" '/^eingabe=\$\(cat\) \|\| werkzeug_fehler cat$/{print "eingabe=$(cat)"; next} {print}' \
+  'cat scheitert nach der ersten Zeile'
+kontext=1
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"

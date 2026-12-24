@@ -83,7 +83,10 @@ pruefe_kandidaten() {
       || { echo "BLOCKIERT — Schutzmuster nicht lesbar: $musterdatei" >&2; exit 2; }
     while IFS= read -r zeile || [ -n "$zeile" ]; do
       zeile="${zeile%%#*}"
-      zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
+      # Ohne tr: Scheiterte es, waeren alle Zeilen leer, und der Guard fiele still auf die
+      # Vorgaben zurueck (eigene Muster wie kunden-*.csv galten nicht mehr). Die Zeilen sind
+      # kurz, der Musterersatz ist hier schnell.
+      zeile="${zeile//[[:space:]]/}"
       [ -n "$zeile" ] && muster+=("$zeile")
     done <<< "$inhalt"
   fi
@@ -199,7 +202,28 @@ fi
 # ---------------------------------------------------------------------------
 # Hook-Modus: der Werkzeugaufruf kommt als JSON ueber stdin.
 # ---------------------------------------------------------------------------
-eingabe=$(cat)
+# Bis zur Relevanzentscheidung arbeiten awk, tr, sed, grep und wc. Scheitert eines (fehlt,
+# Abbruch, Exit >= 2 bei grep), waere sein Ergebnis leer, und ein leeres Ergebnis heisst dort
+# "nichts gefunden": Der Guard liesse durch. Deshalb sperrt jeder Fehlschlag (fail-closed).
+# Pipes pruefen den Status ueber pipefail (oben gesetzt) bzw. PIPESTATUS.
+werkzeug_fehler() {
+  {
+    echo "BLOCKIERT — Werkzeug $1 fehlt oder ist gescheitert; ohne sein Ergebnis kein Urteil moeglich."
+    echo "Pruefen: command -v $1 — dann erneut versuchen."
+  } >&2
+  exit 2
+}
+
+# passt MUSTER TEXT — grep -E auf TEXT: 0 = Treffer, 1 = kein Treffer, Fehler sperrt. Gewertet
+# wird nur der Status von grep, nicht der von printf (grep -q darf frueh enden).
+passt() {
+  printf '%s' "$2" | grep -qE -- "$1"
+  case "${PIPESTATUS[1]}" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) werkzeug_fehler grep ;;
+  esac
+}
 
 # jq ist Pflicht — und zwar funktionierendes jq, nicht nur vorhandenes.
 # Ohne jq laesst sich die Kommandozeile nicht sauber aus dem Werkzeug-Aufruf
@@ -215,20 +239,50 @@ if ! jq --version >/dev/null 2>&1; then
   exit 2
 fi
 
-befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null)
-[ -z "$befehl" ] && befehl="$eingabe"
+# Auch der Eingabeleser: Liefert cat nur einen Teil und scheitert, koennte ein gueltiger Anfang
+# ohne Befehl als harmlos gelten (Codex-Pruefung zu #45, M2).
+# Erst nach der jq-Probe: Fehlen beide, nennt die Meldung jq, ohne das nichts geht.
+eingabe=$(cat) || werkzeug_fehler cat
+
+# Leere oder unlesbare Eingabe ist kein "kein Befehl": Ein abgeschnittenes JSON oder ein
+# Aufruf ohne Daten laesst kein Urteil zu, also sperrt der Guard (fail-closed). Gueltiges
+# JSON ohne Befehl (anderes Werkzeug, Feld leer) laeuft durch. Die Leerpruefung laeuft
+# ueber tr statt ueber ${eingabe//…}: Musterersatz ist in bash 3.2 bei langen Texten langsam.
+# Ohne head: Ein frueh endendes head liesse tr an SIGPIPE scheitern.
+inhalt_ohne_leerraum=$(printf '%s' "$eingabe" | tr -d '[:space:]') || werkzeug_fehler tr
+if [ -z "$inhalt_ohne_leerraum" ]; then
+  echo "BLOCKIERT — leere Eingabe, kein Urteil moeglich." >&2
+  exit 2
+fi
+inhalt_ohne_leerraum=""
+if ! befehl=$(printf '%s' "$eingabe" | jq -r '.tool_input.command // empty' 2>/dev/null); then
+  echo "BLOCKIERT — Eingabe ist kein lesbares JSON, kein Urteil moeglich." >&2
+  exit 2
+fi
+[ -n "$befehl" ] || exit 0
 # Wo der Befehl laeuft: Claude Code und Codex liefern das Feld cwd. Relative
 # Pfade im Befehl gelten dort, nicht zwingend im Arbeitsverzeichnis des Hooks.
-befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null)
+befehl_ort=$(printf '%s' "$eingabe" | jq -r '.cwd // empty' 2>/dev/null) || werkzeug_fehler jq
 
 # --- Relevanz: ohne Parser, absichtlich grob (fail-closed) -----------------
 # Zeilenfortsetzungen (Backslash + Zeilenende) verbinden Shell-Woerter. Die lose
 # Kopie ohne " ' \ und in Kleinbuchstaben erkennt auch g"i"t, g\it und GIT
 # (macOS startet /usr/bin/GIT: das Dateisystem unterscheidet die Schreibung nicht).
-zeile="${befehl//\\$'\n'/}"
-lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z')
+# Nicht ${befehl//\\$'\n'/}: Der Musterersatz ist in bash 3.2 quadratisch (12.000 Bytes mit
+# 2.000 Fortsetzungen: 12,5 s, Messung der PM; 49.990 Bytes mit 100 Fortsetzungen: 10,5 s).
+# awk arbeitet zeilenweise in linearer Zeit: Endet eine Zeile auf \, entfallen \ und
+# Zeilenumbruch. Wie bei der Ersetzung wird jedes Paar nur einmal betrachtet (aus \\ +
+# Umbruch wird \). Das angehaengte x schuetzt einen Umbruch am Textende vor der
+# Befehlsersetzung; LC_ALL=C, weil \ in UTF-8 nie Teil eines Mehrbytezeichens ist.
+# Das zweite x kommt nur, wenn awk gelungen ist (&&): Sonst sperrt der Guard.
+zeile=$(printf '%sx' "$befehl" | LC_ALL=C awk '{
+  if (NR > 1) printf "%s", (fort ? "" : "\n")
+  fort = (substr($0, length($0)) == "\\")
+  printf "%s", (fort ? substr($0, 1, length($0) - 1) : $0) }' && printf x) || werkzeug_fehler awk
+zeile="${zeile%x}"; zeile="${zeile%x}"
+lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z') || werkzeug_fehler tr
 # Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
-ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g")
+ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g") || werkzeug_fehler sed
 # Das gilt nur, wenn die Zeile weder " noch \' enthaelt: Dort kann ein ' selbst woertlich
 # sein ("'" oder \'), und das Streichen bis zum naechsten ' verdeckte eine Expansion
 # dazwischen. Im Zweifel bleibt die Zeile ganz (fail-closed), kein Quoting-Parser.
@@ -237,10 +291,29 @@ expansion=0
 case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
 stagewort=0; git_stage=0
-printf '%s' "$lose" | grep -qE "${WG}(add|commit)([^a-z0-9_]|$)" && stagewort=1
-printf '%s' "$lose" | grep -qE "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" && git_stage=1
+passt "${WG}(add|commit)([^a-z0-9_]|$)" "$lose" && stagewort=1
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" "$lose" && git_stage=1
 # Weder git mit add/commit noch eine Expansion: nichts zu pruefen.
 [ "$git_stage" -eq 1 ] || [ "$expansion" -eq 1 ] || exit 0
+
+# --- Laengengrenze vor dem Zerlegen ------------------------------------------
+# Die Zerlegung laeuft in bash; ihre Dauer waechst mit der Laenge. Was laenger als
+# LAENGE_MAX Bytes ist, wird nicht zerlegt, sondern gesperrt, mit Hinweis auf den
+# kurzen Weg. Gezaehlt wird in Bytes (wc -c), nicht in Zeichen: Das haengt nicht von
+# der Spracheinstellung ab.
+LAENGE_MAX=50000
+laenge=$(printf '%s' "$befehl" | wc -c) || werkzeug_fehler wc
+laenge="${laenge//[!0-9]/}"
+[ -n "$laenge" ] || werkzeug_fehler wc
+if [ "$laenge" -gt "$LAENGE_MAX" ]; then
+  {
+    echo "BLOCKIERT — Befehl mit $laenge Bytes ist laenger als $LAENGE_MAX Bytes und wird nicht geprueft."
+    echo "Den Befehl kuerzen oder aufteilen. Eine Commit-Nachricht gehoert in ein Here-Document"
+    echo "(git commit -F - <<'EOF' … EOF); laengeren Text in eine Datei im Repo legen und"
+    echo "die Datei getrennt mit git add aufnehmen."
+  } >&2
+  exit 2
+fi
 
 case "$befehl_ort" in
   /*) [ -d "$befehl_ort" ] || { echo "BLOCKIERT — cwd ist kein vorhandenes Verzeichnis." >&2; exit 2; } ;;
@@ -301,10 +374,43 @@ KLAMMER_MUSTER='*[(){}]*'
 # Begrenzer von Here-Documents: nur Grossbuchstaben und _ (ausgeschrieben, ohne Bereiche).
 HD_ZEICHEN='ABCDEFGHIJKLMNOPQRSTUVWXYZ_'
 
+# Fenster (Laufzeit): rest ist ein Ausschnitt von hoechstens etwa FENSTER Zeichen, fern der
+# noch nicht gelesene Teil. Jeder Schritt kopiert rest; mit der ganzen Zeile waere das
+# quadratisch in ihrer Laenge. nachladen haengt den naechsten Block an rest UND an mark, so
+# bleibt "verbraucht = mark minus rest" richtig. Wer weiter vorausschauen muss (Begrenzer,
+# Zeilenende, schliessendes Anfuehrungszeichen), laedt nach, bis das Gesuchte im Fenster
+# steht oder nichts mehr kommt: Die Entscheidung haengt so nicht von der Fenstergroesse ab.
+# FENSTER_MIN deckt die festen Vorausschauen ab (laengste: &>/dev/null plus ein Zeichen);
+# zu Beginn jedes Schritts stehen mindestens so viele Zeichen im Fenster, solange es mehr gibt.
+FENSTER=512
+FENSTER_MIN=128
+nachladen() { # Rueckgabe 1 = nichts mehr zu laden
+  [ -n "$fern" ] || return 1
+  local stueck="${fern:0:$FENSTER}"
+  rest="$rest$stueck"; mark="$mark$stueck"; fern="${fern:$FENSTER}"
+  return 0
+}
+# lade_bis MUSTER — laedt nach, bis rest auf das case-Muster passt oder nichts mehr kommt.
+lade_bis() {
+  while :; do
+    # shellcheck disable=SC2254  # Muster absichtlich unquotiert
+    case "$rest" in $1) return 0 ;; esac
+    nachladen || return 0
+  done
+}
+
 merk_dazu() { case "$merk" in *"$1"*) ;; *) merk="$merk$1" ;; esac; }
 wort_beginnen() { if [ "$begonnen" -eq 0 ]; then begonnen=1; merk=""; fi; }
+# Puffer: Ein Wort waechst oft zeichenweise (jedes $, \", * ist ein eigener Schritt). bash 3.2
+# kopiert bei wort="$wort$x" den ganzen bisherigen Text; ein Wort aus rund 50.000 Schritten
+# ($ in doppelten Anfuehrungszeichen) brauchte damit ueber 60 s. Angehaengt wird an kurze
+# Puffer (bw bu ba br), die ab PUFFER_MAX Zeichen in die langen Variablen wandern; so bleibt
+# jede Kopie kurz.
+PUFFER_MAX=1024
+puffer_leeren() { wort="$wort$bw"; unq="$unq$bu"; aq="$aq$ba"; roh="$roh$br"; bw=""; bu=""; ba=""; br=""; }
 wort_ende() {
   if [ "$begonnen" -eq 1 ]; then
+    puffer_leeren
     tok+=("$wort"); art+=("${merk:-w}"); roh_t+=("$roh"); unq_t+=("$unq"); aq_t+=("$aq")
     wort=""; merk=""; roh=""; unq=""; aq=""; begonnen=0
   fi
@@ -315,7 +421,7 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
   local r teil d
   for r in $UMLEITUNGEN; do
     case "$rest" in
-      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); roh_t+=("$r"); unq_t+=(""); aq_t+=(""); rest="${rest#"$r"}"; return 0 ;;
+      "$r" | "$r"[' '$'\t'$'\n'';&|']*) tok+=("$r"); art+=(r); roh_t+=("$r"); unq_t+=(""); aq_t+=(""); rest="${rest:${#r}}"; return 0 ;;
     esac
   done
   case "$rest" in
@@ -323,23 +429,41 @@ umleitung() { # nur am Wortanfang; Rueckgabe 0 = verbraucht
       # Positivliste (H1): genau <<'WORT' mit WORT aus A-Z und _, danach Leerzeichen,
       # Tab oder Zeilenende. 'EOF'#x waere fuer die Shell der Begrenzer EOF#x.
       [ -z "$hd" ] || return 1
+      lade_bis "<<\'*\'?*"
       teil="${rest#<<\'}"
       d="${teil%%\'*}"
       case "$d" in '' | *[!$HD_ZEICHEN]*) return 1 ;; esac
       case "$teil" in "$d'" | "$d'"[' '$'\t'$'\n']*) ;; *) return 1 ;; esac
-      hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); unq_t+=(""); aq_t+=(""); rest="${teil#"$d'"}"; return 0 ;;
+      hd="$d"; tok+=("<<$d"); art+=(hd); roh_t+=("<<$d"); unq_t+=(""); aq_t+=(""); rest="${teil:$((${#d} + 1))}"; return 0 ;;
   esac
   return 1
 }
 
+# Schrittgrenze: Jeder Durchlauf der Zerlegung kostet in bash 3.2 rund 0,1 ms (gemessen unter
+# macOS), auch bei kleinem Fenster. Text in Laeufen (Woerter, Text in Anfuehrungszeichen, Zeilen
+# eines Here-Documents) braucht wenige Schritte; jedes $, \", Globzeichen oder kurze Wort
+# ist ein eigener. Ueber SCHRITTE_MAX bricht die Zerlegung ab, und eine Zeile mit add/commit
+# wird gesperrt, statt das Zeitlimit zu reissen.
+SCHRITTE_MAX=6000
+zu_viele_schritte=0
+schritt() {
+  schritte=$((schritte + 1))
+  [ "$schritte" -le "$SCHRITTE_MAX" ] && return 0
+  zu_viele_schritte=1; return 1
+}
 zerlege_zeile() {
-  local zeile_rest="$1" lauf
-  rest="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""; roh=""; unq=""; aq=""; mark="$rest"
+  local zeile_rest="$1" lauf schritte=0
+  rest=""; fern="$zeile_rest"; wort=""; merk=""; begonnen=0; hd=""; roh=""; unq=""; aq=""; mark=""
+  bw=""; bu=""; ba=""; br=""
   tok=(); art=(); roh_t=(); unq_t=(); aq_t=()
-  while [ -n "$rest" ]; do
+  while :; do
     # Was seit dem letzten Durchlauf verbraucht wurde, gehoert zur Rohform des Wortes.
-    if [ "$begonnen" -eq 1 ]; then roh="$roh${mark:0:$((${#mark} - ${#rest}))}"; fi
+    if [ "$begonnen" -eq 1 ]; then br="$br${mark:0:$((${#mark} - ${#rest}))}"; fi
+    [ "${#br}" -lt "$PUFFER_MAX" ] && [ "${#bw}" -lt "$PUFFER_MAX" ] || puffer_leeren
+    while [ "${#rest}" -lt "$FENSTER_MIN" ] && nachladen; do :; done
     mark="$rest"
+    schritt || return 1
+    [ -n "$rest" ] || break
     case "$rest" in
       [' '$'\t']*) wort_ende; rest="${rest:1}" ;;
       $'\n'*)
@@ -347,10 +471,12 @@ zerlege_zeile() {
         if [ -n "$hd" ]; then
           # Here-Document-Text bis zur Zeile, die genau der Begrenzer ist.
           while :; do
+            schritt || return 1
+            lade_bis $'*\n*'
             [ -n "$rest" ] || return 1
             lauf="${rest%%$'\n'*}"
-            if [ "$lauf" = "$hd" ]; then rest="${rest#"$lauf"}"; break; fi
-            case "$rest" in *$'\n'*) rest="${rest#*$'\n'}" ;; *) return 1 ;; esac
+            if [ "$lauf" = "$hd" ]; then rest="${rest:${#lauf}}"; break; fi
+            case "$rest" in *$'\n'*) rest="${rest:$((${#lauf} + 1))}" ;; *) return 1 ;; esac
           done
           hd=""
         fi ;;
@@ -365,36 +491,41 @@ zerlege_zeile() {
           # Mitten im Wort ist # kein Kommentar (bash), unter zsh mit EXTENDED_GLOB
           # aber ein Musterzeichen (.e#nv trifft .env). Teil des Wortes; in Pfadwoertern
           # sperrt die Zeichen-Positivliste.
-          wort="$wort#"; unq="$unq#"; aq="$aq#"; rest="${rest:1}"
+          bw="$bw#"; bu="$bu#"; ba="$ba#"; rest="${rest:1}"
         else
-          rest="${rest#"${rest%%$'\n'*}"}"   # Kommentar bis Zeilenende
+          lade_bis $'*\n*'
+          lauf="${rest%%$'\n'*}"; rest="${rest:${#lauf}}"   # Kommentar bis Zeilenende
         fi ;;
       [0-9]*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
-        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}" ;;
+        wort_beginnen; bw="$bw$lauf"; bu="$bu$lauf"; ba="$ba$lauf"; rest="${rest:${#lauf}}" ;;
       '<'* | '>'*)
         if [ "$begonnen" -eq 0 ] && umleitung; then continue; fi
         return 1 ;;
       "'"*)
+        lade_bis "?*\'*"
         lauf="${rest:1}"
         case "$lauf" in *"'"*) ;; *) return 1 ;; esac
         lauf="${lauf%%\'*}"
         wort_beginnen; merk_dazu q
         case "$lauf" in $SONDER_MUSTER) merk_dazu s ;; esac
-        wort="$wort$lauf"; rest="${rest:1}"; rest="${rest#*\'}" ;;
+        bw="$bw$lauf"; rest="${rest:$((${#lauf} + 2))}" ;;
       '"'*)
         wort_beginnen; merk_dazu q
         rest="${rest:1}"
         while :; do
+          schritt || return 1
+          [ "${#bw}" -lt "$PUFFER_MAX" ] || puffer_leeren
+          lade_bis "*$DQ_HALT??*"
           lauf="${rest%%$DQ_HALT*}"
           case "$lauf" in $KLAMMER_MUSTER) merk_dazu s ;; esac
-          wort="$wort$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}"
+          bw="$bw$lauf"; ba="$ba$lauf"; rest="${rest:${#lauf}}"
           case "$rest" in
             '"'*) rest="${rest:1}"; break ;;
-            '\'*) merk_dazu s; wort="$wort${rest:1:1}"; aq="$aq\\${rest:1:1}"; rest="${rest:2}" ;;
+            '\'*) merk_dazu s; bw="$bw${rest:1:1}"; ba="$ba\\${rest:1:1}"; rest="${rest:2}" ;;
             '$('* | '${'*) return 1 ;;
-            '$'*) merk_dazu d; wort="$wort\$"; aq="$aq\$"; rest="${rest:1}" ;;
+            '$'*) merk_dazu d; bw="$bw\$"; ba="$ba\$"; rest="${rest:1}" ;;
             *) return 1 ;;   # Backtick oder kein schliessendes "
           esac
         done ;;
@@ -402,14 +533,13 @@ zerlege_zeile() {
         # Auch = ~ ^ ! : % sind hier Wortzeichen; ob ein Wort als PFAD taugt, entscheidet
         # allein pfad_zeichen_ok (Zeichen-Positivliste auf der Rohform).
         lauf="${rest%%[!A-Za-z0-9._/@+,=:%~^!-]*}"
-        wort_beginnen; wort="$wort$lauf"; unq="$unq$lauf"; aq="$aq$lauf"; rest="${rest#"$lauf"}" ;;
+        wort_beginnen; bw="$bw$lauf"; bu="$bu$lauf"; ba="$ba$lauf"; rest="${rest:${#lauf}}" ;;
       ['*?']* | '['* | ']'*)
-        wort_beginnen; merk_dazu g; wort="$wort${rest:0:1}"; unq="$unq${rest:0:1}"; aq="$aq${rest:0:1}"; rest="${rest:1}" ;;
+        wort_beginnen; merk_dazu g; bw="$bw${rest:0:1}"; bu="$bu${rest:0:1}"; ba="$ba${rest:0:1}"; rest="${rest:1}" ;;
       *) return 1 ;;
     esac
   done
   [ -z "$hd" ] || return 1
-  if [ "$begonnen" -eq 1 ]; then roh="$roh$mark"; fi
   wort_ende
   return 0
 }
@@ -452,15 +582,22 @@ gezielt_messbar() {
 # (""=x, a"b"), Nicht-ASCII, Steuerzeichen. So entfaellt die Frage, welche Expansion
 # bash oder zsh an welcher Stelle anwendet (=name, ~, extendedglob, Brace …).
 PFAD_ZEICHEN='][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/+@,*?-'
+DRUCKBAR=']'' !"#$%&()*+,./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\^_`abcdefghijklmnopqrstuvwxyz{|}~-'
 pfad_zeichen_ok() {
+  local LC_ALL=C
   local r="${rw[$1]}" innen
   case "$r" in
     "'"*"'")
       innen="${r:1:$((${#r} - 2))}"
       case "$innen" in *"'"*) return 1 ;; esac
-      # Zeilenumbruch im Pfad: $(…) unten verliert ihn am Ende, deshalb hier sperren.
-      case "$innen" in *$'\n'*) return 1 ;; esac   # Zeilenumbruch im Pfad
-      [ -z "$(printf '%s' "$innen" | LC_ALL=C tr -d ' -~')" ] ;;
+      # Nur druckbares ASCII (Leerzeichen bis ~), also auch kein Zeilenumbruch. Die Menge ist
+      # ausgeschrieben, ohne Bereich: Ein Bereich haengt von der Spracheinstellung ab. Frueher
+      # lief tr in einer Subshell je Wort (3.843 quotierte Woerter: 28 s, jetzt 4,2 s), und
+      # $(…) verlor einen Zeilenumbruch am Ende; dafuer gab es eine eigene Pruefung.
+      # LC_ALL=C (lokal, nur fuer diese Funktion): Dann ist jedes Byte ein Zeichen, und jedes
+      # Byte ab 0x80 faellt aus der Menge. In anderen Spracheinstellungen ordnete bash
+      # Mehrbytefolgen der Menge zu (ja_JP.SJIS: 'probe-\u0780.md' kam durch, Codex 22.12.).
+      case "$innen" in *[!$DRUCKBAR]*) return 1 ;; esac ;;
     '' | *[!$PFAD_ZEICHEN]*) return 1 ;;
     *) return 0 ;;
   esac
@@ -717,9 +854,34 @@ pruefe_zeile() {
 # --- Ablauf ----------------------------------------------------------------
 lesbar=0
 if zerlege_zeile "$befehl" && pruefe_zeile; then lesbar=1; fi
+if [ "$zu_viele_schritte" -eq 1 ] && { [ "$git_stage" -eq 1 ] || [ "$stagewort" -eq 1 ]; }; then
+  {
+    echo "BLOCKIERT — Befehl mit git add/commit braucht mehr als $SCHRITTE_MAX Zerlegungsschritte"
+    echo "(viele kurze Woerter, \$, \\\" oder Globzeichen) und wird nicht geprueft, sondern blockiert."
+    echo "Den Befehl aufteilen. Eine lange Commit-Nachricht gehoert in ein Here-Document:"
+    echo "git commit -F - <<'EOF' … EOF — dessen Text wird nicht Wort fuer Wort zerlegt."
+  } >&2
+  exit 2
+fi
 
 cd "$befehl_ort" || { echo "BLOCKIERT — Wechsel nach cwd gescheitert; Befehl nicht messbar." >&2; exit 2; }
 
+# Abschnittsgrenze: Jeder gemessene add/commit-Abschnitt startet eigene git-Prozesse; 454
+# Abschnitte brauchten 9,0 s (gemessen unter macOS). Mehr als ABSCHNITTE_MAX sperrt.
+ABSCHNITTE_MAX=20
+if [ "$lesbar" -eq 1 ]; then
+  n_mess=0
+  for ((k = 0; k < ${#abschn_u[@]}; k++)); do
+    case "${abschn_u[$k]}" in add | commit) n_mess=$((n_mess + 1)) ;; esac
+  done
+  if [ "$n_mess" -gt "$ABSCHNITTE_MAX" ]; then
+    {
+      echo "BLOCKIERT — Befehl mit $n_mess git add/commit-Abschnitten; geprueft werden hoechstens $ABSCHNITTE_MAX je Befehl."
+      echo "Pfade in einem git add zusammenfassen oder den Befehl aufteilen."
+    } >&2
+    exit 2
+  fi
+fi
 if [ "$lesbar" -eq 1 ]; then
   # Jeden add/commit-Abschnitt in seinem eigenen Kontext messen.
   for ((k = 0; k < ${#abschn_s[@]}; k++)); do
@@ -741,7 +903,7 @@ fi
 # erst baut oder den Kontext verlegt: sperren.
 ROH_SPERRE='GIT_|\$'"'"'|--split-string|(^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])env[[:space:]]+(-[^[:space:]]*[[:space:]]+)*-[A-Za-z]*S|[(){}`]|\$\('
 if [ "$git_stage" -eq 1 ] \
-   || { [ "$stagewort" -eq 1 ] && { [ "$expansion" -eq 1 ] || printf '%s' "$zeile" | grep -qE -- "$ROH_SPERRE"; }; }; then
+   || { [ "$stagewort" -eq 1 ] && { [ "$expansion" -eq 1 ] || passt "$ROH_SPERRE" "$zeile"; }; }; then
   positivliste_sperre
 fi
 

@@ -381,6 +381,62 @@ schützt er gar nichts mehr.
 - **Ohne `jq` blockt er.** Ohne geparste Kommandozeile prüft er nichts — und ein Guard, der auf einem
   frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner. Fail-closed ist
   hier die einzige vertretbare Richtung.
+- **Leere oder unlesbare Eingabe sperrt er.** Ohne Eingabe oder bei JSON, das sich nicht lesen
+  lässt (etwa abgeschnitten), gibt es kein Urteil, also Exit 2. Gültiges JSON ohne Befehl
+  (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.
+- **Befehlslänge.** Befehle mit `git` und `add`/`commit` oder mit einer Expansion, die länger als
+  50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den Befehl zu kürzen
+  oder aufzuteilen. Eine Commit-Nachricht gehört in ein Here-Document (`git commit -F - <<'EOF'`),
+  längerer Text in eine Datei im Repo, die getrennt mit `git add` dazukommt. `git commit -F <datei>`
+  sperrt der Guard selbst (Nachricht nur über stdin). Ein Here-Document mit rund 42.000 Bytes
+  voller `$`, `"` und Backslash läuft durch (Testfall). Befehle ohne diese Merkmale lässt er wie
+  bisher ohne Zerlegung durch, gleich welcher Länge. Alles vor der Grenze (Relevanzprüfung,
+  Entfernen von Zeilenfortsetzungen) läuft in linearer Zeit: 300.000 Bytes mit 150.000
+  Zeilenfortsetzungen sperrt er in 0,2 s.
+- **Scheitert ein Werkzeug, sperrt er.** Bis zur Relevanzentscheidung arbeiten `tr`, `awk`, `sed`,
+  `grep` und `wc`, dazu `jq` für das Arbeitsverzeichnis. Fehlt eines oder scheitert ein Aufruf
+  (bei `grep` Exit 2 und höher, Exit 1 heißt kein Treffer), sperrt er mit Exit 2 und nennt das
+  Werkzeug. Vorher war das Ergebnis dann leer, und leer hieß „nichts gefunden“: `git add .env`
+  lief ohne `awk` mit Exit 0 durch. Die eigene Musterdatei liest er ohne `tr`, auch mit
+  `--staged`: Scheiterte es dort, galten still die Vorgaben, und `kunden-*.csv` kam durch. Eine
+  Musterdatei nur aus Kommentaren und Leerzeilen führt weiter zu den Vorgaben. Auch der Status
+  von `cat`, das die Eingabe liest, zählt: Gab es nur einen gültigen Anfang ohne Befehl aus und
+  scheiterte dann, galt die Eingabe als harmlos (Exit 0).
+- **Zeichenprüfung unabhängig von der Spracheinstellung.** Ob ein Pfad nur erlaubte Zeichen
+  enthält, prüft er mit `LC_ALL=C`, nur in dieser Prüfung: Dann ist jedes Byte ein Zeichen, und
+  Bytes ab 0x80 sind nie erlaubt. Unter `ja_JP.SJIS` kam ein Nicht-ASCII-Pfad in einfachen
+  Anführungszeichen vorher durch. Die Tests prüfen `C`, eine UTF-8-Spracheinstellung und
+  `ja_JP.SJIS`; fehlt eine davon auf dem Rechner, steht der Fall als übersprungen da.
+- **Schritt- und Abschnittsgrenze.** Unter der Längengrenze kostet nicht die Länge, sondern die
+  Zahl der Zerlegungsschritte (jedes `$` oder `\"` in doppelten Anführungszeichen, jedes
+  Globzeichen und jedes kurze Wort ist einer) und die Zahl der gemessenen Abschnitte (jeder
+  startet git-Prozesse). Ein Befehl mit `git` und `add`/`commit`, der mehr als 6.000 Schritte
+  braucht (etwa `git add` mit rund 3.000 Pfaden) oder mehr als 20 add/commit-Abschnitte hat,
+  wird nicht geprüft, sondern gesperrt, mit dem Hinweis, ihn aufzuteilen.
+- **Gemessene Laufzeit.** Unter macOS mit bash 3.2 braucht der Guard knapp unter der Längen-
+  und der Schrittgrenze höchstens 1,7 s: langes Wort 0,7 s, viele Pfade 0,9 bis 1,5 s,
+  Here-Document 0,4 s, 100 und 25.000 Zeilenfortsetzungen 0,6 s, viele `$` oder `\"` in
+  doppelten Anführungszeichen 0,7 bis 0,9 s, viele Globzeichen 0,9 bis 1,4 s, viele einfach
+  quotierte Pfade 1,0 bis 1,7 s. Die Werte stammen von einem Rechner; ein anderer kann
+  langsamer sein, das Zeitlimit der Vorlagen ist 10 s.
+- **Zeitlimit und Abbruch.** Die Vorlagen setzen `"timeout": 10` (Sekunden) und
+  `"onFailure": "block"`. Ohne `onFailure` gilt bei beiden Assistenten: Scheitert der Hook
+  (Zeitlimit, Start fehlgeschlagen, anderer Exitcode als 0 oder 2), läuft der Befehl weiter.
+  - **Claude Code:** `onFailure` braucht v2.1.295 oder neuer. Die Hook-Dokumentation
+    ([hooks](https://code.claude.com/docs/en/hooks.md)) sagt dazu: „On `PreToolUse`, a
+    timed-out `command`, `http`, or `mcp_tool` hook doesn't block the tool call, except for
+    hooks [whose failure blocks the action]“ und „Requires Claude Code v2.1.295 or later.“
+    Ältere Versionen brechen nach dem Zeitlimit ab und führen den Befehl aus. Wie sie den
+    unbekannten Schlüssel behandeln, ist nicht geprüft.
+  - **Codex:** `onFailure` (`continue` oder `block`, Vorgabe `continue`) gibt es ab Codex
+    0.173.0 ([openai/codex#62831](https://github.com/openai/codex/pull/62831)). Die
+    Hook-Seite der Codex-Dokumentation nennt den Schlüssel nicht (geprüft am 21.12.2026). In
+    älteren Versionen steht er nicht in der Handler-Struktur und wird nach dem Quelltext
+    übergangen (`codex-rs/protocol/src/hooks.rs`, 0.172.0, ohne `deny_unknown_fields`); dort
+    gilt `continue`. Das ist aus dem Quelltext abgeleitet, nicht in einem Lauf belegt.
+  - Ohne `onFailure` schützt deshalb nur, dass der Guard schnell bleibt: Die Längengrenze hält
+    die Zerlegung weit unter 10 s. Die Messung mit `git` dauert in großen Arbeitsbäumen
+    länger (siehe oben); dort ist eine Version mit `onFailure` die eigentliche Sicherung.
 
 ## Expansionsinventar (Pfadwörter)
 
