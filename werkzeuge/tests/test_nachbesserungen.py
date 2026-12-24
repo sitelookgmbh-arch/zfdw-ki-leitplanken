@@ -8,6 +8,7 @@ zeigt, dass die zugehoerigen Tests auf jeden Mutanten rot werden.
 Aufruf:  python3 werkzeuge/tests/test_nachbesserungen.py
 Umgebung: NACHBESSERUNGEN_SKRIPT=<pfad> prueft eine andere Fassung des Skripts.
 """
+import csv
 import json
 import os
 import pathlib
@@ -75,6 +76,15 @@ class Repo:
             self.commit(dateien, ts, ENTWICKLUNG)
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", f"Merge #{nummer}", branch, t=t, wer=GITHUB)
+        sha = self.git("rev-parse", "HEAD")
+        self.prs.append({"number": nummer, "title": titel, "headRefName": branch,
+                         "mergeCommit": {"oid": sha}, "mergedAt": iso(t)})
+        return sha
+
+    def gitlink_pr(self, nummer, titel, ziel, t, branch="feature/z"):
+        """Squash-PR, der einen Gitlink (Submodul-Eintrag) setzt: git blame scheitert daran."""
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{ziel},sub", t=t, wer=GITHUB)
+        self.git("commit", "-q", "-m", f"{titel} (#{nummer})", t=t, wer=GITHUB)
         sha = self.git("rev-parse", "HEAD")
         self.prs.append({"number": nummer, "title": titel, "headRefName": branch,
                          "mergeCommit": {"oid": sha}, "mergedAt": iso(t)})
@@ -195,6 +205,122 @@ class Zaehlung(Basis):
         self.assertEqual(self.r.lauf().stdout, self.r.lauf().stdout)
 
 
+def lies_csv(pfad):
+    with open(pfad, encoding="utf-8", newline="") as d:
+        return list(csv.DictReader(d))
+
+
+def summen(zeilen):
+    """(titel, nenner), (branch, nenner) aus der CSV, wie die Textausgabe sie zaehlt."""
+    voll = [z for z in zeilen if z["frist_abgelaufen"] == "ja"]
+    return ((sum(z["treffer_titel"] == "ja" for z in voll), len(voll)),
+            (sum(z["treffer_titel_oder_branch"] == "ja" for z in voll), len(voll)))
+
+
+class Einzeln(Basis):
+    def gemischt(self):
+        self.r.squash_pr(1, "Neue Funktion Alpha", {"a.txt": ZEILEN}, T0, branch="feature/alpha")
+        self.r.merge_pr(2, "Zweite Funktion Beta", [({"b.txt": ZEILEN}, T0 + TAG - 60)],
+                        T0 + TAG, branch="feature/beta")
+        self.r.squash_pr(3, "fix: Zeile 3 in Alpha", {"a.txt": GEAENDERT}, T0 + 5 * TAG,
+                         branch="feature/gamma")
+        self.r.squash_pr(4, "Zeile 3 in Beta", {"b.txt": GEAENDERT}, T0 + 6 * TAG,
+                         branch="fix/delta")
+        self.r.squash_pr(5, "Spaet", {"c.txt": ZEILEN}, T0 + 90 * TAG, branch="feature/epsilon")
+        self.r.stand(T0 + 100 * TAG)
+
+    def csv_lauf(self, *extra):
+        datei = self.r.pfad.parent / "einzeln.csv"
+        out = self.r.lauf("--einzeln", str(datei), *extra)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout, lies_csv(datei), datei.read_text(encoding="utf-8")
+
+    def test_summen_gleich_textausgabe(self):
+        self.gemischt()
+        text, zeilen, _ = self.csv_lauf()
+        self.assertEqual(summen(zeilen), werte(text))
+        self.assertEqual(werte(text), ((1, 4), (2, 4)))
+        self.assertEqual([z["pr"] for z in zeilen], ["1", "2", "3", "4", "5"])
+        eins = zeilen[0]
+        self.assertEqual((eins["ausloesende_korrekturen"], eins["geaenderte_zeilen"],
+                          eins["uebernahme_utc"]), ("3", "5", iso(T0)))
+        self.assertEqual((zeilen[2]["korrektur_nach_titel"], zeilen[2]["geaenderte_zeilen"]),
+                         ("ja", "2"))
+        self.assertEqual((zeilen[3]["korrektur_nach_titel"], zeilen[3]["korrektur_nach_branch"]),
+                         ("nein", "ja"))
+
+    def test_summen_gleich_textausgabe_mit_fenster(self):
+        self.gemischt()
+        text, zeilen, _ = self.csv_lauf("--von", iso(T0 + TAG), "--bis", iso(T0 + 6 * TAG))
+        self.assertEqual(summen(zeilen), werte(text))
+        self.assertEqual(werte(text), ((0, 3), (1, 3)))
+        self.assertEqual([z["pr"] for z in zeilen], ["2", "3", "4"])
+
+    def test_textausgabe_mit_csv_unveraendert(self):
+        self.gemischt()
+        ohne = self.r.lauf()
+        mit, _, _ = self.csv_lauf()
+        self.assertEqual(ohne.stdout, mit)
+
+    def test_keine_titel_branches_personen(self):
+        self.gemischt()
+        _, _, roh = self.csv_lauf()
+        for p in self.r.prs:
+            self.assertNotIn(p["title"], roh)
+            self.assertNotIn(p["headRefName"], roh)
+        for wort in ("Alpha", "Beta", "alpha", "beta", "gamma", "delta", "epsilon", "feature",
+                     "fix/", "Autor", "autor@", GITHUB[0], GITHUB[1], ENTWICKLUNG[0],
+                     ENTWICKLUNG[1], "@"):
+            self.assertNotIn(wort, roh)
+
+    def test_zwei_laeufe_gleiche_csv(self):
+        self.gemischt()
+        self.assertEqual(self.csv_lauf()[2], self.csv_lauf()[2])
+
+
+class Fenster(Basis):
+    def test_korrektur_nach_bis_zaehlt(self):
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
+        self.r.squash_pr(2, "fix: Zeile 3", {"a.txt": GEAENDERT}, T0 + TAG + 60)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok("--bis", iso(T0 + TAG)), ((1, 1), (1, 1)))
+
+    def test_von_begrenzt_nenner(self):
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
+        self.r.squash_pr(2, "fix: Zeile 3", {"a.txt": GEAENDERT}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok("--von", iso(T0 + TAG)), ((0, 1), (0, 1)))
+
+    def test_datum_bei_bis_meint_tagesende(self):
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
+        self.r.stand(T0 + 100 * TAG)
+        tag = iso(T0)[:10]
+        self.assertEqual(self.ok("--bis", tag)[0], (0, 1))
+        self.assertEqual(self.ok("--von", tag, "--bis", tag)[0], (0, 1))
+
+
+class Streng(Basis):
+    def gitlink(self):
+        basis = self.r.git("rev-parse", "HEAD")
+        ziel = self.r.gitlink_pr(1, "Neue Funktion", basis, T0)
+        self.r.gitlink_pr(2, "fix: Submodul", ziel, T0 + 2 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+
+    def test_ohne_streng_hinweis(self):
+        self.gitlink()
+        out = self.r.lauf()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Hinweis: git blame lief fuer 1 Datei(en) nicht", out.stdout)
+
+    def test_streng_bricht_ab_ohne_csv(self):
+        self.gitlink()
+        datei = self.r.pfad.parent / "einzeln.csv"
+        out = self.r.lauf("--streng", "--einzeln", str(datei))
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("git blame schlug fehl", out.stderr)
+        self.assertFalse(datei.exists())
+
+
 class Abbrueche(Basis):
     def test_rebase_merge(self):
         self.r.squash_pr(1, "Neue Funktion", {"a.txt": ZEILEN}, T0)
@@ -234,6 +360,17 @@ MUTANTEN = {
     # Rebase-Merge wird nicht mehr erkannt.
     "rebase": ("if vor not in pr_von and", "if False and vor not in pr_von and",
                "Abbrueche.test_rebase_merge"),
+    # Fenster: die PR-Liste wird vorher gekuerzt, eine Korrektur nach --bis fehlt dann.
+    "fenster_vorher": ("    prs.sort(key=lambda p: (zeit(p[\"mergedAt\"]), p[\"number\"]))\n",
+                       "    prs = [p for p in prs if im_fenster(zeit(p[\"mergedAt\"]))]\n"
+                       "    prs.sort(key=lambda p: (zeit(p[\"mergedAt\"]), p[\"number\"]))\n",
+                       "Fenster.test_korrektur_nach_bis_zaehlt"),
+    # --streng ohne Wirkung.
+    "streng": ("if gefunden is None and a.streng:", "if gefunden is None and False:",
+               "Streng.test_streng_bricht_ab_ohne_csv"),
+    # CSV: Treffer nach Titel aus der falschen Menge.
+    "csv_titel": ("ja[n in treffer[\"titel\"]]", "ja[n in treffer[\"branch\"]]",
+                  "Einzeln.test_summen_gleich_textausgabe"),
 }
 
 

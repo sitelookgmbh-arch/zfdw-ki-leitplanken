@@ -6,6 +6,7 @@ Aufruf (Python ab 3.9, nur Standardbibliothek, dazu git und gh):
                      [--titel-woerter fix,behebe,korrigiere,repariere,revert]
                      [--titel-enthaelt revert] [--branch-praefix fix/]
                      [--limit 10000] [--prs DATEI]
+                     [--von ZEIT] [--bis ZEIT] [--einzeln DATEI] [--streng]
 
 Gezaehlt wird je Pull Request A: A gilt als nachgebessert, wenn ein spaeter gemergter
 Korrektur-PR B mit merge(A) < merge(B) <= merge(A) + Frist mindestens eine Zeile aendert oder
@@ -27,11 +28,28 @@ Abbruch statt zu kleiner Zahl (Exit 3): flacher Klon, PR-Liste moeglicherweise a
 Merge-Commit eines PR liegt auf der Hauptlinie ein Commit, der zu keinem PR gehoert und denselben
 Committer und dieselbe Commit-Zeit hat (bis 2 Sekunden Abstand). Das ist eine Heuristik.
 
+Zeitfenster (--von, --bis, UTC, je einschliesslich; JJJJ-MM-TT oder JJJJ-MM-TTTHH:MM:SSZ, ein
+Datum bei --bis meint das Ende des Tages): begrenzt nur den Nenner auf PRs, die im Fenster
+uebernommen wurden. Zuordnung und Korrekturen laufen ueber die volle PR-Liste; eine Korrektur
+nach --bis zaehlt also fuer eine Aenderung davor.
+
+--einzeln DATEI: CSV mit einer Zeile je PR auf der Hauptlinie (bei Fenster: je PR im Fenster),
+nach Nummer sortiert, ohne Titel, Branch- und Personennamen. Spalten: pr, uebernahme_utc,
+frist_abgelaufen, treffer_titel, treffer_titel_oder_branch, ausloesende_korrekturen,
+korrektur_nach_titel, korrektur_nach_branch, geaenderte_zeilen. Zaehlt man die Zeilen mit
+frist_abgelaufen = ja, ergibt sich der Nenner; darunter die mit treffer_titel bzw.
+treffer_titel_oder_branch = ja ergeben die beiden Zaehlzeilen. Geschrieben wird nur nach einer
+vollstaendigen Messung.
+
+--streng: bricht bei jedem Fehler von git blame ab (Exit 3), statt die Datei auszulassen.
+
 Ausgabe: zwei Zeilen mit Anzahl und Anteil, dazu Stand, Zeitraum und Nenner.
 Exit 0 = gezaehlt, 2 = Aufruffehler, 3 = Messung abgebrochen.
 """
 import argparse
+import csv
 import datetime as dt
+import io
 import json
 import pathlib
 import re
@@ -57,6 +75,22 @@ def git(repo, *args, pruefen=True):
 def zeit(s):
     return int(dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
                .replace(tzinfo=dt.timezone.utc).timestamp())
+
+
+def grenze(s, ende):
+    """--von/--bis als Sekunden (UTC). Ein Datum bei --bis meint das Ende des Tages."""
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            tag = dt.datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
+            return int(tag.timestamp()) + (86399 if ende else 0)
+        return zeit(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Zeit nicht lesbar: {s} (JJJJ-MM-TT oder "
+                                         "JJJJ-MM-TTTHH:MM:SSZ)")
+
+
+def iso(sekunden):
+    return dt.datetime.fromtimestamp(sekunden, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def datum(sekunden, mit_uhrzeit=False):
@@ -155,6 +189,16 @@ def blame_commits(repo, elter, datei, bereiche):
     return {z.split()[0] for z in out.stdout.splitlines() if re.match(r"^[0-9a-f]{40} \d+ \d+", z)}
 
 
+def geaenderte_zeilen(repo, sha, elter):
+    """Hinzugefuegte plus geloeschte Zeilen gegenueber dem ersten Elternteil (binaer: 0)."""
+    summe = 0
+    for z in git(repo, "diff", "--numstat", "-M", elter, sha).stdout.splitlines():
+        plus, minus = z.split("\t")[:2]
+        if plus.isdigit() and minus.isdigit():
+            summe += int(plus) + int(minus)
+    return summe
+
+
 def zaehle(a):
     repo = str(pathlib.Path(a.repo).expanduser())
     if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
@@ -169,6 +213,9 @@ def zaehle(a):
            if p.get("mergeCommit") and p["mergeCommit"]["oid"] in auf_linie]
     if not prs:
         raise Abbruch("Kein gemergter PR auf der Hauptlinie des Stands.")
+    def im_fenster(t_pr):
+        return (a.von is None or t_pr >= a.von) and (a.bis is None or t_pr <= a.bis)
+
     prs.sort(key=lambda p: (zeit(p["mergedAt"]), p["number"]))
     pr_von = {p["mergeCommit"]["oid"]: p["number"] for p in prs}
     pruefe_rebase(linie, pr_von)
@@ -179,6 +226,7 @@ def zaehle(a):
     nach_titel, nach_branch = korrektur_regeln(a)
     frist = a.frist * 86400
     treffer = {"titel": set(), "branch": set()}
+    ausloeser = defaultdict(set)
     blame_fehler = 0
     for b in prs:
         ist_titel, ist_branch = nach_titel(b), nach_branch(b)
@@ -191,6 +239,8 @@ def zaehle(a):
         quellen = set()
         for datei, bereiche in sorted(geaenderte_alte_zeilen(repo, sha_b, elter).items()):
             gefunden = blame_commits(repo, elter, datei, bereiche)
+            if gefunden is None and a.streng:
+                raise Abbruch(f"git blame schlug fehl (PR #{b['number']}, --streng).")
             if gefunden is None:
                 blame_fehler += 1
             else:
@@ -200,8 +250,23 @@ def zaehle(a):
                 if ist_titel:
                     treffer["titel"].add(n)
                 treffer["branch"].add(n)
+                ausloeser[n].add(b["number"])
 
     voll = [p["number"] for p in prs if t[p["number"]] + frist <= stand_zeit]
+    fenster = [p for p in prs if im_fenster(t[p["number"]])]
+    if a.von is not None or a.bis is not None:
+        voll = [n for n in voll if im_fenster(t[n])]
+    einzeln = None
+    if a.einzeln:
+        ja = {True: "ja", False: "nein"}
+        einzeln = []
+        for p in sorted(fenster, key=lambda p: p["number"]):
+            n, sha = p["number"], p["mergeCommit"]["oid"]
+            einzeln.append([n, iso(t[n]), ja[t[n] + frist <= stand_zeit],
+                            ja[n in treffer["titel"]], ja[n in treffer["branch"]],
+                            " ".join(str(k) for k in sorted(ausloeser[n])),
+                            ja[nach_titel(p)], ja[nach_branch(p)],
+                            geaenderte_zeilen(repo, sha, eltern[sha][0]) if eltern[sha] else 0])
     return {
         "stand": stand, "stand_zeit": stand_zeit, "frist": a.frist,
         "prs": len(prs), "von": t[prs[0]["number"]], "bis": t[prs[-1]["number"]],
@@ -209,7 +274,22 @@ def zaehle(a):
         "titel": len(treffer["titel"] & set(voll)),
         "branch": len(treffer["branch"] & set(voll)),
         "blame_fehler": blame_fehler,
+        "fenster": (a.von, a.bis, len(fenster)) if a.von is not None or a.bis is not None else None,
+        "einzeln": einzeln,
     }
+
+
+SPALTEN = ["pr", "uebernahme_utc", "frist_abgelaufen", "treffer_titel",
+           "treffer_titel_oder_branch", "ausloesende_korrekturen", "korrektur_nach_titel",
+           "korrektur_nach_branch", "geaenderte_zeilen"]
+
+
+def schreibe_einzeln(datei, zeilen):
+    puffer = io.StringIO()
+    w = csv.writer(puffer, lineterminator="\n")
+    w.writerow(SPALTEN)
+    w.writerows(zeilen)
+    pathlib.Path(datei).write_text(puffer.getvalue(), encoding="utf-8")
 
 
 def anteil(z, n):
@@ -221,6 +301,12 @@ def ausgabe(e, branch_praefix):
         f"Nachbesserungen binnen {e['frist']} Tagen",
         f"Stand: {e['stand']} ({datum(e['stand_zeit'], True)})",
         f"Gemergte PRs auf der Hauptlinie: {e['prs']} ({datum(e['von'])} bis {datum(e['bis'])})",
+    ]
+    if e["fenster"]:
+        von, bis, anzahl = e["fenster"]
+        zeilen.append(f"Zeitfenster der Uebernahme: {datum(von, True) if von is not None else 'offen'}"
+                      f" bis {datum(bis, True) if bis is not None else 'offen'} ({anzahl} PRs)")
+    zeilen += [
         f"Davon mit abgelaufener Frist (Nenner): {e['voll']}",
         f"Korrektur nach Titel: {e['titel']} von {e['voll']} ({anteil(e['titel'], e['voll'])})",
         f"Korrektur nach Titel oder Branch {branch_praefix}: {e['branch']} von {e['voll']} "
@@ -243,11 +329,22 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=10000, help="hoechstens so viele PRs holen")
     ap.add_argument("--prs", help="JSON-Datei mit den Feldern von `gh pr list --json "
                     + GH_FELDER + "` statt der Abfrage bei GitHub")
+    ap.add_argument("--von", type=lambda s: grenze(s, False),
+                    help="Uebernahme ab (UTC, einschliesslich); begrenzt nur den Nenner")
+    ap.add_argument("--bis", type=lambda s: grenze(s, True),
+                    help="Uebernahme bis (UTC, einschliesslich); begrenzt nur den Nenner")
+    ap.add_argument("--einzeln", help="CSV mit einer Zeile je PR schreiben")
+    ap.add_argument("--streng", action="store_true", help="bei jedem blame-Fehler abbrechen")
     a = ap.parse_args(argv)
     if a.frist < 1 or a.limit < 1:
         ap.error("--frist und --limit muessen positiv sein")
+    if a.von is not None and a.bis is not None and a.von > a.bis:
+        ap.error("--von liegt nach --bis")
     try:
-        print(ausgabe(zaehle(a), a.branch_praefix))
+        e = zaehle(a)
+        if a.einzeln:
+            schreibe_einzeln(a.einzeln, e["einzeln"])
+        print(ausgabe(e, a.branch_praefix))
     except Abbruch as e:
         print(f"Abbruch: {e}", file=sys.stderr)
         return 3
