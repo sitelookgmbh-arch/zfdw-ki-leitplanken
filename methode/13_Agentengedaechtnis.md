@@ -30,7 +30,7 @@ Wir haben die fünf Fragen an unser eigenes Agentengedächtnis gestellt ([Unters
 
 | Frage | Ergebnis |
 |---|---|
-| Begründung vorhanden | 117 von 207 |
+| Begründungsmarke im Text erkannt | 117 von 207 |
 | Herkunftshinweis erkannt: Datum und möglicher Verweis auf eine Quelle außerhalb des Gedächtnisses | **84 von 207** |
 | Ablauf- oder Prüfdatum im Kopf des Eintrags festgelegt | **0 von 207** |
 | Nennt einen Dateipfad, der am Tag der Zählung auf unserem Rechner nicht existierte | **15 von 71** Einträgen mit solchen Angaben |
@@ -55,7 +55,7 @@ Zur fünften Frage, der Trennung zwischen Kunden, veröffentlichen wir das Verfa
 ## Grenzen
 
 - Es ist ein einziges Gedächtnis aus einem Betrieb. Ein Vergleich fehlt, deshalb sagen die Zahlen nicht, ob sie gut oder schlecht sind.
-- Ein erkannter Herkunftshinweis macht einen Eintrag nicht richtig. Gezählt ist, ob eine Fundstelle da ist, nicht ob sie die Aussage trägt.
+- Ein erkannter Herkunftshinweis macht einen Eintrag nicht richtig. Bei Sitzungen und Notizen prüft das Skript, ob die Datei vorhanden ist, bei PRs und Commits nur die Schreibweise. Ob die Quelle die Aussage trägt, ist im Einzelfall zu prüfen.
 - Die Gründe der Löschungen stammen aus unseren eigenen Unterlagen: 42 aus einer Aufräumliste, 46 aus dem Abgleich mit dem Archiv. Eingeordnet hat sie ein KI-Assistent.
 - Ob ein gelöschter Eintrag noch nachwirkt, haben wir nicht gemessen.
 - Die Zahlen kann von außen niemand nachrechnen, weil das Gedächtnis privat ist. Prüfbar ist das [Zählskript](../untersuchungen/u10-agentengedaechtnis/messung/README.md) an einem erfundenen Testbestand.

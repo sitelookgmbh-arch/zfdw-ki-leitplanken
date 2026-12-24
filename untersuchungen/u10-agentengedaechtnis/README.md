@@ -103,7 +103,7 @@ zu Frage 4.
 
 | Größe | Zeile | Ergebnis |
 |---|---|---|
-| Begründung vorhanden | `h1.begruendung` | 117 von 207 |
+| Begründungsmarke im Text erkannt | `h1.begruendung` | 117 von 207 |
 | nennt ein Datum | `h2.datum` | 189 von 207 |
 | Anker Sitzungstranskript vorhanden | `h2.anker.sitzung` | 57 von 207 |
 | Anker Notiz in der Ablage | `h2.anker.vault` | 31 von 207 |
@@ -165,8 +165,10 @@ Einträge. Dass die Ausgabe keinen Namen enthält, belegt der Leckschutz (Exit 0
 ## Grenzen
 
 - **Ein Fall, kein Vergleich.** Ob die Zahlen gut oder schlecht sind, sagt diese Untersuchung nicht.
-- **Konstrukt Herkunft:** Ein erkannter Herkunftshinweis heißt, dass ein Anker existiert, nicht dass
-  er die Aussage trägt. Eine Hexfolge mit Ziffer zählt als Commit, auch wenn sie keiner ist, und ein
+- **Konstrukt Herkunft:** Ein erkannter Herkunftshinweis heißt, dass das Skript ein Datum und
+  mindestens einen Anker erkannt hat. Bei Sitzungen und Notizen prüft es, ob die Datei vorhanden
+  ist, bei PRs und Commits nur die Schreibweise. Ob die Quelle die Aussage trägt, ist im Einzelfall
+  zu prüfen. Eine Hexfolge mit Ziffer zählt als Commit, auch wenn sie keiner ist, und ein
   Prüfdatum im Fließtext zählt als Datum. Wer Prüfdaten in den Kopf verschiebt, kann dadurch eine
   niedrigere Quote bekommen; die Zahl taugt deshalb nicht ohne Weiteres für einen
   Vorher-nachher-Vergleich. Gesonderte Nachzählung vom 22.12.2026, nicht in `zaehlung.txt`: 6 der 84
