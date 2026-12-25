@@ -44,7 +44,9 @@ eine Heuristik (Commit ohne PR direkt davor, gleicher Committer, gleiche Zeit).
   `frist_abgelaufen = ja` ergeben den Nenner, darunter die mit `ja` in den beiden
   Treffer-Spalten die zwei Zählzeilen. Geschrieben wird nur nach einer vollständigen Messung,
   erst in eine temporäre Datei im Zielordner, dann ersetzt. Scheitert das Schreiben, bleibt eine
-  vorhandene CSV unverändert, und das Skript endet mit Exit 3 und einer Zeile Meldung.
+  vorhandene CSV unverändert, und das Skript endet mit Exit 3 und einer Zeile Meldung. Eine
+  vorhandene CSV behält ihre Zugriffsrechte, eine neue richtet sich nach der umask. Ist das Ziel
+  ein symbolischer Link, wird die Datei ersetzt, auf die er zeigt; der Link bleibt.
 - **`--streng`:** bricht bei jedem Fehler von `git blame` ab (Exit 3), statt die Datei
   auszulassen und einen Hinweis auszugeben. Ohne die Option bleibt es beim Hinweis.
 
@@ -54,11 +56,22 @@ die `argparse` erzeugt. Abkürzungen wie `--st` sind jetzt mehrdeutig (`--stand`
 
 ## Diff-Auswertung
 
-Das Skript liest den Diff in einem festen Format, gleich welche Nutzer- oder Repo-Einstellung
-gilt: Präfixe `a/` und `b/` (gegen `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`),
-kein externes Diff-Programm, keine Textkonvertierung, keine zusammengelegten Blöcke
-(`diff.interHunkContext`), Pfade ab der Wurzel, Submodule im Standardformat. `git blame` läuft
-ohne Textkonvertierung und ohne `blame.ignoreRevsFile`.
+Das Skript setzt bei jedem Diff-Aufruf diese Optionen fest, sodass die genannten Nutzer- und
+Repo-Einstellungen nicht wirken:
+
+- Präfixe `a/` und `b/` (`diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`)
+- kein externes Diff-Programm, keine Textkonvertierung
+- keine zusammengelegten Blöcke (`diff.interHunkContext`), Pfade ab der Wurzel (`diff.relative`)
+- Verfahren Myers wie Gits Vorgabe (`diff.algorithm`)
+- Umbenennungen ohne Grenze (`diff.renameLimit`). Bei sehr vielen Umbenennungen kann das dauern,
+  zählt aber nicht still anders.
+- Submodule im Standardformat und immer berücksichtigt (`diff.submodule`, `diff.ignoreSubmodules`)
+- Binärgrenze auf Gits Vorgabe von 512 MiB (`core.bigFileThreshold`), keine nutzerweiten Attribute
+  (`core.attributesFile`); `GIT_DIFF_OPTS` wird nicht weitergegeben
+
+`git blame` läuft ohne Textkonvertierung und ohne `blame.ignoreRevsFile`. Aktive Zeilen in
+`.git/info/attributes` lassen sich per Aufruf nicht abschalten: Dann bricht das Skript ab (Exit 3).
+Andere Einstellungen sind nicht festgelegt.
 
 Kopf und Inhalt trennt es über die Blocklängen der `@@`-Zeile. Eine gelöschte Zeile `-- alt`
 steht im Diff als `--- alt` und ist Inhalt, kein Dateikopf. Pfade in Anführungszeichen (Tabulator,
@@ -74,6 +87,11 @@ Seitenvorschub oder Wagenrücklauf. Was nicht in dieses Schema passt, bricht mit
 - **Korrekturen vor dem Merge fehlen.** Was im Review oder auf dem Branch korrigiert wurde,
   sieht die Zählung nicht.
 - **Reine Ergänzungen fehlen.** Fügt B nur Zeilen hinzu, gibt es nichts zu blamen.
+- **Versionierte Attribute und Git-Versionen.** Eine im Repo versionierte `.gitattributes` wirkt
+  weiter (etwa `-diff`, das eine Datei als binär behandelt). Verschiedene Git-Versionen können
+  verschieden zählen. Zum Vergleich zweier Läufe die Git-Version mit festhalten.
+- **Abbruch von außen.** Wird das Skript während des Schreibens beendet (etwa SIGTERM), kann eine
+  temporäre Datei `.einzeln-*.tmp` im Zielordner liegen bleiben. Die vorhandene CSV bleibt.
 - **Git-Meldungen gehen unverändert durch.** Bricht ein Git-Aufruf ab, nennt die Meldung den
   Fehlertext von Git, und der kann Pfade oder Namen enthalten. Das Werkzeug läuft lokal. Wer
   eine Abbruchmeldung weitergibt, liest sie vorher.
@@ -84,4 +102,4 @@ Seitenvorschub oder Wagenrücklauf. Was nicht in dieses Schema passt, bricht mit
 Tests ohne Netz: `python3 werkzeuge/tests/test_nachbesserungen.py`, mit Rot-Beweis für
 Zuordnung, Frist, Nenner, Rebase-Erkennung, Zeitfenster, `--streng`, die Treffer-Spalte der
 CSV, mehrere Auslöser, das Schreiben der CSV und die Diff-Auswertung (Dateikopf, Zeilentrennung,
-Präfixe).
+Präfixe, fehlender Zeilenumbruch am Dateiende).

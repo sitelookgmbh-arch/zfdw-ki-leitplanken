@@ -43,10 +43,14 @@ vollstaendigen Messung.
 
 --streng: bricht bei jedem Fehler von git blame ab (Exit 3), statt die Datei auszulassen.
 
-Diff in festem Format, gleich welche Einstellung gilt (Praefixe a/ b/, kein externes Diff, keine
-Textkonvertierung, keine zusammengelegten Bloecke); Kopf und Inhalt getrennt ueber die
-Blocklaengen. Was nicht in dieses Schema passt, bricht ab (Exit 3). Die CSV wird ueber eine
+Diff mit festgelegten Optionen (DIFF_FORMAT, GIT_FEST): Praefixe a/ b/, kein externes Diff, keine
+Textkonvertierung, keine zusammengelegten Bloecke, Verfahren Myers, Umbenennungen ohne Grenze,
+Submodule immer, Binaergrenze 512 MiB, keine nutzerweiten Attribute, GIT_DIFF_OPTS wirkt nicht.
+Aktive Zeilen in .git/info/attributes brechen ab (Exit 3). Im Repo versionierte .gitattributes
+wirken weiter, andere Git-Versionen koennen abweichen. Kopf und Inhalt getrennt ueber die
+Blocklaengen; was nicht in dieses Schema passt, bricht ab (Exit 3). Die CSV wird ueber eine
 temporaere Datei geschrieben; scheitert das, bleibt eine vorhandene Datei unveraendert (Exit 3).
+Eine vorhandene Datei behaelt ihre Rechte, ein symbolischer Link bleibt.
 
 Ausgabe: zwei Zeilen mit Anzahl und Anteil, dazu Stand, Zeitraum und Nenner.
 Exit 0 = gezaehlt, 2 = Aufruffehler, 3 = Messung abgebrochen.
@@ -71,10 +75,17 @@ class Abbruch(Exception):
     pass
 
 
+# Fest fuer jeden Git-Aufruf: Binaergrenze auf der Git-Vorgabe (512 MiB), keine nutzerweiten
+# Attribute (core.attributesFile). GIT_DIFF_OPTS wird nicht weitergegeben.
+GIT_FEST = ("-c", "core.quotepath=off", "-c", "core.bigFileThreshold=512m",
+            "-c", f"core.attributesFile={os.devnull}")
+
+
 def git(repo, *args, pruefen=True):
     """Bytes lesen und selbst dekodieren: kein Zeilenende-Umbau, kein Abbruch an fremder Kodierung."""
-    out = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args],
-                         capture_output=True)
+    umgebung = {k: v for k, v in os.environ.items() if k != "GIT_DIFF_OPTS"}
+    out = subprocess.run(["git", "-C", repo, *GIT_FEST, *args],
+                         capture_output=True, env=umgebung)
     out.stdout = out.stdout.decode("utf-8", "surrogateescape")
     out.stderr = out.stderr.decode("utf-8", "replace")
     if pruefen and out.returncode != 0:
@@ -182,12 +193,15 @@ def eigentuemer(repo, prs, linie):
     return von
 
 
-# Festes Diff-Format, gleich welche Nutzer- oder Repo-Einstellung gilt: Praefixe a/ und b/ (gegen
-# diff.noprefix, diff.mnemonicPrefix, diff.srcPrefix), kein externes Diff-Programm, keine
+# Fest bei jedem Diff-Aufruf, gegen diese Nutzer- und Repo-Einstellungen: Praefixe a/ und b/
+# (diff.noprefix, diff.mnemonicPrefix, diff.srcPrefix), kein externes Diff-Programm, keine
 # Textkonvertierung, keine zusammengelegten Bloecke (diff.interHunkContext), Pfade ab der Wurzel
-# (diff.relative), Submodule im Standardformat (diff.submodule).
+# (diff.relative), Submodule im Standardformat und immer beruecksichtigt (diff.submodule,
+# diff.ignoreSubmodules), Verfahren Myers wie Git vorgibt (diff.algorithm), Umbenennungen ohne
+# Grenze (diff.renameLimit; -l0 heisst unbegrenzt).
 DIFF_FORMAT = ("--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
-               "--no-relative", "--submodule=short", "--inter-hunk-context=0", "--no-color")
+               "--no-relative", "--submodule=short", "--ignore-submodules=none",
+               "--diff-algorithm=myers", "-l0", "--inter-hunk-context=0", "--no-color")
 C_FOLGE = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 BLOCK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -248,7 +262,8 @@ def geaenderte_alte_zeilen(repo, sha, elter):
                 nr, rest_alt = nr + 1, rest_alt - 1
             elif z.startswith("+") and rest_neu:
                 rest_neu -= 1
-            elif z.startswith(" ") and rest_alt and rest_neu:
+            elif (z.startswith(" ") or z == "") and rest_alt and rest_neu:
+                # Kontext; leer statt " " bei diff.suppressBlankEmpty
                 nr, rest_alt, rest_neu = nr + 1, rest_alt - 1, rest_neu - 1
             elif not z.startswith("\\"):
                 raise Abbruch("Diff nicht lesbar: Block kuerzer als angegeben.")
@@ -295,11 +310,26 @@ def geaenderte_zeilen(repo, sha, elter):
     return summe
 
 
+def pruefe_lokale_attribute(repo):
+    """.git/info/attributes laesst sich per Aufruf nicht abschalten: bei aktiven Zeilen abbrechen."""
+    pfad = pathlib.Path(repo) / git(repo, "rev-parse", "--git-path", "info/attributes").stdout.strip()
+    try:
+        inhalt = pfad.read_bytes().decode("utf-8", "surrogateescape")
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        raise Abbruch(f"Lokale Attribute nicht lesbar ({e.strerror or type(e).__name__}).")
+    if any(z.strip() and not z.lstrip().startswith("#") for z in inhalt.split("\n")):
+        raise Abbruch("Lokale Attribute in .git/info/attributes aendern die Diff-Auswertung; "
+                      "Datei leeren oder Messung in einem frischen Klon wiederholen.")
+
+
 def zaehle(a):
     repo = str(pathlib.Path(a.repo).expanduser())
     if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true":
         raise Abbruch("Flacher Klon: git blame saehe nicht die ganze Geschichte. "
                       "Vollstaendig klonen oder `git fetch --unshallow`.")
+    pruefe_lokale_attribute(repo)
     stand = git(repo, "rev-parse", "--verify", a.stand + "^{commit}").stdout.strip()
     stand_zeit = int(git(repo, "show", "--no-show-signature", "-s", "--format=%ct", stand).stdout)
     linie = hauptlinie(repo, stand)
@@ -387,13 +417,18 @@ def schreibe_einzeln(datei, reihen):
     w = csv.writer(puffer, lineterminator="\n")
     w.writerow(SPALTEN)
     w.writerows(reihen)
-    ziel = pathlib.Path(datei)
+    # Ein symbolischer Link bleibt: ersetzt wird die Datei, auf die er zeigt.
+    ziel = pathlib.Path(os.path.realpath(datei))
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix=".einzeln-", suffix=".tmp", dir=ziel.parent)
-        maske = os.umask(0)
-        os.umask(maske)
-        os.fchmod(fd, 0o666 & ~maske)
+        try:
+            rechte = ziel.stat().st_mode & 0o7777  # vorhandene Datei behaelt ihre Rechte
+        except FileNotFoundError:
+            maske = os.umask(0)
+            os.umask(maske)
+            rechte = 0o666 & ~maske
+        os.fchmod(fd, rechte)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as d:
             d.write(puffer.getvalue())
         os.replace(tmp, ziel)

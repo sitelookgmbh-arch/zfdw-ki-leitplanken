@@ -95,12 +95,13 @@ class Repo:
         """Leerer Commit als Stand, damit die Stand-Zeit fest ist."""
         self.git("commit", "-q", "--allow-empty", "-m", "stand", t=t, wer=ENTWICKLUNG)
 
-    def lauf(self, *extra, prs=None, **kw):
+    def lauf(self, *extra, prs=None, umgebung=None, **kw):
         datei = self.pfad.parent / "prs.json"
         datei.write_text(json.dumps(self.prs if prs is None else prs), encoding="utf-8")
+        env = dict(self.env(T0, ENTWICKLUNG), **(umgebung or {}))
         return subprocess.run([sys.executable, str(SKRIPT), "--repo", str(self.pfad),
                                "--prs", str(datei), *extra],
-                              capture_output=True, text=True, env=self.env(T0, ENTWICKLUNG), **kw)
+                              capture_output=True, text=True, env=env, **kw)
 
 
 def werte(out):
@@ -313,6 +314,13 @@ class Streng(Basis):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("Hinweis: git blame lief fuer 1 Datei(en) nicht", out.stdout)
 
+    def test_streng_auch_bei_ignore_submodules(self):
+        self.r.git("config", "diff.ignoreSubmodules", "all")
+        self.gitlink()
+        out = self.r.lauf("--streng")
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertIn("git blame schlug fehl", out.stderr)
+
     def test_streng_bricht_ab_ohne_csv(self):
         self.gitlink()
         datei = self.r.pfad.parent / "einzeln.csv"
@@ -420,6 +428,85 @@ class Diffformat(Basis):
         self.r.stand(T0 + 100 * TAG)
         self.assertEqual(self.ok(), ((1, 2), (1, 2)))
 
+    def test_diff_algorithm(self):
+        # PR 1 gehoert nur die vierte alte Zeile; Myers sieht sie als geloescht, histogram nicht.
+        alt = list("aacxbbaadaaa")
+        self.r.commit({"a.txt": "".join(z + "\n" for z in alt)}, T0 - 5 * TAG, ENTWICKLUNG)
+        alt[3] = "b"
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": "".join(z + "\n" for z in alt)}, T0)
+        neu = "".join(z + "\n" for z in "bbabdbdcabdc")
+        self.r.git("config", "diff.algorithm", "histogram")
+        self.r.squash_pr(2, "fix: Reihenfolge", {"a.txt": neu}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_diff_rename_limit(self):
+        # Zwei Umbenennungen mit Aenderung in Zeile 31 (nicht von PR 1). Mit renameLimit=1 kaemen
+        # sie als Loeschung und Neuanlage, und Zeile 4 von PR 1 zaehlte falsch als geaendert.
+        def datei(k, z4="", z31=""):
+            zeilen = [f"datei {k} zeile {i}\n" for i in range(1, 41)]
+            zeilen[3] = zeilen[3].replace("\n", z4 + "\n")
+            zeilen[30] = zeilen[30].replace("\n", z31 + "\n")
+            return "".join(zeilen)
+        self.r.commit({"f1.txt": datei(1), "f2.txt": datei(2)}, T0 - 5 * TAG, ENTWICKLUNG)
+        self.r.squash_pr(1, "Neue Funktion", {"f1.txt": datei(1, " neu"),
+                                              "f2.txt": datei(2, " neu")}, T0)
+        self.r.git("mv", "f1.txt", "g1.txt")
+        self.r.git("mv", "f2.txt", "g2.txt")
+        self.r.git("config", "diff.renameLimit", "1")
+        self.r.squash_pr(2, "fix: umbenennen", {"g1.txt": datei(1, " neu", " fix"),
+                                                "g2.txt": datei(2, " neu", " fix")}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        datei_csv = self.r.pfad.parent / "einzeln.csv"
+        out = self.r.lauf("--einzeln", str(datei_csv))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(werte(out.stdout), ((0, 2), (0, 2)))
+        self.assertEqual(lies_csv(datei_csv)[1]["geaenderte_zeilen"], "4")
+
+    def test_big_file_threshold(self):
+        self.r.git("config", "core.bigFileThreshold", "1")
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_nutzerweite_attribute(self):
+        attribute = self.r.pfad.parent / "attribute"
+        attribute.write_text("*.txt -diff\n", encoding="utf-8")
+        self.r.git("config", "core.attributesFile", str(attribute))
+        self.korrektur()
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_lokale_attribute_brechen_ab(self):
+        self.korrektur()
+        (self.r.pfad / ".git" / "info").mkdir(exist_ok=True)
+        (self.r.pfad / ".git" / "info" / "attributes").write_text("*.txt -diff\n",
+                                                                  encoding="utf-8")
+        out = self.r.lauf()
+        self.assertEqual(out.returncode, 3, out.stdout + out.stderr)
+        self.assertEqual(out.stderr.count("\n"), 1, out.stderr)
+        self.assertIn(".git/info/attributes", out.stderr)
+
+    def test_lokale_attribute_nur_kommentar(self):
+        self.korrektur()
+        (self.r.pfad / ".git" / "info").mkdir(exist_ok=True)
+        (self.r.pfad / ".git" / "info" / "attributes").write_text("# nur Kommentar\n\n",
+                                                                  encoding="utf-8")
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
+    def test_git_diff_opts_mit_leeren_kontextzeilen(self):
+        self.r.git("config", "diff.suppressBlankEmpty", "true")
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": "a\n\nb\n\nc\n"}, T0)
+        self.r.squash_pr(2, "fix: a und c", {"a.txt": "A\n\nb\n\nC\n"}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        out = self.r.lauf(umgebung={"GIT_DIFF_OPTS": "--unified=3"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(werte(out.stdout), ((1, 2), (1, 2)))
+
+    def test_fehlender_zeilenumbruch_im_block(self):
+        self.r.squash_pr(1, "Neue Funktion", {"a.txt": "eins\nzwei"}, T0)
+        self.r.squash_pr(2, "fix: zwei", {"a.txt": "eins\ngeaendert"}, T0 + 5 * TAG)
+        self.r.stand(T0 + 100 * TAG)
+        self.assertEqual(self.ok(), ((1, 2), (1, 2)))
+
     def test_u2028_im_inhalt(self):
         self.trennzeichen("\u2028")
 
@@ -479,6 +566,23 @@ class Schreiben(Basis):
         out = self.r.lauf("--einzeln", str(self.datei), preexec_fn=begrenze_dateigroesse)
         self.abbruch_ohne_traceback(out)
         self.assertEqual(self.datei.read_bytes(), self.ALT.encode("utf-8"))
+
+    def test_enge_rechte_bleiben(self):
+        self.datei.write_text(self.ALT, encoding="utf-8")
+        os.chmod(self.datei, 0o600)
+        out = self.r.lauf("--einzeln", str(self.datei))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.datei.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([z["pr"] for z in lies_csv(self.datei)], ["1", "2"])
+
+    def test_symbolischer_link_bleibt(self):
+        echt = self.ordner / "echt.csv"
+        echt.write_text(self.ALT, encoding="utf-8")
+        self.datei.symlink_to("echt.csv")
+        out = self.r.lauf("--einzeln", str(self.datei))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(self.datei.is_symlink())
+        self.assertEqual([z["pr"] for z in lies_csv(echt)], ["1", "2"])
 
     def test_vorhandene_csv_wird_ersetzt(self):
         self.datei.write_text(self.ALT, encoding="utf-8")
@@ -540,6 +644,12 @@ MUTANTEN = {
     "csv_traceback": ("    except OSError as e:\n        raise Abbruch(f\"CSV",
                       "    except ValueError as e:\n        raise Abbruch(f\"CSV",
                       "Schreiben.test_fehlender_zielordner"),
+    # Hinweis auf fehlenden Zeilenumbruch im Block nicht mehr angenommen.
+    "umbruch_hinweis": ("            elif not z.startswith(\"\\\\\"):\n"
+                        "                raise Abbruch(\"Diff nicht lesbar: Block",
+                        "            else:\n"
+                        "                raise Abbruch(\"Diff nicht lesbar: Block",
+                        "Diffformat.test_fehlender_zeilenumbruch_im_block"),
 }
 
 
