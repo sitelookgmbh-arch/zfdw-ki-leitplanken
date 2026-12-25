@@ -103,6 +103,10 @@ ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0)
 ersatz musterzeile_leer <<'EOF'
       zeile="${zeile//[[:space:]]/}"
 EOF
+# Fixrunde 1 zu #49, H2: Ein Begrenzer, der mit - beginnt, gilt wieder nicht als offen.
+ersatz heredoc_minus <<'EOF'
+passt "<<-?[[:blank:]]*[^[:blank:]'\"\\<-]" "$zeile" && ohne_einfache="$zeile"
+EOF
 # Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
 ersatz musterzeile_tr <<'EOF'
       zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
@@ -357,7 +361,13 @@ mutante "apply --cached uebersehen" '/^passt .*[?]apply/{next} {print}' 'apply -
 # A2: mehrzeilige Quotes, Here-Document ohne Quotes, Kommentar mit Backslash am Zeilenende.
 mutante "mehrzeilige Quotes je Zeile gestrichen" '/^  if \[ "[$]verdeckt" != 0 \]; then$/{print "  if false; then"; next} {print}' \
   'Expansion zwischen mehrzeiligen Quotes'
-mutante "Here-Document ohne Quotes uebersehen" '/^passt "<<-/{next} {print}' 'Here-Document ohne Quotes expandiert'
+mutante "Here-Document ohne Quotes uebersehen" '/^passt "<<[(]/{next} {print}' 'Here-Document ohne Quotes expandiert'
+# Fixrunde 1 zu #49: H1 (Buendel nur mit bekannten Buchstaben), H2 (Begrenzer mit -), M1
+# (Abkuerzungen nur ab --cach/--index/--3way; im Quote-Zweifel zaehlt nur $, kein Backtick).
+mutante "apply: Buendel nur mit bekannten Buchstaben" '{sub(/-\[\^\[:space:\]-\]\*3/, "-[nrvz]*3")} {print}' 'apply -q3'
+mutante "Here-Document mit Minus-Begrenzer uebersehen" "$(ersetze '^passt "<<[(]' heredoc_minus)" 'Here-Document << -EOF'
+mutante "apply: kuerzeste Abkuerzungen uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(cach|index|3way)")} {print}' 'apply --ca (kuerzeste Form)'
+mutante "Backtick im Quote-Zweifel uebersehen" '/gsub\(\/\[[$]`\]\/, "", ganz\)/{gsub(/\[[$]`\]/, "[$]")} {print}' 'nur Backticks zwischen Quotes'
 mutante "Quotes in verbundenen Zeilen gestrichen" '/^ohne_einfache=/{sub(/"[$]befehl"/, "\"$zeile\"")} {print}' \
   'Kommentar endet auf Backslash'
 # A3: Leerzeichen im Schutzmuster.

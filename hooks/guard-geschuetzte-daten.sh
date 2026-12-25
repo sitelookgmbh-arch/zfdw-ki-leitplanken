@@ -296,8 +296,11 @@ ohne_einfache=$(printf '%s' "$befehl" | sed "s/'[^']*'//g") || werkzeug_fehler s
 # dazwischen. Im Zweifel bleibt die Zeile ganz (fail-closed), kein Quoting-Parser.
 case "$zeile" in *\"* | *\\\'*) ohne_einfache="$zeile" ;; esac   # Quote-Zweifel
 # Here-Document ohne quotierten Begrenzer (<<EOF): Die Shell expandiert den Text, einfache
-# Anfuehrungszeichen darin schuetzen nicht.
-passt "<<-?[[:blank:]]*[^[:blank:]'\"\\<-]" "$zeile" && ohne_einfache="$zeile"
+# Anfuehrungszeichen darin schuetzen nicht. Quotiert ist ein Begrenzer nur, wenn er ein ', "
+# oder \ enthaelt; hier gilt er als quotiert, wenn er damit beginnt, jeder andere als offen.
+# Ein - direkt hinter << gehoert zum Operator, jedes weitere und jedes nach Leerraum zum
+# Begrenzer (<< -EOF, <<--EOF).
+passt "<<([^[:blank:]'\"\\<-]|[[:blank:]]+[^[:blank:]'\"\\]|-[[:blank:]]*[^[:blank:]'\"\\])" "$zeile" && ohne_einfache="$zeile"
 expansion=0
 case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
@@ -307,10 +310,11 @@ passt "${WG}(add|commit)${WE}" "$lose" && stagewort=1
 # Befehle, die Inhalt aus dem Arbeitsbaum oder einem Patch in den Index bringen (Inventar:
 # hooks/README.md, "Grenzen"). stage ist dasselbe wie add. Die Option --stage (git ls-files
 # --stage) zaehlt nicht. apply nur mit --cached, --index, --3way/-3; git nimmt auch eindeutige
-# Abkuerzungen an (--ca, --ind, --3).
+# Abkuerzungen an (--ca, --ind, --3). Kurzoptionen lassen sich buendeln (-q3): Jedes Buendel mit
+# einer 3 zaehlt, ohne Liste der Buchstaben davor (also auch -p3), ebenso jede Option mit {.
 passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit|update-index)${WE}" "$lose" && git_stage=1
 passt "${WG}git[^a-z0-9_](.*([^a-z0-9_-]|[^-]-))?stage${WE}" "$lose" && git_stage=1
-passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?apply[^a-z0-9_](.*[^a-z0-9_-])?(--(ca|ind|3)|-[nrvz]*3)" "$lose" && git_stage=1
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?apply[^a-z0-9_](.*[^a-z0-9_-])?(--(ca|ind|3)|-[^[:space:]-]*3|-[^[:space:]]*[{])" "$lose" && git_stage=1
 # Einfache Anfuehrungszeichen ueber mehrere Zeilen: Hinter der ersten Zeile mit ungerader Zahl
 # von ' ist nicht sicher, ob eine Zeile innen oder aussen beginnt. Wurde dort ein $ oder
 # Backtick mitgestrichen, kann es eine Expansion sein. Kein Nachzaehlen ueber Zeilen hinweg

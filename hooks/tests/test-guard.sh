@@ -277,25 +277,85 @@ echo "Weitere Befehle, die den Index fuellen:"
 # git stage ist git add. update-index und apply --cached/--index/-3 lassen sich nicht messen
 # und sperren immer. Inventar und Grenzen: hooks/README.md.
 echo "GEHEIM=1" > .env
-printf 'x\n' > p.patch
+printf 'diff --git a/neu.md b/neu.md\nnew file mode 100644\n--- /dev/null\n+++ b/neu.md\n@@ -0,0 +1 @@\n+x\n' > p.patch
 pruefe "git stage: Datei benannt"              2 "git stage .env"
 pruefe "git stage -A"                          2 "git stage -A"
 pruefe "git stage ."                           2 "git stage ."
 pruefe "git stage in Quotes zerlegt"           2 "git st\"ag\"e .env"
 pruefe "git stage harmlos, .env daneben"       0 "git stage harmlos.md"
 pruefe "update-index --add"                    2 "git update-index --add .env"
-pruefe "update-index ohne --add (verfolgt)"    2 "git update-index .env"
-pruefe "apply --cached"                        2 "git apply --cached p.patch"
-pruefe "apply --index hinter dem Patch"        2 "git apply p.patch --index"
-pruefe "apply -3"                              2 "git apply -3 p.patch"
-pruefe "apply mit abgekuerzter Option"         2 "git apply --cach p.patch"
 pruefe "Patch per Pipe an apply --cached"      2 "git diff --no-index /dev/null .env | git apply --cached"
 pruefe "apply nur im Arbeitsbaum"              0 "git apply p.patch"
-pruefe "apply --check -p3"                     0 "git apply --check -p3 p.patch"
+pruefe "apply --check -p1"                     0 "git apply --check -p1 p.patch"
+pruefe "kubectl apply -f neben git"            0 "git status; kubectl apply -f stufe3.yaml"
 pruefe "ls-files --stage vor fremdem Filter"   0 "git ls-files --stage | awk '{print \$4}'"
 pruefe "Branch namens stage"                   0 "git checkout stage"
 pruefe "stage ohne git"                        0 "npm run deploy -- stage"
 rm -f p.patch
+
+echo
+echo "Sperre mit belegter Git-Wirkung:"
+# wirkung NAME LAGE BEFEHL — Der Guard muss mit 2 sperren, UND derselbe Befehl muss den Inhalt
+# der geschuetzten Datei wirklich in den Index bringen (git ls-files --stage, Blob-Hash). Ohne
+# diese Kontrolle bliebe ein Fall gruen, dessen Befehl nie etwas bewirkt haette.
+# LAGE: patch = p.patch legt .env an, die Datei selbst fehlt; verfolgt = .env mit altem Inhalt
+# im Index, im Arbeitsbaum geaendert; neu = .env unverfolgt, daneben eine Datei namens stage.
+wirkung() {
+  local name="$1" lage="$2" befehl="$3" ort code soll vorher nachher grund=""
+  ort=$(mktemp -d "$arbeitsplatz/wirkung.XXXXXX")
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    cd "$ort" && git init -q . || exit 9
+    case "$lage" in
+      patch) printf 'diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+GEHEIM=1\n' > p.patch ;;
+      verfolgt) echo "ALT=1" > .env; git add -f .env; echo "GEHEIM=1" > .env ;;
+      neu) echo "GEHEIM=1" > .env; echo x > stage ;;
+    esac
+    soll=$(echo "GEHEIM=1" | git hash-object --stdin)
+    git ls-files --stage -- .env > vorher.txt
+    grep -q "$soll" vorher.txt && exit 8
+    [ "$lage" != verfolgt ] || [ -s vorher.txt ] || exit 7
+    jq -n --arg cwd "$PWD" --arg command "$befehl" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
+      | "$GUARD" >/dev/null 2>&1; [ $? -eq 2 ] || exit 6
+    bash -c "$befehl" >/dev/null 2>&1
+    git ls-files --stage -- .env | grep -q "$soll" || exit 5
+  ); code=$?
+  rm -rf "$ort"
+  case "$code" in
+    0) printf '  ok    %-46s (Code 2, Index belegt)\n' "$name"; ok=$((ok+1)); return ;;
+    5) grund="Befehl brachte .env nicht in den Index" ;;
+    6) grund="Guard sperrte nicht mit 2" ;;
+    7) grund=".env war vorher nicht im Index" ;;
+    8) grund="Inhalt war schon vorher im Index" ;;
+    *) grund="Aufbau gescheitert, Code $code" ;;
+  esac
+  printf '  FEHL  %-46s (%s)\n' "$name" "$grund"; fehl=$((fehl+1))
+}
+wirkung "update-index ohne --add (verfolgt)"    verfolgt "git update-index .env"
+wirkung "apply --cached"                        patch    "git apply --cached p.patch"
+wirkung "apply --index hinter dem Patch"        patch    "git apply p.patch --index"
+wirkung "apply --ca (kuerzeste Form)"           patch    "git apply --ca p.patch"
+wirkung "apply --ind (kuerzeste Form)"          patch    "git apply --ind p.patch"
+wirkung "apply -3"                              patch    "git apply -3 p.patch"
+wirkung "apply -3q"                             patch    "git apply -3q p.patch"
+wirkung "apply -q3"                             patch    "git apply -q3 p.patch"
+wirkung "apply -vq3"                            patch    "git apply -vq3 p.patch"
+wirkung "apply -Rq3 rueckwaerts"                patch    "sed -i.bak -e 's/^new file/deleted file/' -e 's/^+GEHEIM/-GEHEIM/' -e 's/^@@.*/@@ -1 +0,0 @@/' -e 's,^--- .*,--- a/.env,' -e 's,^+++ .*,+++ /dev/null,' p.patch; git apply -Rq3 p.patch"
+wirkung "apply mit Klammererweiterung"          patch    "git apply --{cached,cached} p.patch"
+wirkung "git -c vor apply -q3"                  patch    "git -c color.ui=false apply -q3 p.patch"
+wirkung "git -C . vor apply -q3"                patch    "git -C . apply -q3 p.patch"
+wirkung "command git apply -q3"                 patch    "command git apply -q3 p.patch"
+wirkung "env git apply -q3"                     patch    "env git apply -q3 p.patch"
+hd_text="'\$(x=ad; git \${x}d .env)'"
+wirkung "Here-Document <<EOF"                   neu      "cat <<EOF"$'\n'"$hd_text"$'\n'"EOF"
+wirkung "Here-Document << -EOF"                 neu      "cat << -EOF"$'\n'"$hd_text"$'\n'"-EOF"
+wirkung "Here-Document <<--EOF"                 neu      "cat <<--EOF"$'\n'"$hd_text"$'\n'"-EOF"
+wirkung "Here-Document << -"                    neu      "cat << -"$'\n'"$hd_text"$'\n'"-"
+wirkung "Here-Document <<- EOF"                 neu      "cat <<- EOF"$'\n'"$hd_text"$'\n'"EOF"
+wirkung "Here-Document <<1.x"                   neu      "cat <<1.x"$'\n'"$hd_text"$'\n'"1.x"
+wirkung "Here-Document, Begrenzer nach Umbruch" neu      "cat <<\\"$'\n'"EOF"$'\n'"$hd_text"$'\n'"EOF"
+wirkung "nur Backticks zwischen Quotes"         neu      "echo 'a"$'\n'"' \`git sta?e .env\` '"$'\n'"b'"
 
 echo
 echo "Einfache Anfuehrungszeichen ueber mehrere Zeilen:"
@@ -308,6 +368,8 @@ pruefe "Kommentar endet auf Backslash"           2 "echo a # ' \\"$'\n'"echo \$(
 pruefe "mehrzeilige Quotes ohne \$"               0 "python3 -c '"$'\n'"print(1)"$'\n'"'"
 pruefe "\$ in Quotes vor mehrzeiligen Quotes"     0 "grep 'TODO\$' harmlos.md; echo 'a"$'\n'"b'"
 pruefe "Here-Document mit Quotes, \$ in Quotes"   0 "cat <<'EOF'"$'\n'"awk '{print \$1}' harmlos.md"$'\n'"EOF"
+pruefe "Here-Document <<- mit Quotes"          0 "cat <<-'EOF'"$'\n'"awk '{print \$1}' harmlos.md"$'\n'"EOF"
+pruefe "Here-Document mit \\-Quotierung"        0 "cat << \\EOF"$'\n'"awk '{print \$1}' harmlos.md"$'\n'"EOF"
 pruefe "Commit-Text mit Apostroph und \$"         0 "git commit -F - <<'EOF'"$'\n'"it's"$'\n'"kostet '\$5'"$'\n'"EOF"
 rm -f .env
 pruefe "mehrzeiliges awk mit \$, nichts geschuetzt" 0 "awk '"$'\n'"{ print \$1 }"$'\n'"' harmlos.md"

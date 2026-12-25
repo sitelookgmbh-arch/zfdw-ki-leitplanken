@@ -266,7 +266,7 @@ schützt er gar nichts mehr.
   | `git add`, `git stage` (Synonym) | gemessen |
   | `git commit -a`, `git commit <pfad>` | gemessen |
   | `git update-index` (mit und ohne `--add`) | gesperrt, nicht messbar |
-  | `git apply --cached`, `--index`, `-3`/`--3way`, auch abgekürzt | gesperrt; ohne diese Optionen ändert `apply` nur den Arbeitsbaum und läuft durch |
+  | `git apply --cached`, `--index`, `-3`/`--3way`, auch abgekürzt (`--ca`) und gebündelt (`-q3`) | gesperrt; ohne diese Optionen ändert `apply` nur den Arbeitsbaum und läuft durch |
   | `git mv` | **nicht abgedeckt:** ändert den Pfad einer verfolgten Datei; das Ziel kann ein geschützter Name sein |
   | `git read-tree`, `git checkout <commit> -- <pfad>`, `git restore --staged`, `git reset <commit> -- <pfad>` | **nicht abgedeckt:** holen Inhalt, der schon im Repo liegt |
   | `git merge`, `pull`, `rebase`, `cherry-pick`, `revert`, `stash pop --index` | **nicht abgedeckt:** ebenso |
@@ -377,6 +377,8 @@ schützt er gar nichts mehr.
   - Subshells und Blöcke: `(git add x)`, `{ git add x; }`.
   - `git update-index` in jeder Form, auch `--refresh`, `--chmod` und `--skip-worktree`. Ausweg
     für Rechte: `chmod +x x.sh`, dann `git add x.sh`.
+  - `git apply` mit jeder Kurzoption, die eine `3` enthält, auch `-p3` und `-C3`, und mit jeder
+    Option, die eine `{` enthält: Der Guard führt keine Liste der bündelbaren Buchstaben.
   - Das Wort `stage` hinter `git` in einer nicht einfachen Zeile (`git checkout stage && npm test`).
     `git checkout stage` allein und `git ls-files --stage` laufen durch.
   - Text, der `git` und `add`/`commit` nur **nennt**: `echo 'bitte git add'`,
@@ -408,8 +410,9 @@ schützt er gar nichts mehr.
   Backtick in einfachen Anführungszeichen zählt nicht als Expansion (`grep 'TODO$'`), es sei
   denn, die Zeile enthält `"` oder `\'`. Dort kann ein `'` selbst wörtlich sein
   (`echo "'"`), und ohne Parser ist nicht sicher, wo einfache Anführungszeichen beginnen;
-  dann zählt jedes `$`. Ebenso bei einem Here-Document ohne quotierten Begrenzer (`<<EOF`): Dort
-  expandiert die Shell auch in einfachen Anführungszeichen.
+  dann zählt jedes `$`. Ebenso bei einem Here-Document ohne quotierten Begrenzer: Dort expandiert
+  die Shell auch in einfachen Anführungszeichen. Als quotiert gilt nur ein Begrenzer, der mit `'`,
+  `"` oder `\` beginnt; jeder andere zählt als offen (`<<EOF`, `<<-EOF`, `<< -EOF`, `<<--EOF`, `<<1.x`).
 - **Einfache Anführungszeichen über mehrere Zeilen.** Hinter der ersten Zeile mit einer ungeraden
   Zahl von `'` ist nicht sicher, was innerhalb und was außerhalb steht. Steht dahinter ein `$` oder
   Backtick zwischen zwei `'` und ist sonst keine Expansion sichtbar, sperrt er mit Exit 2 („nicht
@@ -424,7 +427,10 @@ schützt er gar nichts mehr.
   - Ein Unterbefehl, der erst durch eine Expansion entsteht, ohne dass `add`/`commit` in der
     Zeile steht (`git $(printf 'a%sd' d) .env`): breit gemessen, aber nur im Repo aus `cwd` und
     ohne ignorierte Dateien. Käme so ein `-f` zustande, bliebe eine ignorierte `.env` unbemerkt.
-  - Optionen von `git apply`, die erst eine Klammererweiterung ergibt (`--{cached,cached}`).
+  - Optionen von `git apply`, die erst eine Variable ergibt (`x=--cached; git apply $x p.patch`):
+    breit gemessen wie jede Expansion. Der Patch selbst wird nicht gelesen.
+  - Ein Unterbefehl, der erst durch einen Glob entsteht (`git sta?e .env` neben einer Datei namens
+    `stage`): nicht erkannt.
   - Skripte, `make`, `source`/`.`, Shell-Funktionen und -Aliase, die selbst `git` aufrufen.
   - Globale zsh-Aliase (`alias -g X=.env`): Sie ersetzen jedes unquotierte Wort, auch ein
     Pfadwort, das die Zeichen-Positivliste passiert. Der Guard kennt die Aliase der Sitzung
