@@ -273,6 +273,57 @@ rm -f .env
 pruefe "\" und '\$' gemischt, nichts geschuetzt"   0 "grep -c \"x\" 'TODO\$' harmlos.md"
 
 echo
+echo "Weitere Befehle, die den Index fuellen:"
+# git stage ist git add. update-index und apply --cached/--index/-3 lassen sich nicht messen
+# und sperren immer. Inventar und Grenzen: hooks/README.md.
+echo "GEHEIM=1" > .env
+printf 'x\n' > p.patch
+pruefe "git stage: Datei benannt"              2 "git stage .env"
+pruefe "git stage -A"                          2 "git stage -A"
+pruefe "git stage ."                           2 "git stage ."
+pruefe "git stage in Quotes zerlegt"           2 "git st\"ag\"e .env"
+pruefe "git stage harmlos, .env daneben"       0 "git stage harmlos.md"
+pruefe "update-index --add"                    2 "git update-index --add .env"
+pruefe "update-index ohne --add (verfolgt)"    2 "git update-index .env"
+pruefe "apply --cached"                        2 "git apply --cached p.patch"
+pruefe "apply --index hinter dem Patch"        2 "git apply p.patch --index"
+pruefe "apply -3"                              2 "git apply -3 p.patch"
+pruefe "apply mit abgekuerzter Option"         2 "git apply --cach p.patch"
+pruefe "Patch per Pipe an apply --cached"      2 "git diff --no-index /dev/null .env | git apply --cached"
+pruefe "apply nur im Arbeitsbaum"              0 "git apply p.patch"
+pruefe "apply --check -p3"                     0 "git apply --check -p3 p.patch"
+pruefe "ls-files --stage vor fremdem Filter"   0 "git ls-files --stage | awk '{print \$4}'"
+pruefe "Branch namens stage"                   0 "git checkout stage"
+pruefe "stage ohne git"                        0 "npm run deploy -- stage"
+rm -f p.patch
+
+echo
+echo "Einfache Anfuehrungszeichen ueber mehrere Zeilen:"
+# sed streicht je Zeile; beginnt eine Zeile innerhalb von '…', verdeckte das Streichen die
+# Expansion zwischen zwei Paaren. .env liegt noch da.
+pruefe "Expansion zwischen mehrzeiligen Quotes"  2 "echo 'a"$'\n'"' \$(x=ad; git \${x}d .env) '"$'\n'"b'"
+pruefe "Backticks zwischen mehrzeiligen Quotes"  2 "echo 'a"$'\n'"' \`x=ad; git \${x}d .env\` '"$'\n'"b'"
+pruefe "Here-Document ohne Quotes expandiert"    2 "cat <<EOF"$'\n'"'\$(x=ad; git \${x}d .env)'"$'\n'"EOF"
+pruefe "Kommentar endet auf Backslash"           2 "echo a # ' \\"$'\n'"echo \$(x=ad; git \${x}d .env) # '"
+pruefe "mehrzeilige Quotes ohne \$"               0 "python3 -c '"$'\n'"print(1)"$'\n'"'"
+pruefe "\$ in Quotes vor mehrzeiligen Quotes"     0 "grep 'TODO\$' harmlos.md; echo 'a"$'\n'"b'"
+pruefe "Here-Document mit Quotes, \$ in Quotes"   0 "cat <<'EOF'"$'\n'"awk '{print \$1}' harmlos.md"$'\n'"EOF"
+pruefe "Commit-Text mit Apostroph und \$"         0 "git commit -F - <<'EOF'"$'\n'"it's"$'\n'"kostet '\$5'"$'\n'"EOF"
+rm -f .env
+pruefe "mehrzeiliges awk mit \$, nichts geschuetzt" 0 "awk '"$'\n'"{ print \$1 }"$'\n'"' harmlos.md"
+pruefe "\$ in mehrzeiligen Quotes und danach"     0 "awk '"$'\n'"{ print \$1 }"$'\n'"' harmlos.md; grep 'x\$' harmlos.md"
+
+echo
+echo "Schutzmuster mit Leerzeichen:"
+mkdir -p .claude "kunden daten" && echo "a,b" > "kunden daten/a.csv"
+printf '  kunden daten/*  \t# Kommentar\r\n' > .claude/geschuetzte-pfade
+pruefe "Muster mit Leerzeichen, Bulk-Add"      2 "git add -A"
+pruefe "Muster mit Leerzeichen, benannt"       2 "git add 'kunden daten/a.csv'"
+printf ' \t*.csv \r\n \t \n' > .claude/geschuetzte-pfade
+pruefe "Leerraum am Rand und CR entfallen"     2 "git add -A"
+rm -rf .claude/geschuetzte-pfade "kunden daten"
+
+echo
 echo "Pfad mit Zeilenumbruch:"
 # In \$(…) geht ein Zeilenumbruch am Ende verloren; gemessen wuerde sub statt sub<LF>.
 mkdir -p sub "sub"$'\n' && echo "GEHEIM=1" > "sub"$'\n'/.env

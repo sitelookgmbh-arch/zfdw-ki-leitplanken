@@ -112,6 +112,8 @@ probe 'Dynamischer Kontext nach namespace-Wert' 2 "$platz/start" 'git --namespac
 probe 'Kontextwort nach Unterbefehl ("$m" sperrt)' 2 "$platz/start" 'git commit -m "$m" -- -C'
 probe 'Kontextwort nach Unterbefehl mit globaler Option' 2 "$platz/start" 'git --no-pager commit -m "$m" -- -C'
 probe 'Zielmuster gilt' 2 "$platz/start" "git -C '$platz/ziel' add ziel.dat"
+probe 'stage im Zielrepo' 2 "$platz/start" "git -C '$platz/ziel' stage ziel.dat"
+probe 'stage im Zielrepo harmlos' 0 "$platz/start" "git -C '$platz/ziel' stage start.dat"
 probe 'Startmuster gilt nicht' 0 "$platz/start" "git -C '$platz/ziel' add start.dat"
 probe 'mehrere relative -C' 2 "$platz/start" 'git -C ../ziel -C sub -C .. add .env'
 probe 'absolutes -C nach relativem' 2 "$platz/start" "git -C ../ziel/sub -C '$platz/ziel' add .env"
@@ -620,8 +622,10 @@ case "$grund" in
   *) echo "FEHL N-M1 .env in HEAD nicht erkannt: $grund"; fehl=$((fehl+1)) ;;
 esac
 # N-M3 --staged: Exit 0 nur bei eindeutig "kein Repo"; ein kaputter gitdir-Verweis sperrt.
+# Suchgrenze ist der Testordner: Liegt TMPDIR auf einem eigenen Dateisystem, meldet git sonst
+# "(or any parent up to mount point …)" statt der Fassung, die der Guard erkennt.
 R0="$platz/kein-repo"; mkdir -p "$R0" || fixture_fehl 'kein-repo'
-(cd "$R0" && iso "$GUARD" --staged >/dev/null 2>"$platz/meldung"); code=$?
+(cd "$R0" && GIT_CEILING_DIRECTORIES="$platz" iso "$GUARD" --staged >/dev/null 2>"$platz/meldung"); code=$?
 [ "$code" -eq 0 ] && echo "ok N-M3 kein Repo (--staged): Exit 0" \
   || { echo "FEHL N-M3 kein Repo (--staged): Exit $code, erwartet 0"; fehl=$((fehl+1)); }
 R1="$platz/gitdir-kaputt"; mkdir -p "$R1" && printf 'gitdir: %s\n' "$platz/gibt-es-nicht" > "$R1/.git" \

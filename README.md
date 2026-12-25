@@ -98,17 +98,25 @@ Nicht alles auf einmal. Die Reihenfolge, die sich bewährt hat:
 Teil, dessen Fehlen echten Schaden anrichten kann:
 
 ```bash
-mkdir -p .claude/hooks
-cp hooks/guard-geschuetzte-daten.sh hooks/stop-git-status.sh .claude/hooks/
-chmod +x .claude/hooks/*.sh
-cp hooks/settings.json.vorlage .claude/settings.json
-cp hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade
-cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
-cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
-cp hooks/gitleaks.toml.vorlage .gitleaks.toml   # Scanner-Konfiguration für Schicht 2 und 3
-brew install gitleaks                            # ohne Scanner blockiert der pre-commit
+neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu hooks/guard-geschuetzte-daten.sh .claude/hooks/guard-geschuetzte-daten.sh 755
+neu hooks/stop-git-status.sh .claude/hooks/stop-git-status.sh 755
+neu hooks/settings.json.vorlage .claude/settings.json 644
+neu hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade 644
+neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
+neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
+neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644   # Scanner-Konfiguration für Schicht 2 und 3
+brew install gitleaks                                # ohne Scanner blockiert der pre-commit
 hooks/tests/test-guard.sh
 ```
+
+**Leeres Projekt:** Es erscheint keine Zeile „VORHANDEN“, der Einbau ist damit vollständig.
+**Bestehendes Projekt:** Jede Zeile „VORHANDEN“ nennt eine Datei, die unverändert geblieben ist. Der
+Schutz fehlt dort, bis du sie zusammenführst. Wie das je Datei geht, steht in
+[hooks/README.md — Bestehendes Projekt](hooks/README.md#bestehendes-projekt-zusammenführen).
 
 Beide gehören zusammen. Der Werkzeug-Guard prüft den **Befehl** des Assistenten: Er blockt
 `git add` und `git commit` mit Pfaden oder `-a`, wenn sie eine geschützte Datei neu stagen würden.
@@ -181,11 +189,17 @@ und schreibt. Werkzeugabhängig sind nur die Stellen, an denen sich das Werkzeug
 **Codex:**
 
 ```bash
-mkdir -p .codex/hooks
-cp hooks/guard-geschuetzte-daten.sh .codex/hooks/ && chmod +x .codex/hooks/*.sh
-cp hooks/codex-hooks.json.vorlage .codex/hooks.json
-cp hooks/geschuetzte-pfade.vorlage .codex/geschuetzte-pfade
+neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu hooks/guard-geschuetzte-daten.sh .codex/hooks/guard-geschuetzte-daten.sh 755
+neu hooks/codex-hooks.json.vorlage .codex/hooks.json 644
+neu hooks/geschuetzte-pfade.vorlage .codex/geschuetzte-pfade 644
 ```
+
+Meldet `neu` eine Datei als „VORHANDEN“, dort
+[zusammenführen](hooks/README.md#bestehendes-projekt-zusammenführen).
 
 Die Vorlage ruft den Guard über `git rev-parse --show-toplevel` auf, nicht über einen relativen
 Pfad: Codex startet Hooks im Arbeitsverzeichnis der Sitzung, und ein Hook, der nicht gefunden wird,
@@ -199,14 +213,20 @@ ist (laut Codex-Doku); sonst ist der Guard dort schlicht nicht aktiv.
 Merges, die Git ohne Konflikt selbst abschließt:
 
 ```bash
-mkdir -p .githooks
-cp hooks/guard-geschuetzte-daten.sh .githooks/ && chmod +x .githooks/guard-geschuetzte-daten.sh
-cp hooks/geschuetzte-pfade.vorlage .geschuetzte-pfade
-cp hooks/gitleaks.toml.vorlage .gitleaks.toml
-cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
-cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
+neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu hooks/guard-geschuetzte-daten.sh .githooks/guard-geschuetzte-daten.sh 755
+neu hooks/geschuetzte-pfade.vorlage .geschuetzte-pfade 644
+neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644
+neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
+neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
 brew install gitleaks   # ohne Scanner blockiert der pre-commit
 ```
+
+Auch hier gilt: Was als „VORHANDEN“ gemeldet wird,
+[zusammenführen](hooks/README.md#bestehendes-projekt-zusammenführen).
 
 Der pre-commit-Hook prüft den Index statt eines Befehls (`guard-geschuetzte-daten.sh --staged`)
 und greift damit unabhängig davon, wer `git commit` aufruft. Cherry-Pick und Rebase ohne Konflikt

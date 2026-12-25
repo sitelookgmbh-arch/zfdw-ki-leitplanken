@@ -10,22 +10,23 @@
 # stagen wuerde. Gemessen, nicht geschaetzt.
 #
 # Positivliste (fail-closed): Gemessen wird nur die einfache Form
-#   git [-C <pfad>] add|commit …
-# ohne Vorsatz, ohne Quoting im Programmwort; $, Backtick, Backslash und ! nur in
+#   git [-C <pfad>] add|stage|commit …
+# (git stage ist dasselbe wie git add) ohne Vorsatz, ohne Quoting im Programmwort; $, Backtick, Backslash und ! nur in
 # einfachen Anfuehrungszeichen, in JEDEM Wort, auch in der Commit-Nachricht. Fuer eine
 # mehrzeilige Nachricht ist git commit -F - <<'WORT' … WORT der empfohlene Weg: Der Text
 # erreicht git ueber stdin und wird nie zu Argumenten (ganz in einfachen Anfuehrungszeichen
 # geht sie auch: -m 'Titel<LF>Text'). Eine Zeile mit add/commit besteht nur aus
 # solchen Abschnitten, verbunden mit &&, ; oder Zeilenumbruch — kein anderer
 # Befehl davor oder danach, kein &, | oder ||. Jede andere Zeile, die git und
-# add/commit nennt, sperrt mit Hinweis auf die einfache Form. Der Nutzer dieses Hooks ist
+# add/commit nennt, sperrt mit Hinweis auf die einfache Form, ebenso git update-index und
+# git apply mit --cached/--index/-3 (fuellen den Index, nicht messbar). Der Nutzer dieses Hooks ist
 # ein Assistent; er kann umformulieren. Jede Erweiterung eines Shell-Parsers
 # oeffnet dagegen neue Luecken.
 #
-# Einbindung (.claude/settings.json, wie hooks/settings.json.vorlage; $CLAUDE_PROJECT_DIR ist
-# die Projektwurzel, so wird der Hook auch aus einem Unterverzeichnis gefunden):
-#   "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command",
-#     "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-geschuetzte-daten.sh" } ] } ] }
+# Einbindung (.claude/settings.json): den Eintrag unter PreToolUse aus
+# hooks/settings.json.vorlage uebernehmen, mit "timeout" und "onFailure": "block". Ohne
+# onFailure laeuft der Befehl weiter, wenn der Hook nicht startet oder das Zeitlimit reisst
+# (hooks/README.md, "Zeitlimit und Abbruch"). Hier steht bewusst kein zweites Beispiel.
 #
 # Codex liefert dasselbe Eingabeformat (tool_input.command, Exit 2 blockt):
 #   .codex/hooks.json — siehe hooks/codex-hooks.json.vorlage
@@ -37,7 +38,8 @@
 #
 # Schutzmuster: eine Zeile je glob-Muster, gesucht in dieser Reihenfolge:
 # .claude/geschuetzte-pfade, .codex/geschuetzte-pfade, .geschuetzte-pfade
-# (Kommentare mit #). Fehlt jede davon, gelten die Vorgaben unten.
+# (Kommentare mit #). Leerraum am Anfang und Ende einer Zeile entfaellt, Leerzeichen im
+# Muster zaehlen (kunden daten/*). Fehlt jede davon, gelten die Vorgaben unten.
 #
 # Rueckgabe: 0 = durchlassen, 2 = blocken (Begruendung nach stderr).
 
@@ -86,7 +88,10 @@ pruefe_kandidaten() {
       # Ohne tr: Scheiterte es, waeren alle Zeilen leer, und der Guard fiele still auf die
       # Vorgaben zurueck (eigene Muster wie kunden-*.csv galten nicht mehr). Die Zeilen sind
       # kurz, der Musterersatz ist hier schnell.
-      zeile="${zeile//[[:space:]]/}"
+      # Nur Leerraum am Anfang und am Ende (auch CR): Leerzeichen im Muster gehoeren dazu,
+      # sonst schuetzt "kunden daten/*" den Ordner nicht.
+      zeile="${zeile#"${zeile%%[![:space:]]*}"}"
+      zeile="${zeile%"${zeile##*[![:space:]]}"}"
       [ -n "$zeile" ] && muster+=("$zeile")
     done <<< "$inhalt"
   fi
@@ -281,19 +286,52 @@ zeile=$(printf '%sx' "$befehl" | LC_ALL=C awk '{
   printf "%s", (fort ? substr($0, 1, length($0) - 1) : $0) }' && printf x) || werkzeug_fehler awk
 zeile="${zeile%x}"; zeile="${zeile%x}"
 lose=$(printf '%s' "$zeile" | tr -d "\"'\\\\" | tr '\n\t' '  ' | tr 'A-Z' 'a-z') || werkzeug_fehler tr
-# Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht.
-ohne_einfache=$(printf '%s' "$zeile" | sed "s/'[^']*'//g") || werkzeug_fehler sed
+# Ein $ oder Backtick in einfachen Anfuehrungszeichen ist woertlich und zaehlt nicht. sed
+# streicht je Zeile, deshalb auf dem Befehl, wie er dasteht: In einem Kommentar setzt \ am
+# Zeilenende die Zeile nicht fort, in der verbundenen Fassung verdeckte ein ' von dort das $
+# der naechsten Zeile.
+ohne_einfache=$(printf '%s' "$befehl" | sed "s/'[^']*'//g") || werkzeug_fehler sed
 # Das gilt nur, wenn die Zeile weder " noch \' enthaelt: Dort kann ein ' selbst woertlich
 # sein ("'" oder \'), und das Streichen bis zum naechsten ' verdeckte eine Expansion
 # dazwischen. Im Zweifel bleibt die Zeile ganz (fail-closed), kein Quoting-Parser.
 case "$zeile" in *\"* | *\\\'*) ohne_einfache="$zeile" ;; esac   # Quote-Zweifel
+# Here-Document ohne quotierten Begrenzer (<<EOF): Die Shell expandiert den Text, einfache
+# Anfuehrungszeichen darin schuetzen nicht.
+passt "<<-?[[:blank:]]*[^[:blank:]'\"\\<-]" "$zeile" && ohne_einfache="$zeile"
 expansion=0
 case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
+WE='([^a-z0-9_]|$)'
 stagewort=0; git_stage=0
-passt "${WG}(add|commit)([^a-z0-9_]|$)" "$lose" && stagewort=1
-passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit)([^a-z0-9_]|$)" "$lose" && git_stage=1
-# Weder git mit add/commit noch eine Expansion: nichts zu pruefen.
+passt "${WG}(add|commit)${WE}" "$lose" && stagewort=1
+# Befehle, die Inhalt aus dem Arbeitsbaum oder einem Patch in den Index bringen (Inventar:
+# hooks/README.md, "Grenzen"). stage ist dasselbe wie add. Die Option --stage (git ls-files
+# --stage) zaehlt nicht. apply nur mit --cached, --index, --3way/-3; git nimmt auch eindeutige
+# Abkuerzungen an (--ca, --ind, --3).
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit|update-index)${WE}" "$lose" && git_stage=1
+passt "${WG}git[^a-z0-9_](.*([^a-z0-9_-]|[^-]-))?stage${WE}" "$lose" && git_stage=1
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?apply[^a-z0-9_](.*[^a-z0-9_-])?(--(ca|ind|3)|-[nrvz]*3)" "$lose" && git_stage=1
+# Einfache Anfuehrungszeichen ueber mehrere Zeilen: Hinter der ersten Zeile mit ungerader Zahl
+# von ' ist nicht sicher, ob eine Zeile innen oder aussen beginnt. Wurde dort ein $ oder
+# Backtick mitgestrichen, kann es eine Expansion sein. Kein Nachzaehlen ueber Zeilen hinweg
+# (Kommentare und Here-Documents enthalten einzelne '), sondern Sperre. Nennt die Zeile git
+# und add/commit oder zaehlt schon eine Expansion, entscheiden Positivliste und Messung.
+if [ "$git_stage" -eq 0 ] && [ "$expansion" -eq 0 ]; then
+  verdeckt=$(printf '%s\n' "$befehl" | LC_ALL=C awk '{
+    if (unsicher) {
+      rest = $0; gsub(/\047[^\047]*\047/, "", rest); ganz = $0
+      if (gsub(/[$`]/, "", ganz) > gsub(/[$`]/, "", rest)) fund = 1
+    }
+    if (gsub(/\047/, "") % 2) unsicher = 1 } END { print fund + 0 }') || werkzeug_fehler awk
+  if [ "$verdeckt" != 0 ]; then
+    {
+      echo "BLOCKIERT — einfache Anfuehrungszeichen ueber mehrere Zeilen mit \$ oder Backtick: nicht sicher zerlegbar."
+      echo "Den Befehl in einzelne Aufrufe aufteilen oder den mehrzeiligen Text in eine Datei auslagern."
+    } >&2
+    exit 2
+  fi
+fi
+# Weder git mit einem Befehl fuer den Index noch eine Expansion: nichts zu pruefen.
 [ "$git_stage" -eq 1 ] || [ "$expansion" -eq 1 ] || exit 0
 
 # --- Laengengrenze vor dem Zerlegen ------------------------------------------
@@ -332,7 +370,9 @@ kontext_fehler() {
 positivliste_sperre() {
   {
     echo "BLOCKIERT — Befehl mit git add/commit ist kein einfacher git-Befehl."
-    echo "Gemessen wird nur: git [-C <pfad>] add|commit … — ohne Vorsatz (VAR=…, env,"
+    echo "Nicht messbar und deshalb gesperrt: git update-index, git apply mit --cached, --index"
+    echo "oder -3. Stattdessen git apply ohne diese Optionen, dann git add <pfad>."
+    echo "Gemessen wird nur: git [-C <pfad>] add|stage|commit … — ohne Vorsatz (VAR=…, env,"
     echo "command, cd …), ohne Quoting im Programmnamen. In einer Zeile mit add/commit steht"
     echo "kein anderer Befehl (auch kein git status/log, kein Filter) und kein &, | oder ||."
     echo "\$, Backtick, Backslash und ! nur in einfachen Anfuehrungszeichen, in jedem Wort,"
@@ -807,6 +847,7 @@ abschnitt_lesen() {
   if [ "$j" -ge "$n" ]; then a_unter=git; [ "$heredoc" -eq 0 ]; return; fi
   [ "${f[$j]}" = w ] || return 1
   a_unter="${w[$j]}"
+  [ "$a_unter" = stage ] && a_unter=add   # git-stage(1): Synonym fuer git add
   case "$a_unter" in
     add) [ "$heredoc" -eq 0 ] || return 1; lies_add $((j + 1)) ;;
     commit) lies_commit $((j + 1)) ;;

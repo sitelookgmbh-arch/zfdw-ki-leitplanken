@@ -99,6 +99,10 @@ export ERSATZ_DIR="$werkstatt"
 ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
 ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
 
+# Aussensicht 25.12.2026, A3: Alle Leerzeichen im Schutzmuster entfallen wieder.
+ersatz musterzeile_leer <<'EOF'
+      zeile="${zeile//[[:space:]]/}"
+EOF
 # Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
 ersatz musterzeile_tr <<'EOF'
       zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
@@ -343,8 +347,22 @@ else
   printf '  skip  %-44s ja_JP.SJIS fehlt auf diesem Rechner\n' "Zeichenpruefung ohne LC_ALL=C"
 fi
 # Nachtrag zu #45: Scheitert tr beim Lesen der Musterdatei, gelten still die Vorgaben.
-mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile[^"]*space[^"]*[}]"$' musterzeile_tr)" \
+mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_tr)" \
   'tr scheitert, eigenes Muster, --staged'
+# Aussensicht 25.12.2026, A1: stage, update-index und apply --cached wieder uebersehen.
+mutante "git stage uebersehen" '/^passt .*stage[$][{]WE[}]" "[$]lose"/{next} {print}' 'git stage: Datei benannt'
+mutante "git stage nicht gemessen" '/a_unter=add   # git-stage/{next} {print}' 'git stage harmlos, .env daneben'
+mutante "update-index uebersehen" '{sub(/commit[|]update-index[)]/, "commit)")} {print}' 'update-index ohne --add (verfolgt)'
+mutante "apply --cached uebersehen" '/^passt .*[?]apply/{next} {print}' 'apply --cached'
+# A2: mehrzeilige Quotes, Here-Document ohne Quotes, Kommentar mit Backslash am Zeilenende.
+mutante "mehrzeilige Quotes je Zeile gestrichen" '/^  if \[ "[$]verdeckt" != 0 \]; then$/{print "  if false; then"; next} {print}' \
+  'Expansion zwischen mehrzeiligen Quotes'
+mutante "Here-Document ohne Quotes uebersehen" '/^passt "<<-/{next} {print}' 'Here-Document ohne Quotes expandiert'
+mutante "Quotes in verbundenen Zeilen gestrichen" '/^ohne_einfache=/{sub(/"[$]befehl"/, "\"$zeile\"")} {print}' \
+  'Kommentar endet auf Backslash'
+# A3: Leerzeichen im Schutzmuster.
+mutante "Leerzeichen im Muster entfernt" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_leer)" \
+  'Muster mit Leerzeichen, Bulk-Add'
 # Fixrunde 3 zu #45: Scheitert cat nach einem gueltigen Anfang, galt die Eingabe als ohne Befehl.
 mutante "cat-Fehler ignoriert" '/^eingabe=\$\(cat\) \|\| werkzeug_fehler cat$/{print "eingabe=$(cat)"; next} {print}' \
   'cat scheitert nach der ersten Zeile'
