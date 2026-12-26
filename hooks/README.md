@@ -18,7 +18,7 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `ci-secret-scan.yml.vorlage` | GitHub Actions | Schicht 3: Secret-Scan der neuen Commits als Check `secret-scan`, gitleaks-Binary per SHA-256 gepinnt; die Schritte rufen `ci-secret-scan.sh` auf |
 | `ci-secret-scan.sh` | — | Logik der Schicht 3, lokal testbar: Prüfsumme, Kanarienprobe, Selbsttest (Token und `.env` getrennt nach Datei und Regel-ID), Scan mit Merge-Diffs, Revisionsprüfung und Zählprüfung |
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
-| `tests/test-guard.sh` | — | 156 Fälle plus 246 Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
+| `tests/test-guard.sh` | — | 309 Fälle (unter Linux 308) plus Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
 | `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
 | `tests/rot-beweis.sh` | — | Rot-Beweis: absichtlich kaputte Guards (Anzahl gibt das Skript am Ende aus), die Suite muss jeden bemerken |
 | `tests/test-werkzeuge.sh` | — | Schichten 2 und 3: pre-commit echt (fail-closed, Ausweg, Guard zuerst, erfundener Schlüssel, leere/fehlende Konfiguration, Standardregeln aus), automatischer Merge mit und ohne pre-merge-commit, Abgleich der Pfadregeln gegen die Glob-Logik des Guards, `ci-secret-scan.sh` ausgeführt gegen Fixture-Repos (fehlende Basis/Kopf, Token nur im Merge-Ergebnis, Zählprüfung), Abbruch im flachen Klon; ohne gitleaks sichtbar „uebersprungen“ |
@@ -290,7 +290,12 @@ schützt er gar nichts mehr.
     Here-Document mit Begrenzer in einfachen Anführungszeichen (`<<'EOF'`).
   - **Davor:** Zeilenanfang oder `;`, `&&`, `||`, `|`, `(`, dann höchstens `if`, `then`, `do`, `!`,
     `command`, `env` und Ähnliches, vor `apply` nur `-C <pfad>`, `-c <name>=<wert>`, `--no-pager`, `-P`.
-    `xargs git apply` sperrt, weil `xargs` Argumente anhängt.
+    `xargs git apply` sperrt, weil `xargs` Argumente anhängt. **Nicht abgedeckt** ist ein
+    Unterbefehl, den `xargs` erst liefert und der vor `git` steht (`echo add x | xargs git`).
+
+  Ein so freigegebener Aufruf läuft auch durch, wenn `add`, `commit` oder `stage` darin vorkommt
+  (`--no-add`, `--exclude=add.md`). Steht in derselben Zeile ein `$` oder Backtick außerhalb
+  einfacher Anführungszeichen, sperrt er weiter: Aufruf dann einzeln ausführen.
 
   Ein anderer git-Unterbefehl oder ein anderes Programm (`git pull && kubectl apply -f x.yaml`) zählt
   nicht. Nennt der Befehl `alias`, entfällt diese Unterscheidung.

@@ -391,7 +391,7 @@ fi
 mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_tr)" \
   'tr scheitert, eigenes Muster, --staged'
 # Aussensicht 25.12.2026, A1: stage, update-index und apply --cached wieder uebersehen.
-mutante "git stage uebersehen" '/^passt .*stage[$][{]WE[}]" "[$]lose"/{next} {print}' 'git stage: Datei benannt'
+mutante "git stage uebersehen" '/^passt .*stage[$][{]WE[}]" "[$]lose_stage"/{next} {print}' 'git stage: Datei benannt'
 mutante "git stage nicht gemessen" '/a_unter=add   # git-stage/{next} {print}' 'git stage harmlos, .env daneben'
 mutante "update-index uebersehen" '{sub(/commit[|]update-index[)]/, "commit)")} {print}' 'update-index ohne --add (verfolgt)'
 mutante "apply: Positivliste ohne Wirkung" '/^  passt "[$][{]APPLY_WORT[}][$][{]WE[}]" "[$]rest_apply"/{next} {print}' \
@@ -426,6 +426,15 @@ mutante "Begrenzer nur mit Wortzeichen oder Minus" "$(ersetze '^passt "<<[(]' he
 mutante "Guard stagt selbst und sperrt dann" \
   '{print} /^befehl_ort=/{print "case \"$befehl\" in \"git apply --cached \"*) (cd \"$befehl_ort\" && eval \"$befehl\") ;; esac"}' \
   'Index schon nach dem Guard veraendert'
+# Nachlauf zu #49, M1: add in einem freigegebenen apply-Aufruf; zu weit entfernt; trotz Expansion.
+mutante "apply: --no-add sperrt ueber den Wortteil" '/^    lose_stage=[$][(]apply_rest 3/{print "    lose_stage=\"$lose\""; next} {print}' \
+  'apply --no-add  '
+mutante "apply: git verschwindet mit dem Aufruf" '{sub(/if [(]stufe == 3[)] print "git"; /, "")} {print}' \
+  'apply --no-add, danach hub add'
+mutante "apply: Rest der Zeile mit entfernt" '{sub(/if [(]stufe == 3[)] print "git"; continue/, "if (stufe == 3) { print \"git\"; break } continue")} {print}' \
+  'frei && git add  '
+mutante "apply: add neben Variable entfernt" '/^  if \[ "[$]expansion" -eq 0 \]; then$/{print "  if true; then"; next} {print}' \
+  'apply --exclude=add.md neben Variable'
 # A3: Leerzeichen im Schutzmuster.
 mutante "Leerzeichen im Muster entfernt" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_leer)" \
   'Muster mit Leerzeichen, Bulk-Add'
@@ -455,6 +464,11 @@ werkzeug_mutante "R-M3 Vorbereitung ohne iso" test-git-kontext.sh \
 # R-M4 (N-M1): Die HEAD-Pruefung der Wirkungskontrolle ist abgeschaltet.
 werkzeug_mutante "N-M1 HEAD-Pruefung abgeschaltet" test-git-kontext.sh \
   '/\.env danach in HEAD"/{sub(/env_in_liste "\$liste" && grund="\$grund, \$2 \.env danach in HEAD"/, ":")} {print}' 'FEHL N-M1'
+# Nachlauf zu #49, M2: Die Wirkungsfaelle fuer zsh laufen in Wahrheit unter bash.
+GUARD_LANGE_FAELLE=0 GUARD_KONTEXT=0 GUARD_WIRKUNG_SHELLS="bash zsh" \
+  werkzeug_mutante "Wirkungsfaelle: zsh durch bash ersetzt" test-guard.sh \
+  '{sub(/zsh -f -c "[$]2"/, "bash -c \"$2\"")} /^VORLAGEN=/{print "VORLAGEN=\"${GUARD%/*}\""; next} {print}' \
+  'apply --(c|x)ached, zsh-Glob                   (Befehl selbst scheiterte, zsh)'
 # R-M2: Ein Gleichheitsfall hinterlaesst keine Logzeile.
 werkzeug_mutante "R-M2 Gleichheitsfall ohne Logzeile" test-verhaltensvergleich.py \
   "$(ersetze '^neu=[$][?]$' vergleich_luecke)" 'Aufrufe ohne Logzeile'
