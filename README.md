@@ -143,12 +143,17 @@ Kundendaten**.
 `CLAUDE.md`), Richtwert 200 Zeilen. Was rausfliegt,
 wandert in einen Skill und hinterlässt einen Anker.
 
-**3. Der erste Sprint.** Beim nächsten Vorhaben, das größer ist als ein Commit:
+**3. Der erste Sprint.** Beim nächsten Vorhaben, das größer ist als ein Commit. Vorhandene Dateien
+überschreibt der Block nicht, er meldet sie:
 
 ```bash
-mkdir -p docs/plan .claude/commands
-cp vorlagen/PLAN.md vorlagen/sprint-NN.md docs/plan/
-cp commands/*.md .claude/commands/
+neu() {
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu vorlagen/PLAN.md docs/plan/PLAN.md 644
+neu vorlagen/sprint-NN.md docs/plan/sprint-NN.md 644
+for datei in commands/*.md; do neu "$datei" ".claude/$datei" 644; done
 ```
 
 Dann `/sprint-planen <dein Vorhaben>`. Wie eine ausgefüllte Sprint-Datei am Ende eines Abschnitts
@@ -162,7 +167,7 @@ auf.
 stellen. In `.herkunft-begriffe` gehören die eigenen Kunden:
 
 ```bash
-cp werkzeuge/herkunft-begriffe.vorlage .herkunft-begriffe
+[ -e .herkunft-begriffe ] || cp werkzeuge/herkunft-begriffe.vorlage .herkunft-begriffe
 werkzeuge/herkunft-check.sh
 ```
 
@@ -170,7 +175,7 @@ Wer Fälle aus dem eigenen Betrieb veröffentlicht (wie in `praxisfaelle/`), leg
 Namen des Betriebs fest; für `praxisfaelle/` verlangt das Gate diese zweite Liste:
 
 ```bash
-cp werkzeuge/herkunft-begriffe-infrastruktur.vorlage .herkunft-begriffe-infrastruktur
+[ -e .herkunft-begriffe-infrastruktur ] || cp werkzeuge/herkunft-begriffe-infrastruktur.vorlage .herkunft-begriffe-infrastruktur
 werkzeuge/herkunft-check.sh praxisfaelle
 ```
 
