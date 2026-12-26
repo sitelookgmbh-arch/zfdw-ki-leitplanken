@@ -30,34 +30,77 @@ Werkzeug-Guard und pre-commit-Hook sind das **Standardpaar** — der eine ohne d
 eine bekannte Lücke offen (siehe [Grenzen](#grenzen)):
 
 ```bash
-mkdir -p .claude/hooks
-cp hooks/guard-geschuetzte-daten.sh hooks/stop-git-status.sh .claude/hooks/
-chmod +x .claude/hooks/*.sh
-cp hooks/settings.json.vorlage .claude/settings.json
-cp hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade
-cp hooks/pre-commit.vorlage .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
-cp hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit && chmod +x .git/hooks/pre-merge-commit
-cp hooks/gitleaks.toml.vorlage .gitleaks.toml          # Pfadregeln wie geschuetzte-pfade halten
-brew install gitleaks                                   # oder Release-Binary; ohne blockiert der pre-commit
-mkdir -p .github/workflows
-cp hooks/ci-secret-scan.yml.vorlage .github/workflows/secret-scan.yml   # Schicht 3, dann Pflicht-Check
+neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu hooks/guard-geschuetzte-daten.sh .claude/hooks/guard-geschuetzte-daten.sh 755
+neu hooks/stop-git-status.sh .claude/hooks/stop-git-status.sh 755
+neu hooks/settings.json.vorlage .claude/settings.json 644
+neu hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade 644
+neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
+neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
+neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644   # Pfadregeln wie geschuetzte-pfade halten
+neu hooks/ci-secret-scan.yml.vorlage .github/workflows/secret-scan.yml 644   # Schicht 3, dann Pflicht-Check
 # hooks/ci-secret-scan.sh bleibt unter hooks/ — der Workflow ruft es dort auf
+brew install gitleaks   # oder Release-Binary; ohne blockiert der pre-commit
 ```
+
+In einem leeren Projekt ist der Einbau damit vollständig. In einem bestehenden nennt `neu` jede
+Datei, die schon da war und deshalb unverändert blieb.
+
+### Bestehendes Projekt: zusammenführen
+
+Solange eine gemeldete Datei nicht zusammengeführt ist, fehlt dieser Teil des Schutzes.
+
+- **`.claude/settings.json`** (für Codex `.codex/hooks.json` mit `codex-hooks.json.vorlage`): die
+  Einträge der Vorlage an die vorhandenen anhängen. Der Befehl schreibt eine zweite Datei; erst
+  vergleichen, dann von Hand übernehmen:
+
+  ```bash
+  jq -s '.[0] as $da | .[1].hooks as $dazu | $da | .hooks = (($da.hooks // {}) as $h
+    | $h + ($dazu | with_entries(.value = (($h[.key] // []) + .value))))' \
+    .claude/settings.json hooks/settings.json.vorlage > .claude/settings.json.neu
+  diff .claude/settings.json .claude/settings.json.neu
+  ```
+- **`geschuetzte-pfade`:** Es gelten nur die Muster dieser Datei, nicht zusätzlich die Vorgaben.
+  Diese Zeilen der Vorlage fehlen noch:
+  `grep -vxF -f .claude/geschuetzte-pfade hooks/geschuetzte-pfade.vorlage`.
+- **`.git/hooks/pre-commit` und `pre-merge-commit`:** die Vorlage unter eigenem Namen daneben legen
+  und aus dem vorhandenen Shell-Hook aufrufen, vor dessen erstem `exit` oder `exec`:
+
+  ```bash
+  neu hooks/pre-commit.vorlage .git/hooks/pre-commit-leitplanken 755
+  # Zeile für den vorhandenen Hook .git/hooks/pre-commit:
+  "$(git rev-parse --git-path hooks/pre-commit-leitplanken)" || exit 1
+  ```
+
+  Für `pre-merge-commit` ebenso mit `pre-merge-commit-leitplanken`. Verwaltet ein Werkzeug die
+  Hooks oder ist `core.hooksPath` gesetzt (`git config core.hooksPath`), liest Git `.git/hooks`
+  womöglich nicht; dann gehört der Aufruf in die Konfiguration dieses Werkzeugs bzw. in jenen Ordner.
+- **`.gitleaks.toml`:** die `[[rules]]`-Blöcke der Vorlage übernehmen. Der pre-commit lässt nur die
+  Schlüssel der [Positivliste](#drei-schichten) zu; eine vorhandene Allowlist oder eigene
+  Inhaltsregel blockiert ihn, bis sie entfernt oder die Positivliste erweitert ist.
+- **`guard-geschuetzte-daten.sh`, `stop-git-status.sh`, `secret-scan.yml`:** Eine ältere Fassung
+  aus diesem Repo nach einem Vergleich (`diff`) ersetzen; eine eigene Datei gleichen Namens behalten
+  und die Vorlage unter anderem Namen ablegen.
 
 Die drei Schichten und was jede fängt: [Drei Schichten](#drei-schichten).
 
 **Die Vorlage ruft die Hooks über `"$CLAUDE_PROJECT_DIR"` auf, nicht über einen relativen Pfad.**
 Claude Code startet einen Hook im aktuellen Arbeitsverzeichnis der Sitzung — nach einem `cd sub`
-also in `sub/`. Ein relativer Pfad `.claude/hooks/…` wird dort nicht gefunden; der Hook endet mit
-einem Fehler, und der ist nicht blockierend: Der Befehl läuft durch. Das ist fail-open, und zwar
-still. `$CLAUDE_PROJECT_DIR` zeigt immer auf die Projektwurzel, in der die Sitzung begann. Die
+also in `sub/`. Ein relativer Pfad `.claude/hooks/…` wird dort nicht gefunden, der Hook startet
+nicht. Was dann geschieht, hängt von `onFailure` ab: Mit `"onFailure": "block"`, wie in der Vorlage,
+sperrt eine Version, die den Schlüssel kennt. Ohne ihn oder in einer älteren Version läuft der
+Befehl durch (Versionen und Quellen: [Zeitlimit und Abbruch](#grenzen)). `$CLAUDE_PROJECT_DIR` zeigt immer auf die Projektwurzel, in der die Sitzung begann. Die
 Anführungszeichen gehören dazu, sonst bricht ein Pfad mit Leerzeichen. Die Codex-Vorlage löst
 dasselbe über `$(git rev-parse --show-toplevel)`. Beide Verdrahtungen prüft
 `tests/test-guard.sh` aus einem Unterordner heraus, mit Gegenprobe gegen den relativen Pfad.
 
 Für Codex und für den pre-commit-Hook: siehe [Mit anderen Assistenten](../README.md#mit-anderen-assistenten).
 Die Schutzmuster sucht der Guard in `.claude/geschuetzte-pfade`, `.codex/geschuetzte-pfade` oder
-`.geschuetzte-pfade` — die erste gefundene gilt.
+`.geschuetzte-pfade` — die erste gefundene gilt. Leerraum am Anfang und Ende einer Zeile entfällt,
+Leerzeichen im Muster zählen: `kunden daten/*` schützt den Ordner `kunden daten`.
 
 Dann die Schutzmuster auf das Projekt setzen — **das ist der Schritt, der zählt.** Die Vorgaben
 decken Secrets ab, nicht deine Kundendaten.
@@ -215,8 +258,44 @@ schützt er gar nichts mehr.
   (siehe oben).
 - Der Guard prüft, was ein Befehl **bewirken** würde — nicht, was jemand meint. Gegen eine falsche
   fachliche Entscheidung hilft er nicht.
+- **Welche Befehle den Index füllen.** Inventar mit git 2.50.1, je Befehl in einem Wegwerf-Repo
+  ausgeführt:
+
+  | Befehl | Guard |
+  |---|---|
+  | `git add`, `git stage` (Synonym) | gemessen |
+  | `git commit -a`, `git commit <pfad>` | gemessen |
+  | `git update-index` (mit und ohne `--add`) | gesperrt, nicht messbar |
+  | `git apply` | läuft nur durch, wenn jedes Argument auf der Positivliste steht (unten); dann ändert es nur den Arbeitsbaum. Sonst gesperrt, etwa mit `--cached`, `--index`, `-3`/`--3way` oder `-N` (legt einen leeren Eintrag an) |
+  | `git mv` | **nicht abgedeckt:** ändert den Pfad einer verfolgten Datei; das Ziel kann ein geschützter Name sein |
+  | `git read-tree`, `git checkout <commit> -- <pfad>`, `git restore --staged`, `git reset <commit> -- <pfad>` | **nicht abgedeckt:** holen Inhalt, der schon im Repo liegt |
+  | `git merge`, `pull`, `rebase`, `cherry-pick`, `revert`, `stash pop --index` | **nicht abgedeckt:** ebenso |
+  | `git am` | **nicht abgedeckt:** übernimmt den Inhalt eines Patches und committet ihn |
+
+  Was davon in einem Commit über `git commit` landet, prüft der pre-commit-Hook (`--staged`); für
+  einen Merge-Commit, den Git selbst abschließt, tut es `pre-merge-commit`. Cherry-Pick, Revert und
+  Rebase ohne Konflikt sowie `git am` lösen keinen von beiden aus, ein Fast-Forward ebenso wenig. Am Index vorbei speichern `git hash-object -w`, `git stash -u`,
+  `git tag -F <datei>` und `git fast-import` Inhalt im Repo; auch sie sieht der Guard nicht.
+- **Positivliste für `git apply`.** Eine Indexoption kann auch als Abkürzung (`--ca`), im Bündel
+  (`-q3`), aus einem Glob (`--c?ched` neben einer Datei `--cached`), aus Klammern, Quotes oder einer
+  Variable entstehen. Der Guard sucht sie deshalb nicht, sondern lässt nur durch, was vollständig aus
+  diesen Teilen besteht:
+  - **Optionen, einzeln und ausgeschrieben:** `--check`, `--stat`, `--numstat`, `--summary`, `--apply`,
+    `-R`/`--reverse`, `-v`/`--verbose`, `-q`/`--quiet`, `-z`, `-p<zahl>`, `-C<zahl>`, `--reject`,
+    `--recount`, `--unidiff-zero`, `--allow-empty`, `--allow-overlap`, `--no-add`, `--inaccurate-eof`,
+    `--ignore-whitespace`, `--ignore-space-change`, `--whitespace=<wort>` sowie `--directory=`,
+    `--exclude=` und `--include=` mit Zeichen aus `A-Z a-z 0-9 . _ / + -`.
+  - **Patch:** ein Pfad aus denselben Zeichen, der nicht mit `-` beginnt; `-` für stdin; `--` vor Pfaden.
+  - **Umleitungen** auf einen solchen Pfad (`<p.patch`, `>log`, `2>&1`, `&>log`) und ein
+    Here-Document mit Begrenzer in einfachen Anführungszeichen (`<<'EOF'`).
+  - **Davor:** Zeilenanfang oder `;`, `&&`, `||`, `|`, `(`, dann höchstens `if`, `then`, `do`, `!`,
+    `command`, `env` und Ähnliches, vor `apply` nur `-C <pfad>`, `-c <name>=<wert>`, `--no-pager`, `-P`.
+    `xargs git apply` sperrt, weil `xargs` Argumente anhängt.
+
+  Ein anderer git-Unterbefehl oder ein anderes Programm (`git pull && kubectl apply -f x.yaml`) zählt
+  nicht. Nennt der Befehl `alias`, entfällt diese Unterscheidung.
 - **Positivliste: gemessen wird nur die einfache Form.** Eine Zeile, die `git` und `add`
-  oder `commit` nennt, muss vollständig aus einfachen Abschnitten bestehen (getrennt an `;`,
+  (`stage` gilt gleich) oder `commit` nennt, muss vollständig aus einfachen Abschnitten bestehen (getrennt an `;`,
   `&&`, `||`, `|`, `&`, Zeilenumbruch):
   - **Einfacher git-Befehl:** `git [-C <pfad>] <unterbefehl> …`. Das Programmwort ist genau
     `git`: kein Pfad (`/usr/bin/git`), kein Quoting (`"git"`, `g"i"t`), kein Escape (`g\it`),
@@ -314,6 +393,15 @@ schützt er gar nichts mehr.
     `git add x 2>&1 | tail -3`, `git add a & git add b`, `git add x && git push`.
     Ausweg: jeden Befehl als eigenen Aufruf.
   - Subshells und Blöcke: `(git add x)`, `{ git add x; }`.
+  - `git update-index` in jeder Form, auch `--refresh`, `--chmod` und `--skip-worktree`. Ausweg
+    für Rechte: `chmod +x x.sh`, dann `git add x.sh`.
+  - `git apply` mit allem außerhalb seiner Positivliste, auch wenn es harmlos ist: `git apply "$p"`,
+    `git apply "p.patch"`, `git apply *.patch`, `git apply ~/p.patch`, `-vq`,
+    `--directory='{docs}'`. Ausweg: den Pfad wörtlich und ohne Quotes nennen, Optionen einzeln.
+  - Text, der `git` und danach `apply` nennt, wenn auf `git` kein anderes Wort folgt
+    (`echo "nutze git, apply …"`), und ein Befehl über 50.000 Bytes, der beides nennt.
+  - Das Wort `stage` hinter `git` in einer nicht einfachen Zeile (`git checkout stage && npm test`).
+    `git checkout stage` allein und `git ls-files --stage` laufen durch.
   - Text, der `git` und `add`/`commit` nur **nennt**: `echo 'bitte git add'`,
     `grep -rn "git add" .`, `gh pr create --body "… git commit …"`. Ausweg: Text in eine Datei
     schreiben (`--body-file`, `-F`).
@@ -343,14 +431,30 @@ schützt er gar nichts mehr.
   Backtick in einfachen Anführungszeichen zählt nicht als Expansion (`grep 'TODO$'`), es sei
   denn, die Zeile enthält `"` oder `\'`. Dort kann ein `'` selbst wörtlich sein
   (`echo "'"`), und ohne Parser ist nicht sicher, wo einfache Anführungszeichen beginnen;
-  dann zählt jedes `$`.
+  dann zählt jedes `$`. Ebenso bei einem Here-Document ohne quotierten Begrenzer: Dort expandiert
+  die Shell auch in einfachen Anführungszeichen. Als quotiert gilt nur ein Begrenzer, der mit `'`,
+  `"` oder `\` beginnt; jeder andere zählt als offen (`<<EOF`, `<<-EOF`, `<< -EOF`, `<<--EOF`, `<<1.x`).
+- **Einfache Anführungszeichen über mehrere Zeilen.** Hinter der ersten Zeile mit einer ungeraden
+  Zahl von `'` ist nicht sicher, was innerhalb und was außerhalb steht. Steht dahinter ein `$` oder
+  Backtick zwischen zwei `'`, sperrt er mit Exit 2 („nicht sicher zerlegbar“), auch ohne geschützte
+  Datei und auch, wenn schon eine andere Expansion sichtbar ist: Die breite Messung sieht ignorierte
+  und erst später erzeugte Dateien nicht. Ausgenommen sind Zeilen mit `git add`/`git commit`, die
+  vollständig zerlegt oder ohnehin gesperrt werden. Ausweg: die Befehle einzeln aufrufen. Ein
+  mehrzeiliges `awk '…'` mit `$1` auf einer eigenen Zeile wird wie bisher breit gemessen, mehrzeiliger
+  Text ohne `$` läuft durch.
 - **Grenzen, nicht erkennbar:**
   - Variablen, die in einem **früheren** Befehl der Sitzung exportiert wurden (`GIT_DIR`,
     `GIT_WORK_TREE` …), und ein früheres `cd`.
   - Git-Aliase (`git ci -am x`) und Autokorrektur (`help.autocorrect`): Der Guard misst nur
     die Unterbefehle `add` und `commit`, so wie sie dastehen.
   - Ein Unterbefehl, der erst durch eine Expansion entsteht, ohne dass `add`/`commit` in der
-    Zeile steht (`git $(printf 'a%sd' d) .env`): breit gemessen, aber nur im Repo aus `cwd`.
+    Zeile steht (`git $(printf 'a%sd' d) .env`): breit gemessen, aber nur im Repo aus `cwd` und
+    ohne ignorierte Dateien. Käme so ein `-f` zustande, bliebe eine ignorierte `.env` unbemerkt.
+  - Der Inhalt eines Patches wird nicht gelesen: `git apply p.patch` kann eine geschützte Datei im
+    Arbeitsbaum anlegen. Gemessen wird sie beim nächsten `git add`.
+  - Ein Unterbefehl, der erst durch einen Glob entsteht (`git sta?e .env` neben einer Datei namens
+    `stage`) oder durch Klammern mitten im Wort (`git a{dd,} .env` neben einer Datei namens `a`):
+    nicht erkannt.
   - Skripte, `make`, `source`/`.`, Shell-Funktionen und -Aliase, die selbst `git` aufrufen.
   - Globale zsh-Aliase (`alias -g X=.env`): Sie ersetzen jedes unquotierte Wort, auch ein
     Pfadwort, das die Zeichen-Positivliste passiert. Der Guard kennt die Aliase der Sitzung
@@ -386,7 +490,8 @@ schützt er gar nichts mehr.
   (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.
 - **Befehlslänge.** Befehle mit `git` und `add`/`commit` oder mit einer Expansion, die länger als
   50.000 Bytes sind, zerlegt er nicht, sondern sperrt sie mit dem Hinweis, den Befehl zu kürzen
-  oder aufzuteilen. Eine Commit-Nachricht gehört in ein Here-Document (`git commit -F - <<'EOF'`),
+  oder aufzuteilen. Gezählt wird das Befehlsfeld ohne Zeilenumbrüche am Ende; die entfallen beim
+  Einlesen. Eine Commit-Nachricht gehört in ein Here-Document (`git commit -F - <<'EOF'`),
   längerer Text in eine Datei im Repo, die getrennt mit `git add` dazukommt. `git commit -F <datei>`
   sperrt der Guard selbst (Nachricht nur über stdin). Ein Here-Document mit rund 42.000 Bytes
   voller `$`, `"` und Backslash läuft durch (Testfall). Befehle ohne diese Merkmale lässt er wie
@@ -471,6 +576,7 @@ Zusammenhang nicht.
 
 | Befehl | Was er anfasst | Womit gemessen |
 |---|---|---|
+| `git stage …` | wie `git add …` | wie `git add …` |
 | `git add -A` · `.` · `--all` | auch Unverfolgtes | `git add -A --dry-run` |
 | `git add -u` · `--update` | nur bereits Verfolgtes | `git add -u --dry-run` |
 | `git commit -a` · `-am` | nur bereits Verfolgtes | `git add -u --dry-run` |
@@ -479,6 +585,7 @@ Zusammenhang nicht.
 | `git commit <pfad> …` · `-i`/`-o <pfad>` | nur diese Pfade, nur Verfolgtes | `git add -u --dry-run -- <pfad> …` |
 | `git add -f` mit `-A`, `.` oder Glob hinter `--` | auch Ignoriertes | `git add -A -f --dry-run` |
 | `$` oder Backticks ohne `add`/`commit` in der Zeile | unbekannt | `git add -A --dry-run` im Repo aus `cwd` |
+| `git update-index`, `git apply` mit `--cached`/`--index`/`-3` | unbekannt | keine Messung: Sperre |
 | nicht einfache Zeile mit `git` und `add`/`commit` | — | keine Messung: Sperre (Positivliste) |
 
 Ohne diese Unterscheidung kommt ein Fehlalarm garantiert: `git add -u` bei gleichzeitig

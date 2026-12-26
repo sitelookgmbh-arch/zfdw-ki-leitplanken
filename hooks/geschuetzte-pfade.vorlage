@@ -1,6 +1,8 @@
 # Nach .claude/geschuetzte-pfade kopieren und auf die Projekt-Realitaet setzen.
 # Eine Zeile je glob-Muster. Geprueft wird gegen den vollen Pfad UND den
 # Dateinamen. Kommentare mit #.
+# Leerraum am Anfang und Ende einer Zeile entfaellt. Leerzeichen im Muster zaehlen:
+# "kunden daten/*" (ohne Anfuehrungszeichen geschrieben) schuetzt den Ordner "kunden daten".
 #
 # Existiert diese Datei nicht, gelten die Vorgaben aus dem Guard-Skript.
 # Existiert sie, gelten AUSSCHLIESSLICH die Muster hier — die Vorgaben also

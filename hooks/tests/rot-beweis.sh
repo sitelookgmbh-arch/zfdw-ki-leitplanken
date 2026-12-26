@@ -36,34 +36,66 @@ fi
 
 # Vorbedingung: Gegen das Original muss die Suite gruen sein. Sonst beweist
 # ein Rot gegen die Mutanten nichts — es waere ohnehin rot.
-if ! "$suite" >/dev/null 2>&1; then
-  echo "Abbruch: Die Suite ist schon gegen den unveraenderten Guard rot."
-  exit 1
-fi
+# Die Mutanten laufen in Gruppen zu PARALLEL (der CI-Job lief sonst in sein Zeitlimit). Deshalb
+# muss das Original auch unter dieser Last gruen sein: Ein Rot durch Last waere kein Beweis.
+PARALLEL="${ROT_BEWEIS_PARALLEL:-3}"
+case "$PARALLEL" in '' | *[!0-9]* | 0*) echo "Abbruch: ROT_BEWEIS_PARALLEL muss eine Zahl ab 1 sein."; exit 1 ;; esac
+pids=""; i=0
+while [ "$i" -lt "$PARALLEL" ]; do "$suite" >/dev/null 2>&1 & pids="$pids $!"; i=$((i+1)); done
+for pid in $pids; do
+  if ! wait "$pid"; then
+    echo "Abbruch: Die Suite ist schon gegen den unveraenderten Guard rot."
+    exit 1
+  fi
+done
 
-mutante() { # name  awk-programm  [muster]
+mutante_lauf() { # name  awk-programm  [muster] — ein Urteil auf stdout, zaehlt nicht selbst
   # Mit muster genuegt Rot allein nicht: Eine FEHL-Zeile der Suite muss muster enthalten,
   # damit belegt ist, dass genau der zugehoerige Fall anschlaegt (Fixrunde 8).
   local name="$1" programm="$2" muster="${3:-}" datei ausgabe
-  datei="$werkstatt/$(printf '%s' "$name" | tr -c 'a-z0-9' '_').sh"
+  datei="$werkstatt/m${gestartet}_$(printf '%s' "$name" | tr -c 'a-z0-9' '_').sh"
   awk "$programm" "$original" > "$datei"
   if ! bash -n "$datei"; then
     printf '  ????  %s: Mutante syntaktisch ungueltig\n' "$name"
-    blind=$((blind+1)); return
+    return
   fi
   chmod +x "$datei"
   if cmp -s "$datei" "$original"; then
     printf '  ????  %-44s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"
-    blind=$((blind+1)); return
+    return
   fi
   if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" GUARD_KONTEXT="$kontext" "$suite" 2>&1); then
-    printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
+    printf '  BLIND %-44s Suite bleibt gruen\n' "$name"
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
-    printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
+    printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"
     printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | head -n 5 | sed 's/^ */          stattdessen: /'
   else
-    printf '  rot   %-44s erkannt\n' "$name"; erkannt=$((erkannt+1))
+    printf '  rot   %-44s erkannt\n' "$name"
   fi
+}
+
+# Startet eine Mutante; die Ergebnisse sammelt einsammeln in der Reihenfolge des Starts ein.
+# Die langen Faelle (lange=1) haengen an der Laufzeit und laufen deshalb einzeln.
+gestartet=0; eingesammelt=0
+mutante() {
+  if [ "$lange" -eq 1 ]; then einsammeln; fi
+  gestartet=$((gestartet+1))
+  mutante_lauf "$@" > "$werkstatt/urteil-$gestartet" 2>&1 &
+  if [ "$lange" -eq 1 ] || [ $((gestartet-eingesammelt)) -ge "$PARALLEL" ]; then einsammeln; fi
+}
+einsammeln() {
+  local urteil
+  wait
+  while [ "$eingesammelt" -lt "$gestartet" ]; do
+    eingesammelt=$((eingesammelt+1)); urteil="$werkstatt/urteil-$eingesammelt"
+    cat "$urteil"
+    # Genau ein Urteil je Mutante; ein abgebrochener Lauf ohne Urteil zaehlt als blind.
+    if [ "$(grep -cE '^  (rot  |BLIND|\?\?\?\?) ' "$urteil")" -eq 1 ] && grep -q '^  rot   ' "$urteil"; then
+      erkannt=$((erkannt+1))
+    else
+      blind=$((blind+1)); grep -qE '^  (BLIND|\?\?\?\?) ' "$urteil" || echo "  ????  Mutante $eingesammelt: kein eindeutiges Urteil"
+    fi
+  done
 }
 
 # werkzeug_mutante name datei awk-programm muster — Mutante eines Pruefwerkzeugs (Fixrunde 8,
@@ -99,6 +131,19 @@ export ERSATZ_DIR="$werkstatt"
 ersatz() { cat > "$werkstatt/$1"; }   # ersatz <name> <<'EOF' … EOF
 ersetze() { printf '/%s/{while ((getline l < (ENVIRON["ERSATZ_DIR"] "/%s")) > 0) print l; next} {print}' "$1" "$2"; }
 
+# Aussensicht 25.12.2026, A3: Alle Leerzeichen im Schutzmuster entfallen wieder.
+ersatz musterzeile_leer <<'EOF'
+      zeile="${zeile//[[:space:]]/}"
+EOF
+# Fixrunde 1 zu #49, H2: Ein Begrenzer, der mit - beginnt, gilt wieder nicht als offen.
+ersatz heredoc_minus <<'EOF'
+passt "<<-?[[:blank:]]*[^[:blank:]'\"\\<-]" "$zeile" && ohne_einfache="$zeile"
+EOF
+# Fixrunde 2 zu #49, M-A1: Als offen gelten nur Begrenzer, die mit einem Wortzeichen beginnen,
+# und die Formen mit Minus; <<.EOF und <<: fallen durch.
+ersatz heredoc_wort <<'EOF'
+passt "<<([[:alnum:]_]|[[:blank:]]+[-[:alnum:]_]|-[[:blank:]]*[-[:alnum:]_])" "$zeile" && ohne_einfache="$zeile"
+EOF
 # Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
 ersatz musterzeile_tr <<'EOF'
       zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
@@ -258,7 +303,7 @@ mutante "\$'…' wie einfache Quotes" "$(ersetze '^ohne_einfache=' ansi1 | sed '
 # 22. Relevanz ohne Entquotung: g"i"t wird nicht als git erkannt.
 mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" | tr \"\\n\\t\" \"  \" | tr \"A-Z\" \"a-z\")"; next} {print}'
 # 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
-mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\) \|\| werkzeug_fehler tr$/, ") || werkzeug_fehler tr")} {print}'
+mutante "GIT in Grossbuchstaben uebersehen" '/^lose_fassung/{sub(/ \| tr .A-Z. .a-z.; [}]$/, "; }")} {print}'
 # 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
 mutante "Zeilenfortsetzung nicht entfernt" '/^zeile="[$][{]zeile%x[}]"/{print "zeile=\"$befehl\""; next} {print}'
 # 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
@@ -343,12 +388,52 @@ else
   printf '  skip  %-44s ja_JP.SJIS fehlt auf diesem Rechner\n' "Zeichenpruefung ohne LC_ALL=C"
 fi
 # Nachtrag zu #45: Scheitert tr beim Lesen der Musterdatei, gelten still die Vorgaben.
-mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile[^"]*space[^"]*[}]"$' musterzeile_tr)" \
+mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_tr)" \
   'tr scheitert, eigenes Muster, --staged'
+# Aussensicht 25.12.2026, A1: stage, update-index und apply --cached wieder uebersehen.
+mutante "git stage uebersehen" '/^passt .*stage[$][{]WE[}]" "[$]lose"/{next} {print}' 'git stage: Datei benannt'
+mutante "git stage nicht gemessen" '/a_unter=add   # git-stage/{next} {print}' 'git stage harmlos, .env daneben'
+mutante "update-index uebersehen" '{sub(/commit[|]update-index[)]/, "commit)")} {print}' 'update-index ohne --add (verfolgt)'
+mutante "apply: Positivliste ohne Wirkung" '/^  passt "[$][{]APPLY_WORT[}][$][{]WE[}]" "[$]rest_apply"/{next} {print}' \
+  'apply --c?ched (Datei --cached)'
+# A2: mehrzeilige Quotes, Here-Document ohne Quotes, Kommentar mit Backslash am Zeilenende.
+mutante "mehrzeilige Quotes je Zeile gestrichen" '/^  if \[ "[$]verdeckt" != 0 \]; then$/{print "  if false; then"; next} {print}' \
+  'Expansion zwischen mehrzeiligen Quotes'
+mutante "Here-Document ohne Quotes uebersehen" '/^passt "<<[(]/{next} {print}' 'Here-Document ohne Quotes expandiert'
+# Fixrunde 1 zu #49: H1 (Buendel nur mit bekannten Buchstaben), H2 (Begrenzer mit -), M1
+# (Abkuerzungen nur ab --cach/--index/--3way; im Quote-Zweifel zaehlt nur $, kein Backtick).
+mutante "apply: Buendel nur mit bekannten Buchstaben" '{sub(/-\[\^\[:space:\]-\]\*3/, "-[nrvz]*3")} {print}' 'Huelle: hub apply -q3'
+mutante "Here-Document mit Minus-Begrenzer uebersehen" "$(ersetze '^passt "<<[(]' heredoc_minus)" 'Here-Document << -EOF'
+mutante "apply: kuerzeste Abkuerzungen uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(cach|index|3way)")} {print}' 'Huelle: hub apply --ca'
+mutante "Backtick im Quote-Zweifel uebersehen" '/gsub\(\/\[[$]`\]\/, "", ganz\)/{gsub(/\[[$]`\]/, "[$]")} {print}' 'nur Backticks zwischen Quotes'
+mutante "Quotes in verbundenen Zeilen gestrichen" '/^ohne_einfache=/{sub(/"[$]befehl"/, "\"$zeile\"")} {print}' \
+  'Kommentar endet auf Backslash'
+# Fixrunde 2 zu #49. H-N1: Eine erkannte Expansion schaltet die Mehrzeilen-Sperre wieder ab.
+mutante "Mehrzeilen-Sperre nur ohne Expansion" \
+  '/^if \[ "[$]git_stage" -eq 0 \]; then$/{print "if [ \"$git_stage\" -eq 0 ] && [ \"$expansion\" -eq 0 ]; then"; next} {print}' \
+  'mehrzeilige Quotes in << -EOF, add -f'
+# H-A1: die Positivliste an einzelnen Stellen zu weit.
+mutante "apply: --cached in der Positivliste" '{sub(/--\(check[|]stat/, "--(check|cached|stat")} {print}' 'apply --cached'
+mutante "apply: Globzeichen in der Positivliste" '{sub(/-\[Rvqz\]/, "-[Rvqz?]")} {print}' 'apply -? (Datei -3)'
+mutante "apply: -N in der Positivliste" '{sub(/-\[Rvqz\]/, "-[RvqzN]")} {print}' 'apply -N (leerer Eintrag)'
+mutante "apply: xargs als harmloser Vorsatz" '{sub(/[|]command[|]env[|]/, "|command|xargs|env|")} {print}' \
+  'xargs haengt --cached an apply'
+mutante "apply: &> als Trenner gelesen" '/^    gsub\(\/&>\//{next} {print}' 'apply &>log --cached'
+mutante "apply: Alias entwertet" '/^  case "[$]lose" in \*alias\*/{next} {print}' 'Alias fuer apply, Option aus Glob'
+# M-A1 und M-N1, die drei Mutanten der Codex-Pruefung.
+mutante "apply: --3way uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(ca|ind)")} {print}' 'Huelle: hub apply --3way'
+mutante "Begrenzer nur mit Wortzeichen oder Minus" "$(ersetze '^passt "<<[(]' heredoc_wort)" 'Here-Document <<.EOF'
+mutante "Guard stagt selbst und sperrt dann" \
+  '{print} /^befehl_ort=/{print "case \"$befehl\" in \"git apply --cached \"*) (cd \"$befehl_ort\" && eval \"$befehl\") ;; esac"}' \
+  'Index schon nach dem Guard veraendert'
+# A3: Leerzeichen im Schutzmuster.
+mutante "Leerzeichen im Muster entfernt" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_leer)" \
+  'Muster mit Leerzeichen, Bulk-Add'
 # Fixrunde 3 zu #45: Scheitert cat nach einem gueltigen Anfang, galt die Eingabe als ohne Befehl.
 mutante "cat-Fehler ignoriert" '/^eingabe=\$\(cat\) \|\| werkzeug_fehler cat$/{print "eingabe=$(cat)"; next} {print}' \
   'cat scheitert nach der ersten Zeile'
 kontext=1
+einsammeln
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"
