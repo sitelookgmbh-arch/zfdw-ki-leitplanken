@@ -276,6 +276,8 @@ echo
 echo "Weitere Befehle, die den Index fuellen:"
 # git stage ist git add. update-index und apply --cached/--index/-3 lassen sich nicht messen
 # und sperren immer. Inventar und Grenzen: hooks/README.md.
+# Noch ohne .env: Sonst sperrte auch die breite Messung, und der Fall belegte die Regel nicht.
+pruefe "apply --exclude=add.md neben Variable" 2 "git apply --exclude=add.md p.patch; echo \"\$x\""
 echo "GEHEIM=1" > .env
 printf 'diff --git a/neu.md b/neu.md\nnew file mode 100644\n--- /dev/null\n+++ b/neu.md\n@@ -0,0 +1 @@\n+x\n' > p.patch
 pruefe "git stage: Datei benannt"              2 "git stage .env"
@@ -307,7 +309,6 @@ pruefe "apply mit commit und stage im Pfad"    0 "git apply --exclude=commit.md 
 pruefe "apply --exclude=add.md --cached"       2 "git apply --exclude=add.md --cached p.patch"
 pruefe "apply --no-add, danach git add .env"   2 "git apply --no-add p.patch; git add .env"
 pruefe "apply --no-add, danach hub add"        2 "git apply --no-add p.patch; hub add .env"
-pruefe "apply --exclude=add.md neben Variable" 2 "git apply --exclude=add.md p.patch; echo \"\$x\""
 pruefe "apply mit Pfad in Quotes"              2 'git apply "p.patch"'
 pruefe "apply mit Glob als Pfad"               2 "git apply *.patch"
 pruefe "apply, zsh-Glob in Klammern"           2 "git apply p.patch (--cached)"
