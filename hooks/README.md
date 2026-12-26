@@ -20,6 +20,7 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 | `geschuetzte-pfade.vorlage` | — | Schutzmuster, projektspezifisch zu setzen |
 | `tests/test-guard.sh` | — | 309 Fälle (unter Linux 308) plus Kontextproben mit zwei Repos und einer isolierten Fixture (bash und zsh) (`tests/test-git-kontext.sh`) — inkl. gezieltem `git add`, `git -C <pfad>` (gemessen im Zielverzeichnis), Positivliste, Codex-Eingabeformat, `--staged` und der Verdrahtung beider Vorlagen aus einem Unterordner |
 | `tests/test-verhaltensvergleich.py` | — | Exitcode-Vergleich mit `e983bd6`: ursprüngliche 72 Fälle und feste Shell-Beispiele; jede gewollte Abweichung ist nach Befehl, Fixture-Zustand und Anzahl begründet; benötigt Python 3 und die Git-Historie |
+| `tests/test-einbau.sh` | — | Führt die Befehlsblöcke aus `README.md` und dieser Datei in Wegwerf-Projekten aus, unter bash und im interaktiven zsh: leeres Projekt vollständig, vorhandene Dateien unverändert |
 | `tests/rot-beweis.sh` | — | Rot-Beweis: absichtlich kaputte Guards (Anzahl gibt das Skript am Ende aus), die Suite muss jeden bemerken |
 | `tests/test-werkzeuge.sh` | — | Schichten 2 und 3: pre-commit echt (fail-closed, Ausweg, Guard zuerst, erfundener Schlüssel, leere/fehlende Konfiguration, Standardregeln aus), automatischer Merge mit und ohne pre-merge-commit, Abgleich der Pfadregeln gegen die Glob-Logik des Guards, `ci-secret-scan.sh` ausgeführt gegen Fixture-Repos (fehlende Basis/Kopf, Token nur im Merge-Ergebnis, Zählprüfung), Abbruch im flachen Klon; ohne gitleaks sichtbar „uebersprungen“ |
 | `tests/rot-beweis-scanner.sh` | — | Rot-Beweis für Vorlagen und Konfigurationen der Schichten 2 und 3 (braucht gitleaks; läuft im Workflow `secret-scan.yml`) |
@@ -27,10 +28,13 @@ darf. Begründung: [04 — Deterministische Guards](../methode/04_Deterministisc
 ## Einbau
 
 Werkzeug-Guard und pre-commit-Hook sind das **Standardpaar** — der eine ohne den anderen lässt
-eine bekannte Lücke offen (siehe [Grenzen](#grenzen)):
+eine bekannte Lücke offen (siehe [Grenzen](#grenzen)). `neu` kopiert nur, was fehlt.
+
+`secret-scan.yml` ist Schicht 3 und wird danach Pflicht-Check; `hooks/ci-secret-scan.sh` bleibt dafür
+unter `hooks/`. `gitleaks` gibt es auch als Release-Binary; ohne Scanner blockiert der pre-commit.
 
 ```bash
-neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+neu() {
   if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
   mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
 }
@@ -40,14 +44,14 @@ neu hooks/settings.json.vorlage .claude/settings.json 644
 neu hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade 644
 neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
 neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
-neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644   # Pfadregeln wie geschuetzte-pfade halten
-neu hooks/ci-secret-scan.yml.vorlage .github/workflows/secret-scan.yml 644   # Schicht 3, dann Pflicht-Check
-# hooks/ci-secret-scan.sh bleibt unter hooks/ — der Workflow ruft es dort auf
-brew install gitleaks   # oder Release-Binary; ohne blockiert der pre-commit
+neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644
+neu hooks/ci-secret-scan.yml.vorlage .github/workflows/secret-scan.yml 644
+brew install gitleaks
 ```
 
 In einem leeren Projekt ist der Einbau damit vollständig. In einem bestehenden nennt `neu` jede
-Datei, die schon da war und deshalb unverändert blieb.
+Datei, die schon da war und deshalb unverändert blieb. Die Pfadregeln in `.gitleaks.toml` und die
+Muster in `geschuetzte-pfade` gleich halten.
 
 ### Bestehendes Projekt: zusammenführen
 
@@ -67,13 +71,9 @@ Solange eine gemeldete Datei nicht zusammengeführt ist, fehlt dieser Teil des S
   Diese Zeilen der Vorlage fehlen noch:
   `grep -vxF -f .claude/geschuetzte-pfade hooks/geschuetzte-pfade.vorlage`.
 - **`.git/hooks/pre-commit` und `pre-merge-commit`:** die Vorlage unter eigenem Namen daneben legen
-  und aus dem vorhandenen Shell-Hook aufrufen, vor dessen erstem `exit` oder `exec`:
-
-  ```bash
-  neu hooks/pre-commit.vorlage .git/hooks/pre-commit-leitplanken 755
-  # Zeile für den vorhandenen Hook .git/hooks/pre-commit:
-  "$(git rev-parse --git-path hooks/pre-commit-leitplanken)" || exit 1
-  ```
+  (`neu hooks/pre-commit.vorlage .git/hooks/pre-commit-leitplanken 755`) und aus dem vorhandenen
+  Shell-Hook aufrufen. Diese Zeile gehört dort vor das erste `exit` oder `exec`:
+  `"$(git rev-parse --git-path hooks/pre-commit-leitplanken)" || exit 1`.
 
   Für `pre-merge-commit` ebenso mit `pre-merge-commit-leitplanken`. Verwaltet ein Werkzeug die
   Hooks oder ist `core.hooksPath` gesetzt (`git config core.hooksPath`), liest Git `.git/hooks`
@@ -219,13 +219,13 @@ er löst im Alltag nie aus. Wenn er kaputtgeht, merkt es niemand. Nach jeder Än
 an den Vorlagen: Suite laufen lassen.
 
 Die Suite prüft die Guard-Logik und die mitgelieferten Muster, nicht die eigenen Muster eines
-Projekts. Für ein eigenes Muster eine Probedatei anlegen, die es treffen soll, und `git add` am
-Guard prüfen (Pfad je nach Einbau: `.claude/hooks/`, `.codex/hooks/` oder `.githooks/`):
+Projekts. Für ein eigenes Muster eine Probedatei mit passendem Namen anlegen und `git add` am Guard
+prüfen (Pfad je nach Einbau: `.claude/hooks/`, `.codex/hooks/` oder `.githooks/`), erwartet „Exit 2“:
 
 ```bash
-touch kunden-probe.csv   # Name passend zum eigenen Muster
+touch kunden-probe.csv
 printf '{"tool_input":{"command":"git add kunden-probe.csv"},"cwd":"%s"}' "$PWD" \
-  | .claude/hooks/guard-geschuetzte-daten.sh; echo "Exit $?"   # erwartet: Exit 2
+  | .claude/hooks/guard-geschuetzte-daten.sh; echo "Exit $?"
 rm kunden-probe.csv
 ```
 
