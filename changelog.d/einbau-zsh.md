@@ -6,4 +6,5 @@ Fixed
 
 Added
 - **`hooks/tests/test-einbau.sh`:** führt die Befehlsblöcke beider Dateien in Wegwerf-Projekten aus,
-  unter bash und im interaktiven zsh, mit leerem Projekt und mit vorhandenen Dateien.
+  unter bash und im interaktiven zsh: leeres Projekt, vorhandene Dateien, Symlinks und zweiter Lauf,
+  Rechte und Bytes genau. Sechs Gegenproben laufen mit.

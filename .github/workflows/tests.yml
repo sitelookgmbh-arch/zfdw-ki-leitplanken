@@ -34,8 +34,9 @@ jobs:
     name: Guard-Suite und Rot-Beweis (Linux)
     runs-on: ubuntu-24.04
     # Rot-Beweis: je Mutante ein voller Suite-Lauf (~8 s unter Linux). Mit Fixrunde 8 sind es
-    # mehr Mutanten (auch der Pruefwerkzeuge); 10 Minuten reichten an d39726f knapp (6:40).
-    timeout-minutes: 20
+    # mehr Mutanten (auch der Pruefwerkzeuge); 10 Minuten reichten an d39726f knapp (6:40),
+    # 20 an cb60abd (19:28).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
