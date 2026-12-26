@@ -453,7 +453,8 @@ schützt er gar nichts mehr.
   - Der Inhalt eines Patches wird nicht gelesen: `git apply p.patch` kann eine geschützte Datei im
     Arbeitsbaum anlegen. Gemessen wird sie beim nächsten `git add`.
   - Ein Unterbefehl, der erst durch einen Glob entsteht (`git sta?e .env` neben einer Datei namens
-    `stage`): nicht erkannt.
+    `stage`) oder durch Klammern mitten im Wort (`git a{dd,} .env` neben einer Datei namens `a`):
+    nicht erkannt.
   - Skripte, `make`, `source`/`.`, Shell-Funktionen und -Aliase, die selbst `git` aufrufen.
   - Globale zsh-Aliase (`alias -g X=.env`): Sie ersetzen jedes unquotierte Wort, auch ein
     Pfadwort, das die Zeichen-Positivliste passiert. Der Guard kennt die Aliase der Sitzung
