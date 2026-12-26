@@ -36,34 +36,66 @@ fi
 
 # Vorbedingung: Gegen das Original muss die Suite gruen sein. Sonst beweist
 # ein Rot gegen die Mutanten nichts — es waere ohnehin rot.
-if ! "$suite" >/dev/null 2>&1; then
-  echo "Abbruch: Die Suite ist schon gegen den unveraenderten Guard rot."
-  exit 1
-fi
+# Die Mutanten laufen in Gruppen zu PARALLEL (der CI-Job lief sonst in sein Zeitlimit). Deshalb
+# muss das Original auch unter dieser Last gruen sein: Ein Rot durch Last waere kein Beweis.
+PARALLEL="${ROT_BEWEIS_PARALLEL:-3}"
+case "$PARALLEL" in '' | *[!0-9]* | 0*) echo "Abbruch: ROT_BEWEIS_PARALLEL muss eine Zahl ab 1 sein."; exit 1 ;; esac
+pids=""; i=0
+while [ "$i" -lt "$PARALLEL" ]; do "$suite" >/dev/null 2>&1 & pids="$pids $!"; i=$((i+1)); done
+for pid in $pids; do
+  if ! wait "$pid"; then
+    echo "Abbruch: Die Suite ist schon gegen den unveraenderten Guard rot."
+    exit 1
+  fi
+done
 
-mutante() { # name  awk-programm  [muster]
+mutante_lauf() { # name  awk-programm  [muster] — ein Urteil auf stdout, zaehlt nicht selbst
   # Mit muster genuegt Rot allein nicht: Eine FEHL-Zeile der Suite muss muster enthalten,
   # damit belegt ist, dass genau der zugehoerige Fall anschlaegt (Fixrunde 8).
   local name="$1" programm="$2" muster="${3:-}" datei ausgabe
-  datei="$werkstatt/$(printf '%s' "$name" | tr -c 'a-z0-9' '_').sh"
+  datei="$werkstatt/m${gestartet}_$(printf '%s' "$name" | tr -c 'a-z0-9' '_').sh"
   awk "$programm" "$original" > "$datei"
   if ! bash -n "$datei"; then
     printf '  ????  %s: Mutante syntaktisch ungueltig\n' "$name"
-    blind=$((blind+1)); return
+    return
   fi
   chmod +x "$datei"
   if cmp -s "$datei" "$original"; then
     printf '  ????  %-44s Mutation hat nichts geaendert — Mutante pruefen\n' "$name"
-    blind=$((blind+1)); return
+    return
   fi
   if ausgabe=$(GUARD="$datei" GUARD_LANGE_FAELLE="$lange" GUARD_KONTEXT="$kontext" "$suite" 2>&1); then
-    printf '  BLIND %-44s Suite bleibt gruen\n' "$name"; blind=$((blind+1))
+    printf '  BLIND %-44s Suite bleibt gruen\n' "$name"
   elif [ -n "$muster" ] && ! printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | grep -qF -- "$muster"; then
-    printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"; blind=$((blind+1))
+    printf '  BLIND %-44s rot, aber nicht im Fall: %s\n' "$name" "$muster"
     printf '%s\n' "$ausgabe" | grep -E '^ *FEHL ' | head -n 5 | sed 's/^ */          stattdessen: /'
   else
-    printf '  rot   %-44s erkannt\n' "$name"; erkannt=$((erkannt+1))
+    printf '  rot   %-44s erkannt\n' "$name"
   fi
+}
+
+# Startet eine Mutante; die Ergebnisse sammelt einsammeln in der Reihenfolge des Starts ein.
+# Die langen Faelle (lange=1) haengen an der Laufzeit und laufen deshalb einzeln.
+gestartet=0; eingesammelt=0
+mutante() {
+  if [ "$lange" -eq 1 ]; then einsammeln; fi
+  gestartet=$((gestartet+1))
+  mutante_lauf "$@" > "$werkstatt/urteil-$gestartet" 2>&1 &
+  if [ "$lange" -eq 1 ] || [ $((gestartet-eingesammelt)) -ge "$PARALLEL" ]; then einsammeln; fi
+}
+einsammeln() {
+  local urteil
+  wait
+  while [ "$eingesammelt" -lt "$gestartet" ]; do
+    eingesammelt=$((eingesammelt+1)); urteil="$werkstatt/urteil-$eingesammelt"
+    cat "$urteil"
+    # Genau ein Urteil je Mutante; ein abgebrochener Lauf ohne Urteil zaehlt als blind.
+    if [ "$(grep -cE '^  (rot  |BLIND|\?\?\?\?) ' "$urteil")" -eq 1 ] && grep -q '^  rot   ' "$urteil"; then
+      erkannt=$((erkannt+1))
+    else
+      blind=$((blind+1)); grep -qE '^  (BLIND|\?\?\?\?) ' "$urteil" || echo "  ????  Mutante $eingesammelt: kein eindeutiges Urteil"
+    fi
+  done
 }
 
 # werkzeug_mutante name datei awk-programm muster — Mutante eines Pruefwerkzeugs (Fixrunde 8,
@@ -401,6 +433,7 @@ mutante "Leerzeichen im Muster entfernt" "$(ersetze '^      zeile="[$][{]zeile#.
 mutante "cat-Fehler ignoriert" '/^eingabe=\$\(cat\) \|\| werkzeug_fehler cat$/{print "eingabe=$(cat)"; next} {print}' \
   'cat scheitert nach der ersten Zeile'
 kontext=1
+einsammeln
 
 echo
 echo "Mutanten der Pruefwerkzeuge (Fixrunde 8):"
