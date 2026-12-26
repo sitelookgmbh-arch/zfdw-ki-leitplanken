@@ -307,12 +307,6 @@ case "$ohne_einfache" in *['$`']*) expansion=1 ;; esac
 WG='(^|[^a-z0-9_])'
 WE='([^a-z0-9_]|$)'
 stagewort=0; git_stage=0
-passt "${WG}(add|commit)${WE}" "$lose" && stagewort=1
-# Befehle, die Inhalt aus dem Arbeitsbaum oder einem Patch in den Index bringen (Inventar:
-# hooks/README.md, "Grenzen"). stage ist dasselbe wie add. Die Option --stage (git ls-files
-# --stage) zaehlt nicht.
-passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit|update-index)${WE}" "$lose" && git_stage=1
-passt "${WG}git[^a-z0-9_](.*([^a-z0-9_-]|[^-]-))?stage${WE}" "$lose" && git_stage=1
 
 # git apply: Positivliste statt Suche nach --cached, --index, -3 und -N. Eine Option kann als
 # Abkuerzung (--ca), im Buendel (-q3), aus einem Glob (--c?ched neben einer Datei --cached), aus
@@ -324,6 +318,9 @@ passt "${WG}git[^a-z0-9_](.*([^a-z0-9_-]|[^-]-))?stage${WE}" "$lose" && git_stag
 #     Unterbefehl (git pull), ein anderes Programm mit dem Argument apply (kubectl apply),
 #     apply als Teil eines Pfads oder Namens (docs/apply.md, nur ohne Expansion und Klammer).
 #     Nennt der Befehl alias, entfaellt Stufe 2: git -c alias.a=apply a ist ein git apply.
+#   apply_rest 3 — wie 1, vom entfernten Aufruf bleibt das Wort git. Fuer die Suche nach add,
+#     commit und stage: In --no-add oder --exclude=add.md sind sie keine Befehle, dahinter
+#     (git apply p.patch; hub add .env) zaehlen sie wie bisher.
 # Zerlegt wird je Zeile an ; & | und runden Klammern. Das ist kein Parser: Faelschlich getrennt
 # wuerde nur innerhalb von Quotes, und ein Stueck mit einem Anfuehrungszeichen passt nie. Nicht
 # getrennt wird hinter \, < und > (\; ist ein Argument, >&x eine Umleitung, dahinter geht der
@@ -357,7 +354,7 @@ apply_rest() {
     n = split($0, stueck, "\n")
     for (i = 1; i <= n; i++) {
       t = stueck[i]; kern = t; sub(/[;&|]+$/, "", kern)
-      if (kern ~ SAUBER) continue
+      if (kern ~ SAUBER) { if (stufe == 3) print "git"; continue }
       if (stufe == 2) {
         gsub(GIT_APPLY, "&\001", t)
         gsub(GIT_ANDERS, " ", t)
@@ -376,6 +373,7 @@ laenge=$(printf '%s' "$befehl" | wc -c) || werkzeug_fehler wc
 laenge="${laenge//[!0-9]/}"
 [ -n "$laenge" ] || werkzeug_fehler wc
 APPLY_WORT="${WG}git[^a-z0-9_](.*[^a-z0-9_])?apply"
+lose_stage="$lose"
 if passt "${APPLY_WORT}${WE}" "$lose" && [ "$laenge" -gt "$LAENGE_MAX" ]; then
   git_stage=1
 elif passt "${APPLY_WORT}${WE}" "$lose"; then
@@ -391,7 +389,18 @@ elif passt "${APPLY_WORT}${WE}" "$lose"; then
   rest_apply=$(apply_rest 1 "$woertlich") || werkzeug_fehler awk
   rest_apply=$(lose_fassung "$rest_apply") || werkzeug_fehler tr
   passt "${APPLY_WORT}[^a-z0-9_](.*[^a-z0-9_-])?(--(ca|ind|3)|-[^[:space:]-]*3|-[^[:space:]]*[{])" "$rest_apply" && git_stage=1
+  # Nur ohne Expansion: Neben $ oder Backtick koennte ein Wort aus dem Aufruf weiterverwendet werden.
+  if [ "$expansion" -eq 0 ]; then
+    lose_stage=$(apply_rest 3 "$woertlich") || werkzeug_fehler awk
+    lose_stage=$(lose_fassung "$lose_stage") || werkzeug_fehler tr
+  fi
 fi
+# Befehle, die Inhalt aus dem Arbeitsbaum oder einem Patch in den Index bringen (Inventar:
+# hooks/README.md, "Grenzen"). stage ist dasselbe wie add. Die Option --stage (git ls-files
+# --stage) zaehlt nicht.
+passt "${WG}(add|commit)${WE}" "$lose_stage" && stagewort=1
+passt "${WG}git[^a-z0-9_](.*[^a-z0-9_])?(add|commit|update-index)${WE}" "$lose_stage" && git_stage=1
+passt "${WG}git[^a-z0-9_](.*([^a-z0-9_-]|[^-]-))?stage${WE}" "$lose_stage" && git_stage=1
 
 # Einfache Anfuehrungszeichen ueber mehrere Zeilen: Hinter der ersten Zeile mit ungerader Zahl
 # von ' ist nicht sicher, ob eine Zeile innen oder aussen beginnt. Wurde dort ein $ oder

@@ -54,7 +54,10 @@ jobs:
           jq --version
           zsh --version
 
+      # Die Wirkungsfaelle laufen unter bash und zsh; mit der Vorgabe ist fehlendes zsh ein Fehler.
       - name: Guard-Testsuite
+        env:
+          GUARD_WIRKUNG_SHELLS: bash zsh
         run: hooks/tests/test-guard.sh
 
       - name: Verhaltensvergleich mit dem Ausgangsstand

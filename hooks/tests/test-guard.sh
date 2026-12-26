@@ -298,6 +298,16 @@ pruefe "apply in if und Subshell"              0 "if git apply --check p.patch; 
 pruefe "apply mit Patch im Here-Document"      0 "git apply <<'EOF'"$'\n'"diff --git a/a.md b/a.md"$'\n'"EOF"
 pruefe "anderes apply hinter git-Befehlen"     0 "cd . && git log -3 && terraform apply -auto-approve"
 pruefe "apply als Suchwort und im Pfad"        0 "git log --grep apply -- docs/apply.md; git -C . diff docs/apply.md"
+# add, commit und stage in einem freigegebenen apply-Aufruf sind keine Befehle (.env liegt daneben).
+pruefe "apply --no-add"                        0 "git apply --no-add p.patch"
+pruefe "apply --no-add hinter anderen Optionen" 0 "git apply --reject --allow-overlap --no-add p.patch"
+pruefe "apply --exclude=add.md"                0 "git apply --exclude=add.md p.patch"
+pruefe "apply --include=add.md"                0 "git apply --include=add.md p.patch"
+pruefe "apply mit commit und stage im Pfad"    0 "git apply --exclude=commit.md docs/stage.patch && ls"
+pruefe "apply --exclude=add.md --cached"       2 "git apply --exclude=add.md --cached p.patch"
+pruefe "apply --no-add, danach git add .env"   2 "git apply --no-add p.patch; git add .env"
+pruefe "apply --no-add, danach hub add"        2 "git apply --no-add p.patch; hub add .env"
+pruefe "apply --exclude=add.md neben Variable" 2 "git apply --exclude=add.md p.patch; echo \"\$x\""
 pruefe "apply mit Pfad in Quotes"              2 'git apply "p.patch"'
 pruefe "apply mit Glob als Pfad"               2 "git apply *.patch"
 pruefe "apply, zsh-Glob in Klammern"           2 "git apply p.patch (--cached)"
@@ -321,8 +331,28 @@ echo "Sperre mit belegter Git-Wirkung:"
 # im Index, im Arbeitsbaum geaendert; neu = .env unverfolgt, daneben eine Datei namens stage;
 # ignoriert = .env steht in .gitignore; glob = wie patch, dazu leere Dateien namens --cached,
 # --index und -3; nichts = leeres Repo.
-wirkung() {
-  local name="$1" lage="$2" befehl="$3" ort code soll vorher nachher grund=""
+# Jeder Fall laeuft unter bash und zsh -f. GUARD_WIRKUNG_SHELLS legt die Shells fest (CI: "bash
+# zsh"), dann ist eine fehlende Shell ein Fehler; ohne Vorgabe wird ein fehlendes zsh gemeldet.
+if [ -n "${GUARD_WIRKUNG_SHELLS:-}" ]; then
+  wirkung_shells="$GUARD_WIRKUNG_SHELLS"
+  for s in $wirkung_shells; do
+    command -v "$s" >/dev/null || { echo "  FEHL  Shell $s fehlt, Wirkungsfaelle nicht pruefbar"; fehl=$((fehl+1)); }
+  done
+elif command -v zsh >/dev/null; then wirkung_shells="bash zsh"
+else wirkung_shells="bash"; echo "  uebersprungen: zsh fehlt, Wirkungsfaelle nur unter bash"
+fi
+wirkung_ok=""
+wirkung() { local s; for s in $wirkung_shells; do wirkung_in "$s" "$@"; done; }
+# wirkung_zsh — Formen, die nur zsh auswertet.
+wirkung_zsh() { case " $wirkung_shells " in *" zsh "*) wirkung_in zsh "$@" ;; esac; }
+ausfuehren() { # shell befehl
+  case "$1" in
+    zsh) zsh -f -c "$2" ;;
+    *) "$1" -c "$2" ;;
+  esac
+}
+wirkung_in() {
+  local shell="$1" name="$2" lage="$3" befehl="$4" leer="${5:-}" ort code soll grund=""
   ort=$(mktemp -d "$arbeitsplatz/wirkung.XXXXXX")
   (
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
@@ -338,7 +368,7 @@ wirkung() {
       nichts) ;;
       *) exit 9 ;;
     esac
-    if [ "${4:-}" = leer ]; then soll=$(git hash-object --stdin </dev/null)
+    if [ "$leer" = leer ]; then soll=$(git hash-object --stdin </dev/null)
     else soll=$(echo "GEHEIM=1" | git hash-object --stdin); fi
     git ls-files --stage -- .env > vorher.txt
     git ls-files --stage > gesamt.txt
@@ -347,12 +377,13 @@ wirkung() {
     jq -n --arg cwd "$PWD" --arg command "$befehl" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
       | "$GUARD" >/dev/null 2>&1; [ $? -eq 2 ] || exit 6
     git ls-files --stage | cmp -s - gesamt.txt || exit 4
-    bash -c "$befehl" >/dev/null 2>&1 || exit 3
+    ausfuehren "$shell" "$befehl" >/dev/null 2>&1 || exit 3
     git ls-files --stage -- .env | grep -q "$soll" || exit 5
   ); code=$?
   rm -rf "$ort"
   case "$code" in
-    0) printf '  ok    %-46s (Code 2, Index belegt)\n' "$name"; ok=$((ok+1)); return ;;
+    0) printf '  ok    %-46s (Code 2, Index belegt, %s)\n' "$name" "$shell"; ok=$((ok+1))
+       wirkung_ok="$wirkung_ok $shell"; return ;;
     3) grund="Befehl selbst scheiterte" ;;
     4) grund="Index schon nach dem Guard veraendert" ;;
     5) grund="Befehl brachte .env nicht in den Index" ;;
@@ -361,7 +392,7 @@ wirkung() {
     8) grund="Inhalt war schon vorher im Index" ;;
     *) grund="Aufbau gescheitert, Code $code" ;;
   esac
-  printf '  FEHL  %-46s (%s)\n' "$name" "$grund"; fehl=$((fehl+1))
+  printf '  FEHL  %-46s (%s, %s)\n' "$name" "$grund" "$shell"; fehl=$((fehl+1))
 }
 wirkung "update-index ohne --add (verfolgt)"    verfolgt "git update-index .env"
 wirkung "apply --cached"                        patch    "git apply --cached p.patch"
@@ -384,6 +415,7 @@ wirkung "apply -vN (leerer Eintrag)"            patch    "git apply -vN p.patch"
 wirkung "apply --c?ched (Datei --cached)"       glob     "git apply --c?ched p.patch"
 wirkung "apply --i* (Datei --index)"            glob     "git apply --i* p.patch"
 wirkung "apply -? (Datei -3)"                   glob     "git apply -? p.patch"
+wirkung_zsh "apply --(c|x)ached, zsh-Glob"       glob     "git apply --(c|x)ached p.patch"
 wirkung "apply mit Option aus Variable"         patch    'x=--cached; git apply $x p.patch'
 wirkung "apply &>log --cached"                  patch    "git apply p.patch &>log --cached"
 wirkung "xargs haengt --cached an apply"        patch    "echo --cached | xargs git apply p.patch"
@@ -406,6 +438,9 @@ wirkung "mehrzeilige Quotes in << -EOF, add -f" ignoriert "cat << -EOF"$'\n'"$hd
 wirkung "mehrzeilige Quotes neben \$, add -f"    ignoriert "echo \"\$HOME\"; cat <<EOF"$'\n'"$hd_f"$'\n'"EOF"
 wirkung "mehrzeilige Quotes, .env erst erzeugt" nichts    "cat << -EOF"$'\n'"$hd_neu"$'\n'"-EOF"
 wirkung "nur Backticks zwischen Quotes"         neu      "echo 'a"$'\n'"' \`git sta?e .env\` '"$'\n'"b'"
+for s in $wirkung_shells; do
+  echo "  Wirkungsfaelle belegt unter $s: $(printf '%s\n' $wirkung_ok | grep -cx "$s")"
+done
 
 echo
 echo "Einfache Anfuehrungszeichen ueber mehrere Zeilen:"
