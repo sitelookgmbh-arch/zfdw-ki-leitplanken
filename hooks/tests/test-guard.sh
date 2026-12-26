@@ -288,6 +288,23 @@ pruefe "Patch per Pipe an apply --cached"      2 "git diff --no-index /dev/null 
 pruefe "apply nur im Arbeitsbaum"              0 "git apply p.patch"
 pruefe "apply --check -p1"                     0 "git apply --check -p1 p.patch"
 pruefe "kubectl apply -f neben git"            0 "git status; kubectl apply -f stufe3.yaml"
+# Positivliste der apply-Argumente: woertlich bekannte Teile laufen durch, alles andere sperrt.
+pruefe "apply -p3"                             0 "git apply -p3 p.patch"
+pruefe "apply -C3"                             0 "git apply -C3 p.patch"
+pruefe "apply --check -p3"                     0 "git apply --check -p3 p.patch"
+pruefe "apply mit Langoptionen und --"         0 "git -C . apply --whitespace=fix --directory=docs/neu -R -- a/p.patch"
+pruefe "apply von stdin, Umleitungen"          0 "git apply - <p.patch >log 2>&1 && git apply p.patch &>log"
+pruefe "apply in if und Subshell"              0 "if git apply --check p.patch; then (git apply p.patch); fi"
+pruefe "apply mit Patch im Here-Document"      0 "git apply <<'EOF'"$'\n'"diff --git a/a.md b/a.md"$'\n'"EOF"
+pruefe "anderes apply hinter git-Befehlen"     0 "cd . && git log -3 && terraform apply -auto-approve"
+pruefe "apply als Suchwort und im Pfad"        0 "git log --grep apply -- docs/apply.md; git -C . diff docs/apply.md"
+pruefe "apply mit Pfad in Quotes"              2 'git apply "p.patch"'
+pruefe "apply mit Glob als Pfad"               2 "git apply *.patch"
+pruefe "apply, zsh-Glob in Klammern"           2 "git apply p.patch (--cached)"
+# Zweite Pruefung: Ein Programm, das git umhuellt, mit einer Indexoption (hub apply --3way).
+pruefe "Huelle: hub apply --3way"              2 "git status; hub apply --3way p.patch"
+pruefe "Huelle: hub apply -q3"                 2 "git status; hub apply -q3 p.patch"
+pruefe "Huelle: hub apply --ca"                2 "git status; hub apply --ca p.patch"
 pruefe "ls-files --stage vor fremdem Filter"   0 "git ls-files --stage | awk '{print \$4}'"
 pruefe "Branch namens stage"                   0 "git checkout stage"
 pruefe "stage ohne git"                        0 "npm run deploy -- stage"
@@ -295,11 +312,15 @@ rm -f p.patch
 
 echo
 echo "Sperre mit belegter Git-Wirkung:"
-# wirkung NAME LAGE BEFEHL — Der Guard muss mit 2 sperren, UND derselbe Befehl muss den Inhalt
+# wirkung NAME LAGE BEFEHL [leer] — Der Guard muss mit 2 sperren, UND derselbe Befehl muss den Inhalt
 # der geschuetzten Datei wirklich in den Index bringen (git ls-files --stage, Blob-Hash). Ohne
-# diese Kontrolle bliebe ein Fall gruen, dessen Befehl nie etwas bewirkt haette.
+# diese Kontrolle bliebe ein Fall gruen, dessen Befehl nie etwas bewirkt haette. Zwischen Guard
+# und Befehl muss der Index unveraendert sein (sonst haette der Guard selbst gestagt), und der
+# Befehl muss mit 0 enden. leer: Erwartet wird ein Eintrag ohne Inhalt (git apply -N).
 # LAGE: patch = p.patch legt .env an, die Datei selbst fehlt; verfolgt = .env mit altem Inhalt
-# im Index, im Arbeitsbaum geaendert; neu = .env unverfolgt, daneben eine Datei namens stage.
+# im Index, im Arbeitsbaum geaendert; neu = .env unverfolgt, daneben eine Datei namens stage;
+# ignoriert = .env steht in .gitignore; glob = wie patch, dazu leere Dateien namens --cached,
+# --index und -3; nichts = leeres Repo.
 wirkung() {
   local name="$1" lage="$2" befehl="$3" ort code soll vorher nachher grund=""
   ort=$(mktemp -d "$arbeitsplatz/wirkung.XXXXXX")
@@ -308,22 +329,32 @@ wirkung() {
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     cd "$ort" && git init -q . || exit 9
     case "$lage" in
-      patch) printf 'diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+GEHEIM=1\n' > p.patch ;;
+      patch | glob)
+        [ "$lage" = patch ] || : | tee ./--cached ./--index ./-3 >/dev/null
+        printf 'diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+GEHEIM=1\n' > p.patch ;;
       verfolgt) echo "ALT=1" > .env; git add -f .env; echo "GEHEIM=1" > .env ;;
       neu) echo "GEHEIM=1" > .env; echo x > stage ;;
+      ignoriert) echo "GEHEIM=1" > .env; echo ".env" > .gitignore ;;
+      nichts) ;;
+      *) exit 9 ;;
     esac
-    soll=$(echo "GEHEIM=1" | git hash-object --stdin)
+    if [ "${4:-}" = leer ]; then soll=$(git hash-object --stdin </dev/null)
+    else soll=$(echo "GEHEIM=1" | git hash-object --stdin); fi
     git ls-files --stage -- .env > vorher.txt
+    git ls-files --stage > gesamt.txt
     grep -q "$soll" vorher.txt && exit 8
     [ "$lage" != verfolgt ] || [ -s vorher.txt ] || exit 7
     jq -n --arg cwd "$PWD" --arg command "$befehl" '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $command}}' \
       | "$GUARD" >/dev/null 2>&1; [ $? -eq 2 ] || exit 6
-    bash -c "$befehl" >/dev/null 2>&1
+    git ls-files --stage | cmp -s - gesamt.txt || exit 4
+    bash -c "$befehl" >/dev/null 2>&1 || exit 3
     git ls-files --stage -- .env | grep -q "$soll" || exit 5
   ); code=$?
   rm -rf "$ort"
   case "$code" in
     0) printf '  ok    %-46s (Code 2, Index belegt)\n' "$name"; ok=$((ok+1)); return ;;
+    3) grund="Befehl selbst scheiterte" ;;
+    4) grund="Index schon nach dem Guard veraendert" ;;
     5) grund="Befehl brachte .env nicht in den Index" ;;
     6) grund="Guard sperrte nicht mit 2" ;;
     7) grund=".env war vorher nicht im Index" ;;
@@ -347,6 +378,16 @@ wirkung "git -c vor apply -q3"                  patch    "git -c color.ui=false 
 wirkung "git -C . vor apply -q3"                patch    "git -C . apply -q3 p.patch"
 wirkung "command git apply -q3"                 patch    "command git apply -q3 p.patch"
 wirkung "env git apply -q3"                     patch    "env git apply -q3 p.patch"
+wirkung "apply --3way"                          patch    "git apply --3way p.patch"
+wirkung "apply -N (leerer Eintrag)"             patch    "git apply -N p.patch" leer
+wirkung "apply -vN (leerer Eintrag)"            patch    "git apply -vN p.patch" leer
+wirkung "apply --c?ched (Datei --cached)"       glob     "git apply --c?ched p.patch"
+wirkung "apply --i* (Datei --index)"            glob     "git apply --i* p.patch"
+wirkung "apply -? (Datei -3)"                   glob     "git apply -? p.patch"
+wirkung "apply mit Option aus Variable"         patch    'x=--cached; git apply $x p.patch'
+wirkung "apply &>log --cached"                  patch    "git apply p.patch &>log --cached"
+wirkung "xargs haengt --cached an apply"        patch    "echo --cached | xargs git apply p.patch"
+wirkung "Alias fuer apply, Option aus Glob"     glob     "git -c alias.a=apply a --c?ched p.patch"
 hd_text="'\$(x=ad; git \${x}d .env)'"
 wirkung "Here-Document <<EOF"                   neu      "cat <<EOF"$'\n'"$hd_text"$'\n'"EOF"
 wirkung "Here-Document << -EOF"                 neu      "cat << -EOF"$'\n'"$hd_text"$'\n'"-EOF"
@@ -355,6 +396,15 @@ wirkung "Here-Document << -"                    neu      "cat << -"$'\n'"$hd_tex
 wirkung "Here-Document <<- EOF"                 neu      "cat <<- EOF"$'\n'"$hd_text"$'\n'"EOF"
 wirkung "Here-Document <<1.x"                   neu      "cat <<1.x"$'\n'"$hd_text"$'\n'"1.x"
 wirkung "Here-Document, Begrenzer nach Umbruch" neu      "cat <<\\"$'\n'"EOF"$'\n'"$hd_text"$'\n'"EOF"
+wirkung "Here-Document <<.EOF"                  neu      "cat <<.EOF"$'\n'"$hd_text"$'\n'".EOF"
+wirkung "Here-Document <<:"                     neu      "cat <<:"$'\n'"$hd_text"$'\n'":"
+# Die breite Messung sieht .env hier nicht (ignoriert, erst erzeugt); es sperrt allein die Regel
+# zu mehrzeiligen Quotes. Eine schon erkannte Expansion darf sie nicht abschalten.
+hd_f="'"$'\n'"'\$(x=ad; git \${x}d -f .env)'"$'\n'"'"
+hd_neu="'"$'\n'"'\$(echo GEHEIM=1 >.env; x=ad; git \${x}d .env)'"$'\n'"'"
+wirkung "mehrzeilige Quotes in << -EOF, add -f" ignoriert "cat << -EOF"$'\n'"$hd_f"$'\n'"-EOF"
+wirkung "mehrzeilige Quotes neben \$, add -f"    ignoriert "echo \"\$HOME\"; cat <<EOF"$'\n'"$hd_f"$'\n'"EOF"
+wirkung "mehrzeilige Quotes, .env erst erzeugt" nichts    "cat << -EOF"$'\n'"$hd_neu"$'\n'"-EOF"
 wirkung "nur Backticks zwischen Quotes"         neu      "echo 'a"$'\n'"' \`git sta?e .env\` '"$'\n'"b'"
 
 echo
@@ -471,6 +521,10 @@ fortlang=$(perl -e 'print "\\\n" x 150000; print "x"')
 pruefe_lang "viele Zeilenfortsetzungen, harmlos"      0 "" "git add harmlos.md && git commit -m '$fort'"
 pruefe_lang "viele Zeilenfortsetzungen, mit .env"     2 "" "git add .env && git commit -m '$fort'"
 pruefe_lang "100 Zeilenfortsetzungen, harmlos"        0 "" "git add harmlos.md && git commit -m '$fort100'"
+# git ... apply neben sehr viel Text: Die Zerlegung der apply-Aufrufe darf nicht ins Zeitlimit laufen.
+trenner=$(printf '%*s' 60000 '' | sed 's/ /a;b(c)/g')
+pruefe_lang "apply neben 360.000 Bytes, Trennzeichen" 2 "laenger als 50000" "git x; apply $trenner"
+pruefe_lang "apply unter der Grenze, Trennzeichen"  2 "" "git apply --cached p; ${trenner:0:49000}"
 pruefe_lang "Fortsetzungen weit ueber der Grenze"     2 "laenger als 50000" "git add harmlos.md && git commit -m '$fortlang'"
 # Schrittgrenze: Jedes $ in doppelten Anfuehrungszeichen ist ein eigener Zerlegungsschritt.
 dollar=$(perl -e 'print "\$" x 49000')

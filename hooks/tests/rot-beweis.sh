@@ -107,6 +107,11 @@ EOF
 ersatz heredoc_minus <<'EOF'
 passt "<<-?[[:blank:]]*[^[:blank:]'\"\\<-]" "$zeile" && ohne_einfache="$zeile"
 EOF
+# Fixrunde 2 zu #49, M-A1: Als offen gelten nur Begrenzer, die mit einem Wortzeichen beginnen,
+# und die Formen mit Minus; <<.EOF und <<: fallen durch.
+ersatz heredoc_wort <<'EOF'
+passt "<<([[:alnum:]_]|[[:blank:]]+[-[:alnum:]_]|-[[:blank:]]*[-[:alnum:]_])" "$zeile" && ohne_einfache="$zeile"
+EOF
 # Nachtrag zu #45: Musterzeilen wieder per tr, ohne Statuspruefung.
 ersatz musterzeile_tr <<'EOF'
       zeile="$(printf '%s' "$zeile" | tr -d '[:space:]')"
@@ -266,7 +271,7 @@ mutante "\$'…' wie einfache Quotes" "$(ersetze '^ohne_einfache=' ansi1 | sed '
 # 22. Relevanz ohne Entquotung: g"i"t wird nicht als git erkannt.
 mutante "Entquotung entfernt" '/^lose=/{print "lose=$(printf \"%s\" \"$zeile\" | tr \"\\n\\t\" \"  \" | tr \"A-Z\" \"a-z\")"; next} {print}'
 # 23. Relevanz achtet auf Gross-/Kleinschreibung: GIT add uebersehen (macOS startet /usr/bin/GIT).
-mutante "GIT in Grossbuchstaben uebersehen" '/^lose=/{sub(/ \| tr .A-Z. .a-z.\) \|\| werkzeug_fehler tr$/, ") || werkzeug_fehler tr")} {print}'
+mutante "GIT in Grossbuchstaben uebersehen" '/^lose_fassung/{sub(/ \| tr .A-Z. .a-z.; [}]$/, "; }")} {print}'
 # 24. Zeilenfortsetzung nicht entfernt: g\<Zeilenende>it wird uebersehen.
 mutante "Zeilenfortsetzung nicht entfernt" '/^zeile="[$][{]zeile%x[}]"/{print "zeile=\"$befehl\""; next} {print}'
 # 25. $ in einfachen Quotes zaehlt wieder als Expansion (Fehlalarm B4, #26).
@@ -357,19 +362,38 @@ mutante "Musterzeilen per tr ohne Pruefung" "$(ersetze '^      zeile="[$][{]zeil
 mutante "git stage uebersehen" '/^passt .*stage[$][{]WE[}]" "[$]lose"/{next} {print}' 'git stage: Datei benannt'
 mutante "git stage nicht gemessen" '/a_unter=add   # git-stage/{next} {print}' 'git stage harmlos, .env daneben'
 mutante "update-index uebersehen" '{sub(/commit[|]update-index[)]/, "commit)")} {print}' 'update-index ohne --add (verfolgt)'
-mutante "apply --cached uebersehen" '/^passt .*[?]apply/{next} {print}' 'apply --cached'
+mutante "apply: Positivliste ohne Wirkung" '/^  passt "[$][{]APPLY_WORT[}][$][{]WE[}]" "[$]rest_apply"/{next} {print}' \
+  'apply --c?ched (Datei --cached)'
 # A2: mehrzeilige Quotes, Here-Document ohne Quotes, Kommentar mit Backslash am Zeilenende.
 mutante "mehrzeilige Quotes je Zeile gestrichen" '/^  if \[ "[$]verdeckt" != 0 \]; then$/{print "  if false; then"; next} {print}' \
   'Expansion zwischen mehrzeiligen Quotes'
 mutante "Here-Document ohne Quotes uebersehen" '/^passt "<<[(]/{next} {print}' 'Here-Document ohne Quotes expandiert'
 # Fixrunde 1 zu #49: H1 (Buendel nur mit bekannten Buchstaben), H2 (Begrenzer mit -), M1
 # (Abkuerzungen nur ab --cach/--index/--3way; im Quote-Zweifel zaehlt nur $, kein Backtick).
-mutante "apply: Buendel nur mit bekannten Buchstaben" '{sub(/-\[\^\[:space:\]-\]\*3/, "-[nrvz]*3")} {print}' 'apply -q3'
+mutante "apply: Buendel nur mit bekannten Buchstaben" '{sub(/-\[\^\[:space:\]-\]\*3/, "-[nrvz]*3")} {print}' 'Huelle: hub apply -q3'
 mutante "Here-Document mit Minus-Begrenzer uebersehen" "$(ersetze '^passt "<<[(]' heredoc_minus)" 'Here-Document << -EOF'
-mutante "apply: kuerzeste Abkuerzungen uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(cach|index|3way)")} {print}' 'apply --ca (kuerzeste Form)'
+mutante "apply: kuerzeste Abkuerzungen uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(cach|index|3way)")} {print}' 'Huelle: hub apply --ca'
 mutante "Backtick im Quote-Zweifel uebersehen" '/gsub\(\/\[[$]`\]\/, "", ganz\)/{gsub(/\[[$]`\]/, "[$]")} {print}' 'nur Backticks zwischen Quotes'
 mutante "Quotes in verbundenen Zeilen gestrichen" '/^ohne_einfache=/{sub(/"[$]befehl"/, "\"$zeile\"")} {print}' \
   'Kommentar endet auf Backslash'
+# Fixrunde 2 zu #49. H-N1: Eine erkannte Expansion schaltet die Mehrzeilen-Sperre wieder ab.
+mutante "Mehrzeilen-Sperre nur ohne Expansion" \
+  '/^if \[ "[$]git_stage" -eq 0 \]; then$/{print "if [ \"$git_stage\" -eq 0 ] && [ \"$expansion\" -eq 0 ]; then"; next} {print}' \
+  'mehrzeilige Quotes in << -EOF, add -f'
+# H-A1: die Positivliste an einzelnen Stellen zu weit.
+mutante "apply: --cached in der Positivliste" '{sub(/--\(check[|]stat/, "--(check|cached|stat")} {print}' 'apply --cached'
+mutante "apply: Globzeichen in der Positivliste" '{sub(/-\[Rvqz\]/, "-[Rvqz?]")} {print}' 'apply -? (Datei -3)'
+mutante "apply: -N in der Positivliste" '{sub(/-\[Rvqz\]/, "-[RvqzN]")} {print}' 'apply -N (leerer Eintrag)'
+mutante "apply: xargs als harmloser Vorsatz" '{sub(/[|]command[|]env[|]/, "|command|xargs|env|")} {print}' \
+  'xargs haengt --cached an apply'
+mutante "apply: &> als Trenner gelesen" '/^    gsub\(\/&>\//{next} {print}' 'apply &>log --cached'
+mutante "apply: Alias entwertet" '/^  case "[$]lose" in \*alias\*/{next} {print}' 'Alias fuer apply, Option aus Glob'
+# M-A1 und M-N1, die drei Mutanten der Codex-Pruefung.
+mutante "apply: --3way uebersehen" '{sub(/--\(ca[|]ind[|]3\)/, "--(ca|ind)")} {print}' 'Huelle: hub apply --3way'
+mutante "Begrenzer nur mit Wortzeichen oder Minus" "$(ersetze '^passt "<<[(]' heredoc_wort)" 'Here-Document <<.EOF'
+mutante "Guard stagt selbst und sperrt dann" \
+  '{print} /^befehl_ort=/{print "case \"$befehl\" in \"git apply --cached \"*) (cd \"$befehl_ort\" && eval \"$befehl\") ;; esac"}' \
+  'Index schon nach dem Guard veraendert'
 # A3: Leerzeichen im Schutzmuster.
 mutante "Leerzeichen im Muster entfernt" "$(ersetze '^      zeile="[$][{]zeile#.*space' musterzeile_leer)" \
   'Muster mit Leerzeichen, Bulk-Add'

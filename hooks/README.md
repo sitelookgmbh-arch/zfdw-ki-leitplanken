@@ -266,7 +266,7 @@ schützt er gar nichts mehr.
   | `git add`, `git stage` (Synonym) | gemessen |
   | `git commit -a`, `git commit <pfad>` | gemessen |
   | `git update-index` (mit und ohne `--add`) | gesperrt, nicht messbar |
-  | `git apply --cached`, `--index`, `-3`/`--3way`, auch abgekürzt (`--ca`) und gebündelt (`-q3`) | gesperrt; ohne diese Optionen ändert `apply` nur den Arbeitsbaum und läuft durch |
+  | `git apply` | läuft nur durch, wenn jedes Argument auf der Positivliste steht (unten); dann ändert es nur den Arbeitsbaum. Sonst gesperrt, etwa mit `--cached`, `--index`, `-3`/`--3way` oder `-N` (legt einen leeren Eintrag an) |
   | `git mv` | **nicht abgedeckt:** ändert den Pfad einer verfolgten Datei; das Ziel kann ein geschützter Name sein |
   | `git read-tree`, `git checkout <commit> -- <pfad>`, `git restore --staged`, `git reset <commit> -- <pfad>` | **nicht abgedeckt:** holen Inhalt, der schon im Repo liegt |
   | `git merge`, `pull`, `rebase`, `cherry-pick`, `revert`, `stash pop --index` | **nicht abgedeckt:** ebenso |
@@ -276,6 +276,24 @@ schützt er gar nichts mehr.
   einen Merge-Commit, den Git selbst abschließt, tut es `pre-merge-commit`. Cherry-Pick, Revert und
   Rebase ohne Konflikt sowie `git am` lösen keinen von beiden aus, ein Fast-Forward ebenso wenig. Am Index vorbei speichern `git hash-object -w`, `git stash -u`,
   `git tag -F <datei>` und `git fast-import` Inhalt im Repo; auch sie sieht der Guard nicht.
+- **Positivliste für `git apply`.** Eine Indexoption kann auch als Abkürzung (`--ca`), im Bündel
+  (`-q3`), aus einem Glob (`--c?ched` neben einer Datei `--cached`), aus Klammern, Quotes oder einer
+  Variable entstehen. Der Guard sucht sie deshalb nicht, sondern lässt nur durch, was vollständig aus
+  diesen Teilen besteht:
+  - **Optionen, einzeln und ausgeschrieben:** `--check`, `--stat`, `--numstat`, `--summary`, `--apply`,
+    `-R`/`--reverse`, `-v`/`--verbose`, `-q`/`--quiet`, `-z`, `-p<zahl>`, `-C<zahl>`, `--reject`,
+    `--recount`, `--unidiff-zero`, `--allow-empty`, `--allow-overlap`, `--no-add`, `--inaccurate-eof`,
+    `--ignore-whitespace`, `--ignore-space-change`, `--whitespace=<wort>` sowie `--directory=`,
+    `--exclude=` und `--include=` mit Zeichen aus `A-Z a-z 0-9 . _ / + -`.
+  - **Patch:** ein Pfad aus denselben Zeichen, der nicht mit `-` beginnt; `-` für stdin; `--` vor Pfaden.
+  - **Umleitungen** auf einen solchen Pfad (`<p.patch`, `>log`, `2>&1`, `&>log`) und ein
+    Here-Document mit Begrenzer in einfachen Anführungszeichen (`<<'EOF'`).
+  - **Davor:** Zeilenanfang oder `;`, `&&`, `||`, `|`, `(`, dann höchstens `if`, `then`, `do`, `!`,
+    `command`, `env` und Ähnliches, vor `apply` nur `-C <pfad>`, `-c <name>=<wert>`, `--no-pager`, `-P`.
+    `xargs git apply` sperrt, weil `xargs` Argumente anhängt.
+
+  Ein anderer git-Unterbefehl oder ein anderes Programm (`git pull && kubectl apply -f x.yaml`) zählt
+  nicht. Nennt der Befehl `alias`, entfällt diese Unterscheidung.
 - **Positivliste: gemessen wird nur die einfache Form.** Eine Zeile, die `git` und `add`
   (`stage` gilt gleich) oder `commit` nennt, muss vollständig aus einfachen Abschnitten bestehen (getrennt an `;`,
   `&&`, `||`, `|`, `&`, Zeilenumbruch):
@@ -377,8 +395,11 @@ schützt er gar nichts mehr.
   - Subshells und Blöcke: `(git add x)`, `{ git add x; }`.
   - `git update-index` in jeder Form, auch `--refresh`, `--chmod` und `--skip-worktree`. Ausweg
     für Rechte: `chmod +x x.sh`, dann `git add x.sh`.
-  - `git apply` mit jeder Kurzoption, die eine `3` enthält, auch `-p3` und `-C3`, und mit jeder
-    Option, die eine `{` enthält: Der Guard führt keine Liste der bündelbaren Buchstaben.
+  - `git apply` mit allem außerhalb seiner Positivliste, auch wenn es harmlos ist: `git apply "$p"`,
+    `git apply "p.patch"`, `git apply *.patch`, `git apply ~/p.patch`, `-vq`,
+    `--directory='{docs}'`. Ausweg: den Pfad wörtlich und ohne Quotes nennen, Optionen einzeln.
+  - Text, der `git` und danach `apply` nennt, wenn auf `git` kein anderes Wort folgt
+    (`echo "nutze git, apply …"`), und ein Befehl über 50.000 Bytes, der beides nennt.
   - Das Wort `stage` hinter `git` in einer nicht einfachen Zeile (`git checkout stage && npm test`).
     `git checkout stage` allein und `git ls-files --stage` laufen durch.
   - Text, der `git` und `add`/`commit` nur **nennt**: `echo 'bitte git add'`,
@@ -415,8 +436,10 @@ schützt er gar nichts mehr.
   `"` oder `\` beginnt; jeder andere zählt als offen (`<<EOF`, `<<-EOF`, `<< -EOF`, `<<--EOF`, `<<1.x`).
 - **Einfache Anführungszeichen über mehrere Zeilen.** Hinter der ersten Zeile mit einer ungeraden
   Zahl von `'` ist nicht sicher, was innerhalb und was außerhalb steht. Steht dahinter ein `$` oder
-  Backtick zwischen zwei `'` und ist sonst keine Expansion sichtbar, sperrt er mit Exit 2 („nicht
-  sicher zerlegbar“), auch ohne geschützte Datei. Ausweg: die Befehle einzeln aufrufen. Ein
+  Backtick zwischen zwei `'`, sperrt er mit Exit 2 („nicht sicher zerlegbar“), auch ohne geschützte
+  Datei und auch, wenn schon eine andere Expansion sichtbar ist: Die breite Messung sieht ignorierte
+  und erst später erzeugte Dateien nicht. Ausgenommen sind Zeilen mit `git add`/`git commit`, die
+  vollständig zerlegt oder ohnehin gesperrt werden. Ausweg: die Befehle einzeln aufrufen. Ein
   mehrzeiliges `awk '…'` mit `$1` auf einer eigenen Zeile wird wie bisher breit gemessen, mehrzeiliger
   Text ohne `$` läuft durch.
 - **Grenzen, nicht erkennbar:**
@@ -427,8 +450,8 @@ schützt er gar nichts mehr.
   - Ein Unterbefehl, der erst durch eine Expansion entsteht, ohne dass `add`/`commit` in der
     Zeile steht (`git $(printf 'a%sd' d) .env`): breit gemessen, aber nur im Repo aus `cwd` und
     ohne ignorierte Dateien. Käme so ein `-f` zustande, bliebe eine ignorierte `.env` unbemerkt.
-  - Optionen von `git apply`, die erst eine Variable ergibt (`x=--cached; git apply $x p.patch`):
-    breit gemessen wie jede Expansion. Der Patch selbst wird nicht gelesen.
+  - Der Inhalt eines Patches wird nicht gelesen: `git apply p.patch` kann eine geschützte Datei im
+    Arbeitsbaum anlegen. Gemessen wird sie beim nächsten `git add`.
   - Ein Unterbefehl, der erst durch einen Glob entsteht (`git sta?e .env` neben einer Datei namens
     `stage`): nicht erkannt.
   - Skripte, `make`, `source`/`.`, Shell-Funktionen und -Aliase, die selbst `git` aufrufen.
