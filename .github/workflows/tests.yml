@@ -60,6 +60,10 @@ jobs:
           GUARD_WIRKUNG_SHELLS: bash zsh
         run: hooks/tests/test-guard.sh
 
+      # Die Befehlsbloecke aus README.md und hooks/README.md, unter bash und im interaktiven zsh.
+      - name: Einbau nach Anleitung (Bloecke der READMEs ausfuehren)
+        run: hooks/tests/test-einbau.sh
+
       - name: Verhaltensvergleich mit dem Ausgangsstand
         run: python3 hooks/tests/test-verhaltensvergleich.py
 
