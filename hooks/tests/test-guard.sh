@@ -309,6 +309,25 @@ pruefe "apply mit commit und stage im Pfad"    0 "git apply --exclude=commit.md 
 pruefe "apply --exclude=add.md --cached"       2 "git apply --exclude=add.md --cached p.patch"
 pruefe "apply --no-add, danach git add .env"   2 "git apply --no-add p.patch; git add .env"
 pruefe "apply --no-add, danach hub add"        2 "git apply --no-add p.patch; hub add .env"
+# Neben dem freigegebenen Aufruf zaehlt jeder Befehl fuer den Index weiter, gleich hinter welchem Trenner.
+fa="git apply --no-add p.patch"
+pruefe "frei && git add"                       2 "$fa && git add .env"
+pruefe "frei || git add"                       2 "$fa || git add .env"
+pruefe "frei & git add"                        2 "$fa & git add .env"
+pruefe "frei | git add"                        2 "$fa | git add .env"
+pruefe "frei, Umbruch, git add -f"             2 "$fa"$'\n'"git add -f .env"
+pruefe "frei in Subshell mit git add -f"       2 "($fa; git add -f .env)"
+pruefe "frei && git commit -am"                2 "$fa && git commit -am x"
+pruefe "frei && git stage -f"                  2 "$fa && git stage -f .env"
+pruefe "frei && git update-index --add"        2 "$fa && git update-index --add .env"
+pruefe "frei && git apply --cached"            2 "$fa && git apply --cached q.patch"
+pruefe "frei, Kommentar, Umbruch, git add -f"  2 "$fa # kommentar"$'\n'"git add -f .env"
+pruefe "frei;git add -f ohne Leerzeichen"      2 "git apply --exclude=add.md p.patch;git add -f .env"
+pruefe "frei&&git add -f ohne Leerzeichen"     2 "$fa&&git add -f .env"
+pruefe "frei >log; git add -f"                 2 "$fa >log; git add -f .env"
+pruefe "frei in { } mit git add -f"            2 "{ $fa; git add -f .env; }"
+pruefe "frei mit git add -f in \$( )"          2 "$fa \$(git add -f .env)"
+pruefe "frei mit git add -f in Backticks"      2 "$fa \`git add -f .env\`"
 pruefe "apply mit Pfad in Quotes"              2 'git apply "p.patch"'
 pruefe "apply mit Glob als Pfad"               2 "git apply *.patch"
 pruefe "apply, zsh-Glob in Klammern"           2 "git apply p.patch (--cached)"
@@ -331,7 +350,7 @@ echo "Sperre mit belegter Git-Wirkung:"
 # LAGE: patch = p.patch legt .env an, die Datei selbst fehlt; verfolgt = .env mit altem Inhalt
 # im Index, im Arbeitsbaum geaendert; neu = .env unverfolgt, daneben eine Datei namens stage;
 # ignoriert = .env steht in .gitignore; glob = wie patch, dazu leere Dateien namens --cached,
-# --index und -3; nichts = leeres Repo.
+# --index und -3; neben = .env unverfolgt, p.patch legt nur neu.md an; nichts = leeres Repo.
 # Jeder Fall laeuft unter bash und zsh -f. GUARD_WIRKUNG_SHELLS legt die Shells fest (CI: "bash
 # zsh"), dann ist eine fehlende Shell ein Fehler; ohne Vorgabe wird ein fehlendes zsh gemeldet.
 if [ -n "${GUARD_WIRKUNG_SHELLS:-}" ]; then
@@ -366,6 +385,9 @@ wirkung_in() {
       verfolgt) echo "ALT=1" > .env; git add -f .env; echo "GEHEIM=1" > .env ;;
       neu) echo "GEHEIM=1" > .env; echo x > stage ;;
       ignoriert) echo "GEHEIM=1" > .env; echo ".env" > .gitignore ;;
+      neben)
+        echo "GEHEIM=1" > .env
+        printf 'diff --git a/neu.md b/neu.md\nnew file mode 100644\n--- /dev/null\n+++ b/neu.md\n@@ -0,0 +1 @@\n+x\n' > p.patch ;;
       nichts) ;;
       *) exit 9 ;;
     esac
@@ -421,6 +443,8 @@ wirkung "apply mit Option aus Variable"         patch    'x=--cached; git apply 
 wirkung "apply &>log --cached"                  patch    "git apply p.patch &>log --cached"
 wirkung "xargs haengt --cached an apply"        patch    "echo --cached | xargs git apply p.patch"
 wirkung "Alias fuer apply, Option aus Glob"     glob     "git -c alias.a=apply a --c?ched p.patch"
+wirkung "frei && git add, Wirkung"              neben    "$fa && git add .env"
+wirkung "frei, Umbruch, git add, Wirkung"       neben    "$fa"$'\n'"git add .env"
 hd_text="'\$(x=ad; git \${x}d .env)'"
 wirkung "Here-Document <<EOF"                   neu      "cat <<EOF"$'\n'"$hd_text"$'\n'"EOF"
 wirkung "Here-Document << -EOF"                 neu      "cat << -EOF"$'\n'"$hd_text"$'\n'"-EOF"

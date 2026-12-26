@@ -431,6 +431,8 @@ mutante "apply: --no-add sperrt ueber den Wortteil" '/^    lose_stage=[$][(]appl
   'apply --no-add  '
 mutante "apply: git verschwindet mit dem Aufruf" '{sub(/if [(]stufe == 3[)] print "git"; /, "")} {print}' \
   'apply --no-add, danach hub add'
+mutante "apply: Rest der Zeile mit entfernt" '{sub(/if [(]stufe == 3[)] print "git"; continue/, "if (stufe == 3) { print \"git\"; break } continue")} {print}' \
+  'frei && git add  '
 mutante "apply: add neben Variable entfernt" '/^  if \[ "[$]expansion" -eq 0 \]; then$/{print "  if true; then"; next} {print}' \
   'apply --exclude=add.md neben Variable'
 # A3: Leerzeichen im Schutzmuster.
