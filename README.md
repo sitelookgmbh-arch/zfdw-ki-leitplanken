@@ -95,10 +95,12 @@ beispiele/   eine ausgefüllte Sprint-Datei, frei erfunden
 Nicht alles auf einmal. Die Reihenfolge, die sich bewährt hat:
 
 **1. Der Guard, bevor irgendetwas anderes — als Paar mit dem pre-commit-Hook.** Er ist der einzige
-Teil, dessen Fehlen echten Schaden anrichten kann:
+Teil, dessen Fehlen echten Schaden anrichten kann. `neu` kopiert nur, was fehlt; Vorhandenes bleibt
+unverändert. `.gitleaks.toml` ist die Scanner-Konfiguration für Schicht 2 und 3, und ohne den
+Scanner `gitleaks` blockiert der pre-commit:
 
 ```bash
-neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+neu() {
   if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
   mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
 }
@@ -108,8 +110,8 @@ neu hooks/settings.json.vorlage .claude/settings.json 644
 neu hooks/geschuetzte-pfade.vorlage .claude/geschuetzte-pfade 644
 neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
 neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
-neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644   # Scanner-Konfiguration für Schicht 2 und 3
-brew install gitleaks                                # ohne Scanner blockiert der pre-commit
+neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644
+brew install gitleaks
 hooks/tests/test-guard.sh
 ```
 
@@ -141,12 +143,17 @@ Kundendaten**.
 `CLAUDE.md`), Richtwert 200 Zeilen. Was rausfliegt,
 wandert in einen Skill und hinterlässt einen Anker.
 
-**3. Der erste Sprint.** Beim nächsten Vorhaben, das größer ist als ein Commit:
+**3. Der erste Sprint.** Beim nächsten Vorhaben, das größer ist als ein Commit. Vorhandene Dateien
+überschreibt der Block nicht, er meldet sie:
 
 ```bash
-mkdir -p docs/plan
-cp vorlagen/PLAN.md vorlagen/sprint-NN.md docs/plan/
-cp commands/*.md .claude/commands/
+neu() {
+  if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
+}
+neu vorlagen/PLAN.md docs/plan/PLAN.md 644
+neu vorlagen/sprint-NN.md docs/plan/sprint-NN.md 644
+for datei in commands/*.md; do neu "$datei" ".claude/$datei" 644; done
 ```
 
 Dann `/sprint-planen <dein Vorhaben>`. Wie eine ausgefüllte Sprint-Datei am Ende eines Abschnitts
@@ -157,10 +164,10 @@ auf.
 
 **Wenn du selbst aus Kundenarbeit destillierst:** vor der ersten Veröffentlichung
 [06 — Herkunft und Weitergabe](methode/06_Herkunft-und-Weitergabe.md) lesen und das Gate scharf
-stellen:
+stellen. In `.herkunft-begriffe` gehören die eigenen Kunden:
 
 ```bash
-cp werkzeuge/herkunft-begriffe.vorlage .herkunft-begriffe   # auf die eigenen Kunden setzen
+[ -e .herkunft-begriffe ] || cp werkzeuge/herkunft-begriffe.vorlage .herkunft-begriffe
 werkzeuge/herkunft-check.sh
 ```
 
@@ -168,7 +175,7 @@ Wer Fälle aus dem eigenen Betrieb veröffentlicht (wie in `praxisfaelle/`), leg
 Namen des Betriebs fest; für `praxisfaelle/` verlangt das Gate diese zweite Liste:
 
 ```bash
-cp werkzeuge/herkunft-begriffe-infrastruktur.vorlage .herkunft-begriffe-infrastruktur
+[ -e .herkunft-begriffe-infrastruktur ] || cp werkzeuge/herkunft-begriffe-infrastruktur.vorlage .herkunft-begriffe-infrastruktur
 werkzeuge/herkunft-check.sh praxisfaelle
 ```
 
@@ -186,10 +193,10 @@ und schreibt. Werkzeugabhängig sind nur die Stellen, an denen sich das Werkzeug
 | Slash-Commands | `.claude/commands/` | als Prompt-Datei verwendbar | als Prompt-Datei verwendbar |
 | Ausgang sperren ([10](methode/10_Fremdtext-ist-Daten.md)) | `permissions` deny/ask | Sandbox- und Freigabestufen | je nach Werkzeug |
 
-**Codex:**
+**Codex:** Auch hier kopiert `neu` nur, was fehlt.
 
 ```bash
-neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+neu() {
   if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
   mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
 }
@@ -210,10 +217,11 @@ ist (laut Codex-Doku); sonst ist der Guard dort schlicht nicht aktiv.
 
 **Jeder andere Assistent — und jeder Mensch:** den Guard ablegen (`.claude/hooks/`,
 `.codex/hooks/` oder `.githooks/`) und den pre-commit-Hook einhängen, dazu pre-merge-commit für
-Merges, die Git ohne Konflikt selbst abschließt:
+Merges, die Git ohne Konflikt selbst abschließt. Ohne den Scanner `gitleaks` blockiert der
+pre-commit:
 
 ```bash
-neu() {   # neu <quelle> <ziel> <rechte>: kopiert nur, was fehlt; Vorhandenes bleibt unverändert
+neu() {
   if [ -e "$2" ] || [ -L "$2" ]; then echo "VORHANDEN, nicht kopiert: $2"; return 0; fi
   mkdir -p "$(dirname "$2")" && cp "$1" "$2" && chmod "$3" "$2"
 }
@@ -222,7 +230,7 @@ neu hooks/geschuetzte-pfade.vorlage .geschuetzte-pfade 644
 neu hooks/gitleaks.toml.vorlage .gitleaks.toml 644
 neu hooks/pre-commit.vorlage .git/hooks/pre-commit 755
 neu hooks/pre-merge-commit.vorlage .git/hooks/pre-merge-commit 755
-brew install gitleaks   # ohne Scanner blockiert der pre-commit
+brew install gitleaks
 ```
 
 Auch hier gilt: Was als „VORHANDEN“ gemeldet wird,
