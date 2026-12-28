@@ -1,7 +1,7 @@
 # 02 — Schichten: Anweisung, Hook, Skill, Command
 
 > **Kurz:** Vier Orte, an denen eine Regel für einen KI-Assistenten stehen kann. Die Wahl des Ortes
-> entscheidet darüber, **ob die Regel überhaupt wirkt** — nicht ihre Formulierung.
+> bestimmt mit, **ob die Regel überhaupt wirkt** — nicht nur ihre Formulierung.
 
 ## Das Problem
 

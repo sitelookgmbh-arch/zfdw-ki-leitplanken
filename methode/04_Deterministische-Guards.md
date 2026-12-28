@@ -46,8 +46,8 @@ oder eine Variable, ist sein Ergebnis „unbekannt", nicht „unbedenklich" — 
 unbekannt: blocken und sagen, was fehlt. Das ist dieselbe Regel wie beim Prüfskript in
 [05](05_Verifikation-statt-Behauptung.md), nur mit umgekehrtem Vorzeichen: Ein Prüfskript ohne
 Voraussetzung darf nicht Grün melden, ein Guard ohne Voraussetzung nicht Durchfahrt. Ein Schutz, der
-auf einem frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner, weil
-niemand ihn vermisst.
+auf einem frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist gefährlicher als gar keiner,
+weil niemand ihn vermisst.
 
 **Fehlalarme kosten mehr als sie scheinen.** Ein Guard, der zu oft grundlos blockt, wird umgangen —
 und danach schützt er gar nichts mehr. Zur Testsuite gehören deshalb ausdrücklich die Fälle, die

@@ -118,7 +118,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
 
 - Der Testbestand unter `testbestand/` ist frei erfunden. Jede bekannte Falle steht darin einmal.
 - Zwei Teile entstehen erst im Test: ein Eintrag mit kaputtem UTF-8 und der Git-Verlauf für die Löschungen.
-- Der Rot-Beweis setzt 53 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
+- Der Rot-Beweis setzt 54 Mutanten ein, und jeder muss einen Test **fachlich** rot machen: Der Mutant muss starten (`--help`), und der Test muss an einer Erwartung scheitern, nicht an einem Fehler. Die ersten zehn:
   - unscharfer Ausschluss,
   - Anker immer gültig,
   - interner Verweis als Herkunft,
@@ -131,7 +131,7 @@ python3 untersuchungen/u10-agentengedaechtnis/messung/test_zaehlen.py
   - fehlende Zuordnung unbemerkt.
 - 20 decken die erste Fixrunde nach der Prüfung ab, je Punkt mindestens einer: Aufruffehler mit Argument, SIGINT und geschlossene Pipe mit Traceback, Git-Umgebung übernommen, übergeordneter Ordner ungeprüft, Ziel beschrieben statt ersetzt, CRLF unlesbar, Blockwert gelesen, Verweis nur nach Dateiname, Adresse nicht extern, offener Wikilink, Markdown-Verweise aus, GitHub ohne Hostgrenze, PR-Adressen aus, grobe Datumsprüfung, Pfad mit Leerzeichen nur erstes Wort, Merge-Commit ohne `--cc`, Restverweis und interner Verweis nur ohne Ordner, Leckschutz ohne Dateinamen allein.
 - 11 decken die zweite Fixrunde ab: Folgezeilen und Resttext im Geltungsfeld erlaubt, Kommentar im Geltungsfeld nicht entfernt, `mailto:` im Fließtext nicht extern, GitHub im Pfad einer fremden Adresse, keine NFC-Angleichung, Unterordner erlaubt, Verlauf mit Unterordnern, SIGTERM unbehandelt, Signale beim Anlegen nicht blockiert, Aufräumen beim Abbruch aus.
-- 9 decken die Abschlussrunde ab: fremde Namen erlaubt, NFC-Kollision erlaubt, Lesefehler im Unterordner übergangen, Ordner-Symlink erlaubt, Kommentarzeile nach einem Geltungsfeld erlaubt, Adresse mit `[` im Host nach `github.com` durchsucht, Leckschutz nur für Überschriften erster Ebene, Frage 5 ohne Leckschutz, Klasse `doppelt` fehlt.
+- 10 decken die Abschlussrunde ab: fremde Namen erlaubt, NFC-Kollision erlaubt, Lesefehler im Unterordner der Quelle übergangen, Lesefehler im Unterordner von `--vault` oder `--transkripte` übergangen, Ordner-Symlink erlaubt, Kommentarzeile nach einem Geltungsfeld erlaubt, Adresse mit `[` im Host nach `github.com` durchsucht, Leckschutz nur für Überschriften erster Ebene, Frage 5 ohne Leckschutz, Klasse `doppelt` fehlt.
 - 3 decken die Schlusskorrektur ab: `[` nur am Hostanfang erkannt, Überschrift ohne Einrückung und Schlusszeichen, Git-Modus ungeprüft.
 
 ## Grenzen

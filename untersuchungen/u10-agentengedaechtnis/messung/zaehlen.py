@@ -317,7 +317,7 @@ def pfade_unter(wurzel):
     """Relative Pfade (mit /) aller Dateien unter wurzel, ohne .git."""
     pfade = set()
     if wurzel:
-        for dp, dn, fn in os.walk(wurzel):
+        for dp, dn, fn in os.walk(wurzel, onerror=walk_fehler):
             dn[:] = [d for d in dn if d != ".git"]
             rel = os.path.relpath(dp, wurzel)
             for f in fn:
