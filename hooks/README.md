@@ -231,8 +231,8 @@ rm kunden-probe.csv
 
 Danach dieselbe Pfadregel in `.gitleaks.toml` nachziehen.
 
-Die Suite enthält bewusst **Nicht-Treffer**. Ein Guard mit Fehlalarmen wird umgangen, und danach
-schützt er gar nichts mehr.
+Die Suite enthält bewusst **Nicht-Treffer**. Ein Guard mit vielen Fehlalarmen wird
+erfahrungsgemäß umgangen; danach schützt er nicht mehr.
 
 ## Grenzen
 
@@ -488,8 +488,8 @@ schützt er gar nichts mehr.
   - `git add -f` mit `.`, `-A` oder Glob misst breit einschließlich ignorierter Dateien; in
     großen Arbeitsbäumen dauert die Messung entsprechend länger.
 - **Ohne `jq` blockt er.** Ohne geparste Kommandozeile prüft er nichts — und ein Guard, der auf einem
-  frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist schlimmer als keiner. Fail-closed ist
-  hier die einzige vertretbare Richtung.
+  frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist gefährlicher als gar keiner, weil man
+  ihm vertraut. Fail-closed ist hier die einzige vertretbare Richtung.
 - **Leere oder unlesbare Eingabe sperrt er.** Ohne Eingabe oder bei JSON, das sich nicht lesen
   lässt (etwa abgeschnitten), gibt es kein Urteil, also Exit 2. Gültiges JSON ohne Befehl
   (`tool_input.command` fehlt oder ist leer) lässt er durch: Dann gibt es nichts zu prüfen.

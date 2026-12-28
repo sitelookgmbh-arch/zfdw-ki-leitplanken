@@ -1101,6 +1101,21 @@ class Abschluss(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout), (8, ""))
             self.ohne_namen(r)
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "als root greift chmod 000 nicht")
+    def test_gesperrter_unterordner_in_der_ablage_bricht_ab(self):
+        for option in ("--vault", "--transkripte"):
+            with self.subTest(option=option), tempfile.TemporaryDirectory() as tmp:
+                d, ablage = pathlib.Path(tmp) / "g", pathlib.Path(tmp) / "ablage"
+                schreibe(d, "probe", "Stand 21.12.2026")
+                schreibe(ablage / "gesperrt", "versteckt", "Notiz")
+                (ablage / "gesperrt").chmod(0)
+                try:
+                    r = lauf("--dir", d, option, ablage)
+                finally:
+                    (ablage / "gesperrt").chmod(0o700)
+                self.assertEqual((r.returncode, r.stdout), (8, ""))
+                self.ohne_namen(r)
+
     def test_b4_ordner_symlink_bricht_ab(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
@@ -1317,6 +1332,8 @@ MUTANTEN = {
                               "Abschluss.test_b3_nfc_kollision_bricht_ab"),
     "walk_ohne_onerror": ("os.walk(ordner, onerror=walk_fehler)", "os.walk(ordner)",
                           "Abschluss.test_b4_gesperrter_unterordner_bricht_ab"),
+    "ablage_walk_ohne_onerror": ("os.walk(wurzel, onerror=walk_fehler)", "os.walk(wurzel)",
+                                 "Abschluss.test_gesperrter_unterordner_in_der_ablage_bricht_ab"),
     "ordner_symlink_erlaubt": ("            if any(os.path.islink(os.path.join(dp, d)) for d in dn):", "            if False:",
                                "Abschluss.test_b4_ordner_symlink_bricht_ab"),
     "geltung_kommentar_folgt": ("not (FELD.match(folge) and einrueckung(folge) <= einrueckung(zeile))",

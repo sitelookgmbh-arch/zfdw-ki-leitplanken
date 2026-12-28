@@ -120,7 +120,7 @@ deren Kürzel nicht in der Liste steht, zählen nicht als PR-Anker.
 
 | Größe | Zeile | Ergebnis |
 |---|---|---|
-| **Ablauf- oder Prüfdatum im Kopf des Eintrags festgelegt** | `g1.geltung_festgelegt` | **0 von 207** |
+| **Ablauf- oder Prüfdatum in den Feldern `gueltig_bis` oder `pruefen_am`** | `g1.geltung_festgelegt` | **0 von 207** |
 | davon abgelaufen | `g1.abgelaufen` | 0 |
 | nennt einen Dateipfad | `g2.mit_lokaler_fundstelle` | 71 von 207 |
 | **davon einer, der am Tag der Zählung auf unserem Rechner nicht existierte** | `g2.veraltete_fundstelle` | **15 von 71** |
@@ -146,7 +146,7 @@ in `zaehlung.txt`).
 | in ein getrenntes Archiv verschoben | `w1.klasse.ausgelagert` | 46 |
 | Inhalt stand schon woanders | `w1.klasse.doppelt` | 21 |
 | mit einem anderen Eintrag zusammengelegt | `w1.klasse.zusammengelegt` | 19 |
-| als widerrufen eingeordnet (veraltet) | `w1.klasse.widerrufen` | 2 |
+| als veraltet gelöscht (von uns als Widerruf gezählt) | `w1.klasse.widerrufen` | 2 |
 | nicht zuordenbar | `w1.klasse.nicht_zuordenbar` | 2 |
 
 **Frage 5, Übertragung zwischen Kundenkontexten:** nur das Verfahren. Eine lokale Kennungsliste

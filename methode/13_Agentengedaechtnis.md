@@ -4,7 +4,7 @@
 
 ## Das Problem
 
-Viele Assistenten legen Notizen an, die sie in späteren Sitzungen wieder lesen. Das spart Wiederholungen. Es heißt aber auch: Ein falscher oder veralteter Eintrag wirkt weiter, und niemand sieht es dem Ergebnis an.
+Viele Assistenten legen Notizen an, die sie in späteren Sitzungen wieder lesen. Das spart Wiederholungen. Es heißt aber auch: Ein falscher oder veralteter Eintrag kann spätere Entscheidungen beeinflussen; am Ergebnis allein ist das oft schwer zu erkennen.
 
 Ein Aufsatz im European Journal of Risk Regulation behandelt das Gedächtnis deshalb als Teil des Systems und beschreibt typische Fehlerbilder, darunter vergiftete Einträge, veraltetes Wissen, wirkungslosen Widerruf und verlorene Herkunft ([Brobbey 2026](https://doi.org/10.1017/err.2026.10159)). Das ist eine rechtswissenschaftliche Einordnung, keine Messung.
 
@@ -32,11 +32,11 @@ Wir haben die fünf Fragen an unser eigenes Agentengedächtnis gestellt ([Unters
 |---|---|
 | Begründungsmarke im Text erkannt | 117 von 207 |
 | Herkunftshinweis erkannt: Datum und möglicher Verweis auf eine Quelle außerhalb des Gedächtnisses | **84 von 207** |
-| Ablauf- oder Prüfdatum im Kopf des Eintrags festgelegt | **0 von 207** |
+| Ablauf- oder Prüfdatum in den Feldern `gueltig_bis` oder `pruefen_am` | **0 von 207** |
 | Nennt einen Dateipfad, der am Tag der Zählung auf unserem Rechner nicht existierte | **15 von 71** Einträgen mit solchen Angaben |
 | Einträge je angelegt / davon gelöscht | 298 / 90 |
 
-**Der wunde Punkt ist die Geltung:** Kein einziger Eintrag hat im Kopf ein Ablauf- oder Prüfdatum. Fristen im Fließtext haben wir nicht gezählt.
+**Der wunde Punkt ist die Geltung:** Kein Eintrag trägt in einem dieser beiden Felder ein Datum. Andere Feldnamen und Fristen im Fließtext haben wir nicht gezählt.
 
 **Gelöscht heißt selten widerrufen.** Die 90 Löschungen verteilen sich so:
 
@@ -45,7 +45,7 @@ Wir haben die fünf Fragen an unser eigenes Agentengedächtnis gestellt ([Unters
 | In ein getrenntes Archiv verschoben, das nicht mehr mitgelesen wird | 46 |
 | Inhalt stand schon woanders | 21 |
 | Mit einem anderen Eintrag zusammengelegt | 19 |
-| Als veraltet und damit widerrufen eingeordnet | 2 |
+| Als veraltet gelöscht (von uns als Widerruf gezählt) | 2 |
 | Nicht zuordenbar | 2 |
 
 Verweise auf gelöschte Einträge, die heute noch im Gedächtnis stehen: **25**

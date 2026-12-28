@@ -30,7 +30,7 @@ Stellen unzuverlässig:
 4. **Er meldet „fertig", wo „ungeprüft" richtig wäre.** Ein Statuscode 200 beweist nichts, ein
    Prüfskript ohne Voraussetzung meldet Grün.
 
-Alle vier sind lösbar, und zwar mit Dateien im Repo statt mit Disziplin. Genau das steht hier.
+Alle vier lassen sich mit Dateien im Repo statt mit Disziplin angehen. Genau das steht hier.
 
 ## Der Kern in fünf Sätzen
 
@@ -70,7 +70,7 @@ commands/    /sprint-planen · /sprint-starten · /sprint-abschliessen · /revie
 hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und Rot-Beweis
 werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug; Sammelskript für Changelog-Fragmente
 untersuchungen/  Untersuchungen und Bestandsaufnahmen mit dokumentierten Messverfahren und ausgewiesenen Aussagegrenzen
-praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05)
+praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05, PF-25)
 beispiele/   eine ausgefüllte Sprint-Datei, frei erfunden
 ```
 
@@ -248,7 +248,7 @@ andere, bevor etwas Geschichte wird.
 die tatsächlich etwas bewirken — nicht solche, die im Dokument richtig aussehen. Diese Sammlung ist
 die Arbeitsweise dahinter, und sie ist entlang derselben Frage geschnitten: **wirkt die Regel dort,
 wo sie steht?** Eine Vorschrift, die nur als Text dasteht, ist eine Bitte. Ein Guard, der die Wirkung
-eines Befehls prüft, wirkt.
+eines Befehls prüft, wirkt im geprüften Ausschnitt.
 
 Der Stoff kommt aus der Praxis eines Ein-Personen-Beratungsbetriebs, der Kundensoftware mit
 KI-Unterstützung baut — also aus Projekten, in denen es keine zweite Person gibt, die den Fehler bemerkt, und kein Team,

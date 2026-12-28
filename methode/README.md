@@ -6,7 +6,7 @@ nur die Regel liest, kann sie nicht sinnvoll anpassen.
 | Dokument | Frage | Wichtigster Satz |
 |---|---|---|
 | [01 — Sprintplan mit Write-Scope](01_Sprintplan-und-Write-Scope.md) | Wie überlebt ein Vorhaben den Kontext-Reset? | Die Sprint-Datei ist der Zustand, nicht seine Beschreibung. |
-| [02 — Schichten](02_Schichten-Anweisung-Hook-Skill.md) | Wohin gehört welche Regel? | Der Ablageort entscheidet, ob eine Regel wirkt — nicht ihre Formulierung. |
+| [02 — Schichten](02_Schichten-Anweisung-Hook-Skill.md) | Wohin gehört welche Regel? | Der Ablageort bestimmt mit, ob eine Regel wirkt — nicht nur ihre Formulierung. |
 | [03 — Kontext-Budget](03_Kontext-Budget.md) | Was gehört in eine Datei, die immer im Kontext steht — und welche Regeln veralten mit dem Modell? | Sie ist immer da — das macht sie wertvoll und jede Zeile teuer. |
 | [04 — Deterministische Guards](04_Deterministische-Guards.md) | Was gehört in Code statt in Text? | 99 von 100 ist bei personenbezogenen Daten keine Kategorie. |
 | [05 — Verifikation statt Behauptung](05_Verifikation-statt-Behauptung.md) | Wann ist „fertig" belegt? | Wer gebaut hat, prüft mit denselben Annahmen. |
@@ -46,3 +46,6 @@ Stand arbeitet.
 **12** folgt auf 11 und ergänzt es um Fehler in Abläufen: Belege sammeln, technische Gegenmittel
 vorschlagen und ihre Wirkung prüfen. Sinnvoll, sobald sich ein bereits dokumentierter Fehler
 wiederholt. Änderungen am Schutz bleiben an menschliche Freigabe gebunden.
+
+**13** gehört dazu, sobald ein Assistent Notizen anlegt, die er in späteren Sitzungen wieder liest:
+Jeder Eintrag braucht eine Herkunft, eine Geltungsdauer und einen Weg, ihn wieder loszuwerden.
