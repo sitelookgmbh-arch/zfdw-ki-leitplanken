@@ -49,8 +49,8 @@ Voraussetzung darf nicht Grün melden, ein Guard ohne Voraussetzung nicht Durchf
 auf einem frisch aufgesetzten Rechner unbemerkt abgeschaltet ist, ist gefährlicher als gar keiner,
 weil niemand ihn vermisst.
 
-**Fehlalarme kosten mehr als sie scheinen.** Ein Guard, der zu oft grundlos blockt, wird umgangen —
-und danach schützt er gar nichts mehr. Zur Testsuite gehören deshalb ausdrücklich die Fälle, die
+**Fehlalarme kosten mehr als sie scheinen.** Ein Guard, der zu oft grundlos blockt, wird erfahrungsgemäß umgangen — und danach schützt er nicht mehr.
+Zur Testsuite gehören deshalb ausdrücklich die Fälle, die
 **nicht** greifen dürfen.
 
 **Der Guard braucht Tests.** Er ist die Komponente, die im Ernstfall als einzige zwischen Fehler und

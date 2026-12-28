@@ -29,7 +29,7 @@ python3 zaehlen.py --git <repo> --pfad <gedaechtnisordner> --stand <commit> \
 | `--ausschliessen NAME` | Datei, die kein Eintrag ist. Vorgabe ist `MEMORY.md`, der Index. Mehrfach möglich. |
 | `--praefix-ausschliessen P` | Dateien, deren Name **mit** `P` beginnt, sind keine Einträge. Ein Name, der `P` nur enthält, bleibt ein Eintrag. |
 | `--repos DATEI` | Lokale Liste bekannter Repo-Namen, einer je Zeile. Nur mit ihr zählt eine PR-Angabe ohne Adresse. Die Namen erscheinen nie in der Ausgabe. |
-| `--vault`, `--transkripte` | Gegen diese Ablagen werden Verweise und Sitzungskennungen aufgelöst. Fehlen sie, steht `nicht_geprueft` in der Ausgabe. |
+| `--vault`, `--transkripte` | Gegen diese Ablagen werden Verweise und Sitzungskennungen aufgelöst. Ohne die Option steht `nicht_geprueft` in der Ausgabe. Ist sie angegeben und der Ordner fehlt oder lässt sich nicht durchsuchen, bricht das Skript mit Exit 8 ab. |
 | `--wurzel`, `--home` | Basis für absolute Pfade und für `~/`. Nur für Tests. |
 | `--widerruf-zuordnung DATEI` | Lokale Datei mit je einer Zeile `dateiname<TAB>klasse`. Klassen: `widerrufen`, `zusammengelegt`, `ausgelagert`, `doppelt` (der Inhalt stand schon an anderer Stelle), `nicht_zuordenbar`. Jede gelöschte Datei muss genau einmal vorkommen, sonst Exit 5. Die Datei enthält Namen und gehört nie in ein Repo. |
 | `--frage5 --kennungen DATEI --intern-aus DATEI` | Eigener Lauf zur Übertragung zwischen Kundenkontexten, siehe unten |
@@ -89,7 +89,7 @@ Das Ergebnis geht **nur** in die Datei `--intern-aus`. Auf stdout steht allein `
 - **Unerwarteter Fehler,** etwa ein Eintrag ohne Leserecht: Exit 7. Gemeldet wird nur die Art des Fehlers, ohne Meldungstext und ohne Traceback. Diese könnten einen Pfad oder Namen aus dem Bestand enthalten. Das gilt auch für `--frage5`.
 - **Abbruch mit SIGINT (Strg-C) oder SIGTERM:** Exit 130 bzw. 143 mit festem Text, ohne Traceback. Eine angefangene Zwischendatei von Frage 5 wird entfernt, auch wenn das Signal zwischen Anlegen und Registrieren der Datei kommt: Dort sind beide Signale kurz blockiert und werden danach zugestellt. Das bisherige Ziel bleibt unverändert, bis das fertige Ergebnis es ersetzt. Kommt das Signal danach, bleibt das neue, vollständige Ergebnis stehen.
 - **Grenze SIGKILL:** Nach `kill -9` kann eine Zwischendatei `.zaehlen-*.tmp` mit Rechten `600` im Zielordner liegen bleiben. Sie enthält dann die Summen von Frage 5.
-- **Unterordner in der Quelle:** Exit 8 mit festem Text, auch bei einem nicht lesbaren Ordner, einem Ordner-Symlink (`--dir`) oder einem Symlink oder Submodul (`--git`), siehe „Flache Ablage“.
+- **Unterordner in der Quelle:** Exit 8 mit festem Text, auch bei einem nicht lesbaren Ordner, einem Ordner-Symlink (`--dir`) oder einem Symlink oder Submodul (`--git`), siehe „Flache Ablage“. Exit 8 kommt auch, wenn ein Ordner unter `--vault` oder `--transkripte` fehlt oder sich nicht durchsuchen lässt.
 - **Fremder Dateiname in der Quelle oder im Verlauf:** Exit 9 mit festem Text, siehe „Dateinamen der Quelle“.
 - **Reihenfolge bei mehreren Gründen:** Unter `--dir` prüft das Skript erst alle Ordner (Exit 8), dann die Namen (Exit 9). Unter `--git` prüft es erst die Git-Modi (Exit 8), dann jede `.md`-Datei in der Reihenfolge von Git; es gilt der erste Fund, fremder Name (Exit 9) oder Unterordner (Exit 8). Der Verlauf (Exit 9) kommt erst nach der Quelle.
 - **Geschlossene Ausgabe-Pipe** (etwa `| head -1`): Das Skript endet still durch SIGPIPE (Shell: Exit 141), auch mit `python3 -u`.
