@@ -207,5 +207,15 @@ jobs:
       - name: PF-25 nachstellen
         run: praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh
 
+      # Exit 0 nur, wenn die Pruefung ohne Sollzahl bei leeren Paketen faelschlich gruen ist und die
+      # mit Sollzahl rot (0 von 3), gruen (3 von 3) und bei der Mutante rot (2 von 3) wird.
+      - name: PF-29 nachstellen
+        run: praxisfaelle/pf-29-pruefung-ohne-sollzahl/nachstellen.sh
+
+      # Exit 0 nur, wenn die Seitenpruefung mit Zeichen gruen, ohne Zeichen rot, mit Zeichen wieder
+      # gruen und bei falscher Zahl rot ist.
+      - name: PF-35 nachstellen
+        run: praxisfaelle/pf-35-zweitpruefer-meldet-dokumentiertes/nachstellen.sh
+
       - name: Keine Spuren des internen Betriebs (T3)
         run: python3 untersuchungen/u1-guard-haertung/messung/t3_pruefen.py praxisfaelle

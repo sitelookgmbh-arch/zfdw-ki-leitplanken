@@ -70,7 +70,7 @@ commands/    /sprint-planen · /sprint-starten · /sprint-abschliessen · /revie
 hooks/       Guard gegen geschützte Daten + Turn-Ende-Signal, mit Testsuite und Rot-Beweis
 werkzeuge/   Herkunfts-Gate: prüft vor einer Veröffentlichung auf Kundenbezug; Sammelskript für Changelog-Fragmente
 untersuchungen/  Untersuchungen und Bestandsaufnahmen mit dokumentierten Messverfahren und ausgewiesenen Aussagegrenzen
-praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05, PF-25)
+praxisfaelle/    Fallkarten aus der Praxis, nachgestellt und mit Rot-Beweis (PF-01, PF-05, PF-25, PF-29, PF-35)
 beispiele/   eine ausgefüllte Sprint-Datei, frei erfunden
 ```
 

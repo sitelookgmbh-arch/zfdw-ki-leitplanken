@@ -15,6 +15,8 @@ Mini-Repo neu erzeugt. Ein Befehl reproduziert den Rot-Beweis.
 | [PF-01](pf-01-sperre-nach-wortlaut/README.md) | Eine Sperre, die Befehle nach Wortlaut prüft, wird über gleichwertige Schreibweisen umgangen; erst eine Positivliste der Befehlsformen schloss diese Klassen. | K1 | 04, 05 | U1 | `hooks/tests/rot-beweis.sh` |
 | [PF-05](pf-05-seite-verspricht-mehr-als-repo/README.md) | Eine Beschreibung, die mehr Schutz verspricht, als geprüft ist, fällt erst auf, wenn ein Check jede Aussage einem laufenden Test zuordnet. | K9 | 05 | – | `praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh` |
 | [PF-25](pf-25-muster-messen-nicht-das-verhalten/README.md) | Eine Bewertung über Textmuster schrieb einer Arbeitsregel eine Wirkung zu, die eine verblindete Handkodierung derselben Antworten nicht zeigt; ein Messinstrument gehört vor jeder Wirkungsaussage an handkodierten Antworten geprüft. | K3 | 05 | – | `praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh` |
+| [PF-29](pf-29-pruefung-ohne-sollzahl/README.md) | Eine Prüfung, die nur Treffer zählt, meldet bei leerer Eingabe „in Ordnung“; erst der Vergleich mit einer vorher bekannten Sollzahl zeigt, ob sie etwas geprüft hat. | K2 | 05 | – | `praxisfaelle/pf-29-pruefung-ohne-sollzahl/nachstellen.sh` |
+| [PF-35](pf-35-zweitpruefer-meldet-dokumentiertes/README.md) | Ein zweites Prüfmodell wollte einen Fehler beheben, der keiner war; sein Befund ist ein Hinweis und gehört vor einer Änderung gegen Dokumentation und Test geprüft. | K9 | 05 | – | `praxisfaelle/pf-35-zweitpruefer-meldet-dokumentiertes/nachstellen.sh` |
 
 Die Auswahl ist nicht repräsentativ: Gefunden wurde, was unsere Prüfkette sucht. Die Fälle sind
 Beispiele, keine Statistik.
@@ -44,6 +46,8 @@ python3 praxisfaelle/pruefen.py                                      # Pflichtfe
 python3 praxisfaelle/test_pruefen.py                                 # Rot-Beweis der Prüfung
 praxisfaelle/pf-05-seite-verspricht-mehr-als-repo/nachstellen.sh     # PF-05: rot, grün, Mutanten
 praxisfaelle/pf-25-muster-messen-nicht-das-verhalten/nachstellen.sh  # PF-25: rot, grün, Mutanten
+praxisfaelle/pf-29-pruefung-ohne-sollzahl/nachstellen.sh             # PF-29: falsches Grün, rot, grün, Mutante
+praxisfaelle/pf-35-zweitpruefer-meldet-dokumentiertes/nachstellen.sh # PF-35: grün, rot, grün, Mutante
 hooks/tests/rot-beweis.sh                                            # PF-01: Rot-Beweis des Guards (U1)
 werkzeuge/herkunft-check.sh praxisfaelle                             # lokal, mit beiden Begriffslisten
 ```
